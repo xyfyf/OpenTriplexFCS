@@ -1,0 +1,33 @@
+test_age (__main__.ArchiveChecks.test_age) ... ok
+test_bad_dates (__main__.ArchiveChecks.test_bad_dates) ... ok
+test_bad_plan (__main__.ArchiveChecks.test_bad_plan) ... ok
+test_bad_uncertainty (__main__.ArchiveChecks.test_bad_uncertainty) ... ok
+test_blank (__main__.ArchiveChecks.test_blank) ... ok
+test_calibration_expiry_at_first_sample (__main__.ArchiveChecks.test_calibration_expiry_at_first_sample) ... ok
+test_calibration_expiry_during_run (__main__.ArchiveChecks.test_calibration_expiry_during_run) ... ok
+test_cert_binding_only (__main__.ArchiveChecks.test_cert_binding_only) ... ok
+test_cert_mismatch (__main__.ArchiveChecks.test_cert_mismatch) ... ok
+test_cert_missing (__main__.ArchiveChecks.test_cert_missing) ... ok
+test_different_cell_in_run (__main__.ArchiveChecks.test_different_cell_in_run) ... ok
+test_future (__main__.ArchiveChecks.test_future) ... ok
+test_gap (__main__.ArchiveChecks.test_gap) ... ok
+test_happy_path (__main__.ArchiveChecks.test_happy_path) ... ok
+test_invalid_number (__main__.ArchiveChecks.test_invalid_number) ... ok
+test_missing_cell_repeat (__main__.ArchiveChecks.test_missing_cell_repeat) ... ok
+test_mixed (__main__.ArchiveChecks.test_mixed) ... ok
+test_no_overwrite (__main__.ArchiveChecks.test_no_overwrite) ... ok
+test_quality (__main__.ArchiveChecks.test_quality) ... ok
+test_range (__main__.ArchiveChecks.test_range) ... ok
+test_repeated_measurements_renamed (__main__.ArchiveChecks.test_repeated_measurements_renamed) ... ok
+test_source_lock (__main__.ArchiveChecks.test_source_lock) ... ok
+test_timestamp_replay (__main__.ArchiveChecks.test_timestamp_replay) ... ok
+test_timestamps_overlap (__main__.ArchiveChecks.test_timestamps_overlap) ... ok
+test_truncated (__main__.ArchiveChecks.test_truncated) ... ok
+test_wrong_units (__main__.ArchiveChecks.test_wrong_units) ... ok
+test_wrong_width (__main__.ArchiveChecks.test_wrong_width) ... ok
+test_wrong_winding (__main__.ArchiveChecks.test_wrong_winding) ... ok
+
+----------------------------------------------------------------------
+Ran 28 tests in 0.747s
+
+OK

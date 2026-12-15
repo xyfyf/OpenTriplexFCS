@@ -1,0 +1,43 @@
+"""Build in a scratch directory. Output is laboratory evidence only."""
+import os,sys,subprocess,argparse
+from pathlib import Path
+root=Path(__file__).resolve().parent
+parser=argparse.ArgumentParser()
+parser.add_argument('--zig',default='zig')
+parser.add_argument('--out',type=Path,required=True)
+parser.add_argument('--host-only',action='store_true')
+a=parser.parse_args()
+dest=a.out.resolve()
+dest.mkdir(exist_ok=True,parents=True)
+os.environ['PYTHONDONTWRITEBYTECODE']='1'
+def run(*c):subprocess.run(c,cwd=root,check=True)
+assert subprocess.check_output([a.zig,'version'],text=True).strip()=='0.13.0'
+cc=[a.zig,'cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-Wconversion','-ffp-contract=off','-Iflight']+sorted(str(p) for p in (root/'flight').glob('*.c'))
+lib=dest/('t8.dll' if os.name=='nt' else 'libt8.so')
+check=dest/('check.exe' if os.name=='nt' else 'check')
+run(*cc,'tests/check.c','-UNDEBUG','-o',check)
+run(check)
+sensors=sorted(str(p) for p in (root/'sensors').rglob('*.c'))
+io=dest/('sensor.exe' if os.name=='nt' else 'sensor')
+run(*cc,'-Isensors/include',*sensors,'tests/device_model.c','tests/sensor_tests.c','-DSENSOR_HOST','-o',io)
+run(io)
+run(*cc,'-Isensors/include',*sensors,'tests/nav_port.c','-shared','-o',lib)
+import tempfile,shutil
+nav=dest/('nav.exe' if os.name=='nt' else 'nav')
+run(*cc,'-Isensors/include',*sensors,'tests/nav_harness.c','-DNAV_HOST','-o',nav)
+with tempfile.TemporaryDirectory(dir=dest) as td:
+    folder=Path(td)/'nav'
+    run(sys.executable,'-B','tests/navigation.py',nav,folder)
+    shutil.copyfile(folder/'summary.json',root/'evidence/navigation.json')
+images=[]
+if not a.host_only:
+    for cpu,target in [('e500mc','powerpc-freestanding-eabi'),('cortex_r5','armeb-freestanding-eabihf')]:
+        image=dest/(cpu+'.elf')
+        run(*cc,'platform/mailbox.c','platform/memory.c','-ffreestanding','-fno-builtin','-fno-stack-protector','-nostdlib','-fno-lto','-target',target,'-mcpu='+cpu,'-T','platform/synthetic.ld','-Wl,--no-gc-sections','-Wl,-e,reset_model','-o',image)
+        images.append(image)
+        print(cpu,image.stat().st_size,flush=True)
+for test in ('consensus','oracle','loop','replay','fusion','sil9','target9'):
+    run(sys.executable,'-B','tests/'+test+'.py',lib,*images)
+
+
+

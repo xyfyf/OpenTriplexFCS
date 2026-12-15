@@ -1,0 +1,10 @@
+# Preserve byte identity for archived CSVs, code hashes, fixtures and manifests.
+* -text whitespace=cr-at-eol,blank-at-eol,space-before-tab
+*.md text eol=lf
+*.yml text eol=lf
+.gitattributes text eol=lf
+.gitignore text eol=lf
+engineering/evidence/** linguist-generated=true
+bench/evidence/** linguist-generated=true
+assurance/baseline/** linguist-generated=true
+Demo*.html linguist-vendored=false

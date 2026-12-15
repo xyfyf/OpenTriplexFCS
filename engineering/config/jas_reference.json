@@ -1,0 +1,26 @@
+{
+  "profile": "J24-SIL",
+  "model_id": 610,
+  "reference": {
+    "designation": "Joby JAS4-1",
+    "record": "FAA 2024-04690, 89 FR 17230, 2024-03-08",
+    "url": "https://www.govinfo.gov/content/pkg/FR-2024-03-08/pdf/2024-04690.pdf",
+    "gross_takeoff_lb": 4800,
+    "pilots": 1, "passengers": 4,
+    "tilting_electric_engines": 6, "blades_each": 5,
+    "variable_pitch": true, "tail": "V-tail"
+  },
+  "vendor_disclosures": {
+    "url": "https://www.jobyaviation.com/technology/",
+    "battery_packs": 4, "windings_per_motor": 2,
+    "flight_computer_redundancy": 3, "critical_actuation_redundancy": 2
+  },
+  "synthetic_only": {
+    "stations": ["LO","LI","LT","RO","RI","RT"],
+    "feeds": [[0,1],[0,2],[0,3],[2,3],[1,3],[1,2]],
+    "split": [[0,1],[2,3],[2,3],[2,3],[0,1],[0,1]],
+    "single_winding_fraction": 0.50,
+    "limit_case_N": 3200,
+    "comment": "Not Joby wiring or performance. Retains T6 synthetic geometry, inertia and actuator model. Vertical thrust equivalent only. No pitch mechanism model."
+  }
+}

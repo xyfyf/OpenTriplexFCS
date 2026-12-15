@@ -1,0 +1,170 @@
+{
+  "schema": "T6-BENCH-0.9.0",
+  "source": "synthetic",
+  "plan_id": "SYN-PLAN-09",
+  "article_id": "SYN-ARTICLE-01",
+  "instrument_id": "SYN-LAB-01",
+  "calibration_id": "SYN-CAL-01",
+  "calibration_sha256": null,
+  "calibrated_utc": "2026-01-01T00:00:00Z",
+  "expires_utc": "2026-02-01T00:00:00Z",
+  "uncertainty_N": 50,
+  "min_runs": 2,
+  "min_duration_us": 1000000,
+  "max_gap_us": 22000,
+  "max_age_us": 2000,
+  "cells": [
+    {
+      "id": "normal",
+      "winding": "dual",
+      "ranges": {
+        "bus_V": [
+          650,
+          760
+        ],
+        "current_A": [
+          1,
+          600
+        ],
+        "soc_pct": [
+          30,
+          50
+        ],
+        "ambient_C": [
+          23,
+          25
+        ],
+        "winding_C": [
+          64,
+          70
+        ],
+        "rpm": [
+          600,
+          2000
+        ],
+        "thrust_N": [
+          0,
+          20000
+        ],
+        "reaction_Nm": [
+          -2000,
+          2000
+        ]
+      }
+    },
+    {
+      "id": "warm",
+      "winding": "dual",
+      "ranges": {
+        "bus_V": [
+          650,
+          760
+        ],
+        "current_A": [
+          1,
+          600
+        ],
+        "soc_pct": [
+          30,
+          50
+        ],
+        "ambient_C": [
+          37,
+          39
+        ],
+        "winding_C": [
+          86,
+          92
+        ],
+        "rpm": [
+          600,
+          2000
+        ],
+        "thrust_N": [
+          0,
+          20000
+        ],
+        "reaction_Nm": [
+          -2000,
+          2000
+        ]
+      }
+    },
+    {
+      "id": "warm_A",
+      "winding": "single_A",
+      "ranges": {
+        "bus_V": [
+          650,
+          760
+        ],
+        "current_A": [
+          1,
+          600
+        ],
+        "soc_pct": [
+          30,
+          50
+        ],
+        "ambient_C": [
+          37,
+          39
+        ],
+        "winding_C": [
+          86,
+          92
+        ],
+        "rpm": [
+          600,
+          2000
+        ],
+        "thrust_N": [
+          0,
+          20000
+        ],
+        "reaction_Nm": [
+          -2000,
+          2000
+        ]
+      }
+    },
+    {
+      "id": "warm_B",
+      "winding": "single_B",
+      "ranges": {
+        "bus_V": [
+          650,
+          760
+        ],
+        "current_A": [
+          1,
+          600
+        ],
+        "soc_pct": [
+          30,
+          50
+        ],
+        "ambient_C": [
+          37,
+          39
+        ],
+        "winding_C": [
+          86,
+          92
+        ],
+        "rpm": [
+          600,
+          2000
+        ],
+        "thrust_N": [
+          0,
+          20000
+        ],
+        "reaction_Nm": [
+          -2000,
+          2000
+        ]
+      }
+    }
+  ]
+}

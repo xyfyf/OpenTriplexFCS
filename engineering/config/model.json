@@ -1,0 +1,16 @@
+{
+  "id": "T6_SYNTH_03",
+  "description": "Synthetic bench parameters only. Not measured airplane data.",
+  "inertia_kgm2": [4800,6200,8700],
+  "cg_m": [0,0,0],
+  "rho": 1.225,
+  "area_m2": 14,
+  "span_m": 10.0,
+  "chord_m": 1.4,
+  "thrust_tau_s": 0.045,
+  "tilt_tau_s": 0.18,
+  "tilt_rate_rad_s": 0.45,
+  "surface_tau_s": 0.05,
+  "substeps": 2,
+  "wind_ned": [0,0,0]
+}

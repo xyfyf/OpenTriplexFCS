@@ -1,0 +1,14 @@
+SIL case=track frames=3000 backup=0 unmet=0 peak_down=0.000786 peak_up=0.871117 final_down=-0.811756
+SIL case=spi frames=3000 backup=0 unmet=0 peak_down=0.002515 peak_up=0.004456 final_down=0.001700
+SIL case=gnss frames=3000 backup=0 unmet=0 peak_down=0.003126 peak_up=0.005275 final_down=0.000339
+SIL case=pair frames=3000 backup=2800 unmet=0 peak_down=0.000786 peak_up=0.000137 final_down=-0.000056
+SIL case=bias frames=3000 backup=2800 unmet=0 peak_down=0.000786 peak_up=0.000137 final_down=-0.000056
+SIL case=common frames=3000 backup=0 unmet=0 peak_down=0.000786 peak_up=1.080026 final_down=-1.012981
+STOP case=endpoint frame=200 status=7 endpoint=7 committed=200
+SIL case=loss0 frames=3000 backup=0 unmet=4 peak_down=0.058997 peak_up=0.015525 final_down=-0.001125
+SIL case=loss1 frames=3000 backup=0 unmet=4 peak_down=0.054910 peak_up=0.013907 final_down=-0.001091
+SIL case=loss2 frames=3000 backup=0 unmet=4 peak_down=0.061320 peak_up=0.015315 final_down=-0.001408
+SIL case=loss3 frames=3000 backup=0 unmet=4 peak_down=0.059718 peak_up=0.015084 final_down=-0.001176
+SIL case=loss4 frames=3000 backup=0 unmet=4 peak_down=0.054563 peak_up=0.013834 final_down=-0.000779
+SIL case=loss5 frames=3000 backup=0 unmet=4 peak_down=0.061713 peak_up=0.015360 final_down=-0.001047
+Verified 13 integrated SIL scenarios and 5 invalid invocations. No flight clearance.

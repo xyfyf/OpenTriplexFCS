@@ -1,0 +1,7 @@
+cpu,profile,cap_N,cg_index,lost,frames,max_abs_numeric_delta
+e500mc,610,9000,6,LO,1000,0.0
+cortex_r5,610,9000,6,LO,1000,0.0
+e500mc,810,10000,8,RT,1000,0.0
+cortex_r5,810,10000,8,RT,1000,0.0
+e500mc,810,9000,8,RT,1000,0.0
+cortex_r5,810,9000,8,RT,1000,0.0

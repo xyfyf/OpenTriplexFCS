@@ -1,0 +1,35 @@
+{
+  "tool": "T6-BENCH-0.9.0",
+  "tool_sha256": "3918053f0000db6d16a8ceb98fa56a94e6271858086a464fb63a97b8539060d8",
+  "python": "3.12.16",
+  "source": "synthetic",
+  "inputs": {
+    "plan": {
+      "file": "plan.json",
+      "bytes": 2736,
+      "sha256": "c7ac0faf56a97833c5ee79ad619d82811f8ede735748ad83106c13f35b4bfca6"
+    },
+    "samples": {
+      "file": "valid.csv",
+      "bytes": 52077,
+      "sha256": "15e1a85b35d16879bc64ccbf50b8455ecff460197a0cb6aa36bb8ad2ce456ebe"
+    }
+  },
+  "outputs": {
+    "runs.csv": "c738448a7a4b0d5facf09b00cfc1f5e29d32cbf6dda9a1ae9d59744383bdc17c",
+    "cells.csv": "4ff47b156ea2e80c3a8ca234d87acfe60d4b4e86f2c67314d218aa00e0357f14"
+  },
+  "result": "REVIEW_ONLY",
+  "code": "QUALITY_OK",
+  "scope": "Offline quality review only. Source authenticity is unverified. No flight control or release authority.",
+  "identity": {
+    "plan_id": "SYN-PLAN-09",
+    "article_id": "SYN-ARTICLE-01",
+    "instrument_id": "SYN-LAB-01",
+    "calibration_id": "SYN-CAL-01"
+  },
+  "records": 8,
+  "cells": 4,
+  "rows": 408,
+  "message": "Format, timing, ranges and coverage meet the screening rules. Engineering review is required."
+}

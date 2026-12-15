@@ -1,0 +1,5 @@
+source,plan_id,cell,winding,runs,min_duration_us,observed_min_N,uncertainty_N,screened_N,limiting_run,limiting_row,observed_peak_power_W
+synthetic,SYN-PLAN-09,normal,dual,2,1000000,10443,50,10393,R02,53,302736
+synthetic,SYN-PLAN-09,warm,dual,2,1000000,9373,50,9323,R04,155,281316
+synthetic,SYN-PLAN-09,warm_A,single_A,2,1000000,4853,50,4803,R06,257,259896
+synthetic,SYN-PLAN-09,warm_B,single_B,2,1000000,4483,50,4433,R08,359,238476

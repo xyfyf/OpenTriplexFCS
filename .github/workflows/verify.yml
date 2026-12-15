@@ -1,0 +1,36 @@
+name: Host verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify bilingual documentation and archived evidence
+        run: |
+          python3 -B verify.py
+          python3 -B assurance/verify.py
+          python3 -B bench/test_check.py
+      - name: Compile the host applications
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/host" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/host" --parallel 3
+      - name: Exercise the controller and fault cases
+        run: |
+          ctest --test-dir "$RUNNER_TEMP/host" --output-on-failure
+          python3 -B tools/check_api.py --cc clang
+          python3 -B tools/scenarios.py "$RUNNER_TEMP/host/triplex_sil"
+          python3 -B runtime/avionics/run.py --cc clang
+      - name: Ensure checks preserve the checkout
+        run: git diff --exit-code

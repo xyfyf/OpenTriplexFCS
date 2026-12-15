@@ -1,0 +1,1 @@
+﻿run_id,case_id,requirement_rev,acceptance_limits_rev,plan_rev,article_part_serial,hw_rev,sw_sha256,config_sha256,model_rev,harness_rev,power_state,environment,calibration_ref,timebase_uncertainty,fault_start_us,detection_us,authority_us,receive_us,response_us,measured_result,units,uncertainty,raw_log_sha256,anomaly_id,verdict,engineer,independent_witness,utc

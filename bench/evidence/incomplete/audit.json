@@ -1,0 +1,29 @@
+{
+  "tool": "T6-BENCH-0.9.0",
+  "tool_sha256": "3918053f0000db6d16a8ceb98fa56a94e6271858086a464fb63a97b8539060d8",
+  "python": "3.12.16",
+  "source": "synthetic",
+  "inputs": {
+    "plan": {
+      "file": "plan.json",
+      "bytes": 2736,
+      "sha256": "c7ac0faf56a97833c5ee79ad619d82811f8ede735748ad83106c13f35b4bfca6"
+    },
+    "samples": {
+      "file": "incomplete.csv",
+      "bytes": 45470,
+      "sha256": "120d190ea886fc5cbc6bc431b036c4f68b1c1bc62ada7d2cadf5b440ac68107b"
+    }
+  },
+  "outputs": {},
+  "result": "REJECT",
+  "code": "COVERAGE",
+  "scope": "Offline quality review only. Source authenticity is unverified. No flight control or release authority.",
+  "identity": {
+    "plan_id": "SYN-PLAN-09",
+    "article_id": "SYN-ARTICLE-01",
+    "instrument_id": "SYN-LAB-01",
+    "calibration_id": "SYN-CAL-01"
+  },
+  "message": "warm_B received 1 runs. The plan requires at least 2"
+}

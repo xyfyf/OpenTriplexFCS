@@ -1,0 +1,1 @@
+source,plan_id,article_id,run_id,start_utc,cell,winding,sample_us,received_us,bus_V,current_A,soc_pct,ambient_C,winding_C,rpm,thrust_N,reaction_Nm,quality

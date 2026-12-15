@@ -1,0 +1,56 @@
+{
+  "schema": "T6-BENCH-0.9.0",
+  "source": "measured",
+  "plan_id": null,
+  "article_id": null,
+  "instrument_id": null,
+  "calibration_id": null,
+  "calibration_sha256": null,
+  "calibrated_utc": null,
+  "expires_utc": null,
+  "uncertainty_N": null,
+  "min_runs": null,
+  "min_duration_us": null,
+  "max_gap_us": null,
+  "max_age_us": null,
+  "cells": [
+    {
+      "id": null,
+      "winding": null,
+      "ranges": {
+        "bus_V": [
+          null,
+          null
+        ],
+        "current_A": [
+          null,
+          null
+        ],
+        "soc_pct": [
+          null,
+          null
+        ],
+        "ambient_C": [
+          null,
+          null
+        ],
+        "winding_C": [
+          null,
+          null
+        ],
+        "rpm": [
+          null,
+          null
+        ],
+        "thrust_N": [
+          null,
+          null
+        ],
+        "reaction_Nm": [
+          null,
+          null
+        ]
+      }
+    }
+  ]
+}

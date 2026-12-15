@@ -1,0 +1,33 @@
+# Contributing to OpenTriplexFCS / 参与共建
+
+English and Chinese issues and pull requests are welcome. Use one language if that makes the report clearer. A reproducible failure is a useful contribution. No aircraft, board or commercial operating system is needed to start.
+
+欢迎用中文或英文提交问题、代码、文档和反例。首次贡献可以只使用一种语言。先用合成输入复现问题，保留失败记录。无需飞机、实板或商业操作系统。
+
+## Good first changes / 从哪里开始
+
+- **Navigation / 导航** — Add a delayed GNSS observation or another corrupted frame in [sensor tests](runtime/tests/test_observe10.c). Record timestamps and the expected recovery condition.
+- **Voting / 余度** — Extend [integrated tests](runtime/tests/test_triplex10.c) with one healthy lane diverging during re-entry. Check which source was selected and why.
+- **Safety review / 安全评审** — Pick one [open requirement](runtime/trace.csv) and identify a missing verification method, measurable boundary or independent observation. Preserve status until evidence has been independently reviewed.
+- **Bilingual docs / 双语资料** — Compare the two homepages, improve a technical translation or verify a public source. Include revision, date and applicable jurisdiction.
+
+## Development loop / 开发流程
+
+1. Fork the project, create a topic branch and follow [the build guide](runtime/CMAKE.md). Keep all generated files outside the checkout. / 建立主题分支，使用仓库外构建目录。
+2. Reproduce the baseline. Add a failing test before fixing a defect. Keep unrelated formatting changes separate. / 先复现原问题，再添加回归测试和实现。
+3. Run CTest, [the CLI scenarios](tools/scenarios.py), [API linkage](tools/check_api.py) and the checks below. Include the platform, compiler, exact commands, expected behavior and actual output. / 提交编译器、系统、命令、期望和实际结果。
+4. Open a pull request against `main`. Identify affected requirements, units, frames, timing assumptions and adverse outcomes. Request review from another contributor for changes to selection, failure response or safety assumptions. / 在合并请求中说明需求、单位、坐标系、时序假设和反例。
+
+```sh
+python3 -B verify.py
+python3 -B assurance/verify.py
+python3 -B bench/test_check.py
+```
+
+For changes to historical baseline code, run [the isolated reproduction helper](tools/reproduce.py) with Zig 0.13.0 and the pinned Python dependencies. Never refresh `EVIDENCE.sha256` just to make a test pass. Preserve earlier versions and explain changes. / 修改历史基线后，用独立副本复算，解释任何散列或结果变化。
+
+## Contribution terms and data / 许可与资料
+
+Submit only material you have the right to contribute under [GPL-3.0-or-later](LICENSE). Identify external sources and their licenses. Use synthetic examples only. Keep proprietary SDKs, customer and supplier data, real flight logs, personal information, pricing, private keys and aircraft configuration records out of issues, commits and CI. Follow [private reporting guidance](SECURITY.md) for security or sensitive safety concerns.
+
+只提交你有权依项目许可贡献的材料。注明外部来源及授权。严禁公开未经许可的机厂或供应商资料、实飞日志、专有 SDK、个人信息、价格、密钥和受控机型数据。

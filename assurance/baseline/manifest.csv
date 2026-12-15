@@ -1,0 +1,5 @@
+﻿file,origin,sha256
+ballots.csv,T6-SW-0.6/evidence/ballots.csv,8df47652fa8dfc56e17ddbac8ead8514c02d2e09a4bef34a75b37ddfdb40d3cd
+fusion_summary.csv,T6-SW-0.8/evidence/fusion_summary.csv,a4b9a7497ec18e6412ec863c065e866010fd189dfd72409f13dfec61bedb897f
+replay.csv,T6-SW-0.8/evidence/replay.csv,a7793f837ea3457fb1db28c54aa8795de65b55911c4546bdd81b74d67c4c7a14
+summary.csv,T6-SW-0.8/evidence/summary.csv,626d50f296e52c93889d8dd74dc04e4a80c0326ab94966f0ff3c5cdc91d26bd6

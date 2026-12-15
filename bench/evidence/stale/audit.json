@@ -1,0 +1,29 @@
+{
+  "tool": "T6-BENCH-0.9.0",
+  "tool_sha256": "3918053f0000db6d16a8ceb98fa56a94e6271858086a464fb63a97b8539060d8",
+  "python": "3.12.16",
+  "source": "synthetic",
+  "inputs": {
+    "plan": {
+      "file": "plan.json",
+      "bytes": 2736,
+      "sha256": "c7ac0faf56a97833c5ee79ad619d82811f8ede735748ad83106c13f35b4bfca6"
+    },
+    "samples": {
+      "file": "stale.csv",
+      "bytes": 52077,
+      "sha256": "1ff587ba0df912b91510d4b952c0d4884f2c577f9c59bd269c6db22dd1cf73f3"
+    }
+  },
+  "outputs": {},
+  "result": "REJECT",
+  "code": "AGE",
+  "scope": "Offline quality review only. Source authenticity is unverified. No flight control or release authority.",
+  "identity": {
+    "plan_id": "SYN-PLAN-09",
+    "article_id": "SYN-ARTICLE-01",
+    "instrument_id": "SYN-LAB-01",
+    "calibration_id": "SYN-CAL-01"
+  },
+  "message": "CSV line 67 has a negative age or exceeds the age limit"
+}
