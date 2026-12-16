@@ -1,5 +1,7 @@
 # OpenTriplexFCS v0.11 复现指南
 
+> 此页记录 v0.11。用当前表决器复算时依照 [v0.12 复现方法](../v012/Results.zh-CN.md)，将下文旧版 `compare11.py` 命令换成 `python3 -B tools/transition12.py ../derived`。原始数据保持不变。
+
 [English](Reproduce.md) · [评审结论](Review.zh-CN.md) · [两套分区接口](../../runtime/avionics/README.zh-CN.md) · [时序与数值对照](Portability.zh-CN.md) · [离线评审](Review.html)
 
 ## 选择复现深度

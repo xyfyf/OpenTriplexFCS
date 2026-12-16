@@ -22,6 +22,26 @@ python3 -B runtime/avionics/test_project11.py
 
 `host_vxworks653 --cases` 与 `host_integrity178 --cases` 列出用例。单独运行 `host_vxworks653 tilt_checked_pre` 和 `host_integrity178 tilt_checked_post` 即可对比提交边界。序号从 0 起，`committed=7608` 表示最后提交的是第 7607 帧。测试程序的 `PASS` 表示实际行为与测试预期一致，包括预期的拒绝、漏检及停算。
 
+## v0.12 台架分区
+
+`bench_vxworks653` 和 `bench_integrity178` 把同一套[台架应用](../../hardware/partition/app12.c)接到 `p11_launch`。编译选项 `P11_ENABLE_BENCH12` 在原有编号之外增加 1200 至 1241 号[场景](../../hardware/sil/cases12.c)。启动先核实计划时刻、场景与帧数，再预留代次。冷启动使用 1，主机 `--warm` 使用模拟存储的 2，并从同一初始状态开始。热启动试验验证旧权限被拒绝，未实现空中热切换。
+
+```sh
+b=../triplex-build
+"$b/bench_vxworks653" spi --frames 225
+"$b/bench_integrity178" spi --frames 225 --warm
+python3 -B hardware/test/campaign.py "$b" ../bench-check --quick
+```
+
+48 B 输入的四个字段须为零。输出依次是投票、可表决端、过期许可和拒绝来源掩码。`PREPARED` 之后还须核对所有十端的票、选中通道、原始观测集合和指令。当前 64 位主机下单份状态 16,792 B，含双缓冲和管理字段的应用 33,888 B。`P11Images` 联合体仍须容纳最大的应用，另算栈和系统开销。内部 272 B 消息和外部 48 B 采样口是两个接口。内部 3,200 至 3,500 µs 传输窗与 APEX 脚本计时独立，不能将两者相加推断物理时限。
+
+[完整复现与反例](../../docs/v012/Results.zh-CN.md)提供 42 个工况。以下单独两次注入预期均返回 3。比较 `committed`、`discarded`、`diagnostics`、`after` 和 `hm`。
+
+```sh
+"$b/bench_vxworks653" nominal --frames 12 --inject pre
+"$b/bench_integrity178" nominal --frames 12 --inject post
+```
+
 ## 接入决策
 
 | 检查项 | VxWorks 653 候选 | INTEGRITY-178 候选 |
@@ -91,6 +111,8 @@ python3 -B runtime/avionics/test_project11.py
 首批记录与[复测](../../docs/v011/portability/repeat.csv)各含 60 次计时任务。复测中 722 帧达到或超过 3.5 ms，最大 48.2413 ms。[时序复核](../../docs/v011/Portability.zh-CN.md)记录了单钟量化误差、提交中延迟和双钟同停的反例。7,720 组额外时序试验通过独立的两帧悬停程序注入假设暂停。主机持续时间没有驱动实际 APEX 时钟。
 
 ## 取得商业资料之后
+
+扩展台架应用需要在下述第 7 步的外部对象构建命令上加 `--bench12`。此选项要求指定 `--target`、`--project` 和 `--objects`，包含五个额外源文件并核查应用状态容量。`object-receipt.json` 的 `bench12` 字段记录选择。未使用真实厂商工具链，主机替身测试及对象清单均不能证明目标平台可用。
 
 1. 在私有受控环境生成两套禁用模板。`python3 -B runtime/avionics/intake11.py --out ../private-p11` 要求新的仓库外目录。`contracts11.py --examples` 另生成合成示例，两者不能互换。
 2. 每个家族分别维护 `P11-1` 清单，填写 SDK、BSP、板号、处理器、编译器版本、评审号及独立输入的 SHA-256。七项为 `compiler`、`mapping`、`sdk_record`、`bsp_record`、`module_schedule`、`hm_table` 和 `memory_map`。哈希能识别字节变化，不能证明来源或供应商授权。

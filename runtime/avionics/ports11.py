@@ -19,7 +19,12 @@ ADAPTER = [HERE/"apex11.c", HERE/"epoch11.c", HERE/"launch11.c", HERE/"sil11.c",
 SOURCES = [*ADAPTER, *(p for folder in ("runtime/src", "engineering/flight",
                                        "engineering/sensors/drivers", "engineering/sensors/frontend")
                         for p in sorted((ROOT/folder).glob("*.c")))]
-HEADERS = sorted({p for parent in [*INCLUDE, ROOT/"runtime/src"] for p in parent.glob("*.h")})
+HEADERS = sorted({p for parent in [*INCLUDE, ROOT/"runtime/src"] for p in parent.glob("*.h")} |
+                 set((ROOT/"engineering/sensors/frontend").glob("*.inc")))
+BENCH_INCLUDE = [ROOT/"hardware"/name for name in ("logic", "sil", "partition")]
+BENCH_SOURCES = [ROOT/"hardware"/path for path in ("logic/guard12.c", "sil/transport12.c",
+                 "sil/bench12.c", "sil/cases12.c", "partition/app12.c")]
+BENCH_HEADERS = sorted({p for parent in BENCH_INCLUDE for p in parent.glob("*.h")})
 ITEMS = {"compiler", "mapping", "sdk_record", "bsp_record", "module_schedule", "hm_table", "memory_map"}
 
 
@@ -56,6 +61,22 @@ def fixture_checks(cc, directory, family, selector):
     proposed.update(process_id_bytes=width, port_id_bytes=width, message_size_bytes=4,
                     name_bytes=32 if width == 4 else 24)
     flags = [*cc, "-DP11_HOST=1", "-D"+selector+"=1", *("-I"+str(p) for p in INCLUDE)]
+    # The extended partition must account for its larger double buffer.
+    bench_flags = [*flags, "-DP11_ENABLE_BENCH12=1", *("-I"+str(p) for p in BENCH_INCLUDE)]
+    for fits in (True, False):
+        report = proposed if fits else dict(proposed, state_bytes=32768)
+        res = subprocess.run([*bench_flags, *review_flags(report), "-c", str(HERE/"review11.c"),
+                              "-o", str(directory/(family+"-bench-review.o"))],
+                             capture_output=True, text=True, cwd=directory, timeout=120)
+        if fits and res.returncode:
+            raise RuntimeError(res.stderr)
+        if not fits and (not res.returncode or "P11_REVIEW_STATE_BYTES" not in res.stderr):
+            raise RuntimeError("Expected double-buffer size rejection")
+    for src in [HERE/"launch11.c", *BENCH_SOURCES]:
+        subprocess.run([*bench_flags, *review_flags(proposed), "-c", str(src),
+                        "-o", str(directory/(family+"-bench-"+src.stem+".o"))],
+                       check=True, cwd=directory, timeout=120)
+    print(f"PASS {family} checked bench startup, C objects and undersized image rejection (host only)")
     for item in (None, "tick_ns", "priority", "stack_units", "stack_unit_bytes", "hm_code",
                  "state_bytes", *intake11.WIDTHS):
         report = proposed.copy()
@@ -218,7 +239,7 @@ def project(target, manifest):
     return cfg, files, report
 
 
-def external(target, manifest, objects):
+def external(target, manifest, objects, bench12=False):
     """Do not execute anything until explicitly given a new --objects folder."""
     cfg, files, report = project(target, manifest)
     manifest_hash = digest(Path(manifest))
@@ -231,11 +252,17 @@ def external(target, manifest, objects):
     selector = FAMILIES[target][0]
     compiler = [str(files["compiler"]), "-I"+str(files["mapping"].parent), *cfg["flags"],
                 "-DP11_EXTERNAL=1", "-D"+selector+"=1", *review_flags(report), *("-I"+str(p) for p in INCLUDE)]
+    sources = list(SOURCES)
+    headers = list(HEADERS)
+    if bench12:
+        compiler.extend(["-DP11_ENABLE_BENCH12=1", *("-I"+str(p) for p in BENCH_INCLUDE)])
+        sources.extend(BENCH_SOURCES)
+        headers.extend(BENCH_HEADERS)
     records = []
     probe = dest/"abi-review.c"
     probe.write_text(abi11.unit(report["layout"]), encoding="ascii", newline="\n")
-    original = {src: digest(src) for src in [probe, *SOURCES, *HEADERS]}
-    for index, source in enumerate([probe, *SOURCES]):
+    original = {src: digest(src) for src in [probe, *sources, *headers]}
+    for index, source in enumerate([probe, *sources]):
         obj = dest / f"{index:02d}-{source.stem}.o"
         subprocess.run([*compiler, "-c", str(source), "-o", str(obj)], cwd=dest, check=True, timeout=300)
         if not obj.is_file() or not obj.stat().st_size:
@@ -251,7 +278,8 @@ def external(target, manifest, objects):
         if digest(dest/item["object"]) != item["object_sha256"]:
             raise ValueError("Object changed during compilation")
     result = {"target": target, "manifest_sha256": manifest_hash, "objects": records,
-              "project_headers": {p.relative_to(ROOT).as_posix(): original[p] for p in HEADERS},
+              "bench12": bool(bench12),
+              "project_headers": {p.relative_to(ROOT).as_posix(): original[p] for p in headers},
               "transitive_sdk_headers": "NOT_VERIFIED",
               "status": "OBJECTS_ONLY", "review": report, "link": "NOT_RUN", "sdk_authenticity": "UNVERIFIED",
               "partition_generation": "NOT_RUN", "hardware": "NOT_RUN"}

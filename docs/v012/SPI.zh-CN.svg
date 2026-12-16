@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 310" width="1200" height="310" role="img" aria-labelledby="title desc">
+<title id="title">一次 SPI 读取失败后，哪些通道还在投票？</title><desc id="desc">第 200 帧 P2 退出，连续 20 帧复核后于第 220 帧重入。</desc>
+<rect width="1200" height="310" rx="14" fill="#f0f6f9"/>
+<g font-family="Segoe UI,Arial,Microsoft YaHei,Noto Sans CJK SC,sans-serif">
+<text x="32" y="45" text-anchor="start" font-size="28" font-weight="700" fill="#102d46">一次 SPI 读取失败后，哪些通道还在投票？</text>
+<text x="1166" y="44" text-anchor="end" font-size="21" font-weight="600" fill="#006959">SIL    /    spi    /    200 Hz</text>
+<text x="73" y="94" text-anchor="middle" font-size="21" font-weight="600" fill="#435e72">帧号</text>
+<text x="73" y="136" text-anchor="middle" font-size="23" font-weight="600" fill="#102d46">P1</text>
+<path d="M132 128H1156" stroke="#cfdee6" stroke-width="2"/>
+<text x="73" y="183" text-anchor="middle" font-size="23" font-weight="600" fill="#102d46">P2</text>
+<path d="M132 175H1156" stroke="#cfdee6" stroke-width="2"/>
+<text x="73" y="230" text-anchor="middle" font-size="23" font-weight="600" fill="#102d46">P3</text>
+<path d="M132 222H1156" stroke="#cfdee6" stroke-width="2"/>
+<text x="200" y="95" text-anchor="middle" font-size="23" font-weight="700" fill="#165a90">199</text>
+<text x="200" y="279" text-anchor="middle" font-size="22" font-weight="600" fill="#435e72">三路正常</text>
+<circle cx="200" cy="128" r="15" fill="#006959" stroke="#006959" stroke-width="3"/>
+<path transform="translate(200 128)" d="M-8 0l5 5 10-11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="200" cy="175" r="15" fill="#006959" stroke="#006959" stroke-width="3"/>
+<path transform="translate(200 175)" d="M-8 0l5 5 10-11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="200" cy="222" r="15" fill="#006959" stroke="#006959" stroke-width="3"/>
+<path transform="translate(200 222)" d="M-8 0l5 5 10-11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="402" y="95" text-anchor="middle" font-size="23" font-weight="700" fill="#165a90">200</text>
+<text x="402" y="279" text-anchor="middle" font-size="22" font-weight="600" fill="#893b1d">读取失败</text>
+<circle cx="402" cy="128" r="15" fill="#006959" stroke="#006959" stroke-width="3"/>
+<path transform="translate(402 128)" d="M-8 0l5 5 10-11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="402" cy="175" r="15" fill="#b04022" stroke="#b04022" stroke-width="3"/>
+<path transform="translate(402 175)" d="M-6 -6l12 12m0-12l-12 12" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="402" cy="222" r="15" fill="#006959" stroke="#006959" stroke-width="3"/>
+<path transform="translate(402 222)" d="M-8 0l5 5 10-11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="604" y="95" text-anchor="middle" font-size="23" font-weight="700" fill="#165a90">201</text>
+<text x="604" y="279" text-anchor="middle" font-size="22" font-weight="600" fill="#435e72">恢复观测</text>
+<circle cx="604" cy="128" r="15" fill="#006959" stroke="#006959" stroke-width="3"/>
+<path transform="translate(604 128)" d="M-8 0l5 5 10-11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="604" cy="175" r="15" fill="#fff" stroke="#a66917" stroke-width="3"/>
+<path transform="translate(604 175)" d="M-6 0h12" fill="none" stroke="#a66917" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="604" cy="222" r="15" fill="#006959" stroke="#006959" stroke-width="3"/>
+<path transform="translate(604 222)" d="M-8 0l5 5 10-11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="882" y="95" text-anchor="middle" font-size="23" font-weight="700" fill="#165a90">219</text>
+<text x="882" y="279" text-anchor="middle" font-size="22" font-weight="600" fill="#435e72">复核中</text>
+<circle cx="882" cy="128" r="15" fill="#006959" stroke="#006959" stroke-width="3"/>
+<path transform="translate(882 128)" d="M-8 0l5 5 10-11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="882" cy="175" r="15" fill="#fff" stroke="#a66917" stroke-width="3"/>
+<path transform="translate(882 175)" d="M-6 0h12" fill="none" stroke="#a66917" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="882" cy="222" r="15" fill="#006959" stroke="#006959" stroke-width="3"/>
+<path transform="translate(882 222)" d="M-8 0l5 5 10-11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1084" y="95" text-anchor="middle" font-size="23" font-weight="700" fill="#165a90">220</text>
+<text x="1084" y="279" text-anchor="middle" font-size="22" font-weight="600" fill="#435e72">恢复投票</text>
+<circle cx="1084" cy="128" r="15" fill="#006959" stroke="#006959" stroke-width="3"/>
+<path transform="translate(1084 128)" d="M-8 0l5 5 10-11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1084" cy="175" r="15" fill="#006959" stroke="#006959" stroke-width="3"/>
+<path transform="translate(1084 175)" d="M-8 0l5 5 10-11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1084" cy="222" r="15" fill="#006959" stroke="#006959" stroke-width="3"/>
+<path transform="translate(1084 222)" d="M-8 0l5 5 10-11" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="742" y="92" text-anchor="middle" font-size="29" font-weight="600" fill="#435e72">···</text>
+</g></svg>

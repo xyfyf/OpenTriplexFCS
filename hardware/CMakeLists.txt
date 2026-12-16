@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Offline bench only. None of the candidate modules has physical I/O.
+add_library(ot_bench STATIC logic/guard12.c sil/transport12.c sil/bench12.c sil/cases12.c)
+target_include_directories(ot_bench PUBLIC logic sil)
+target_link_libraries(ot_bench PUBLIC opentriplex)
+add_executable(triplex_bench sil/main12.c ../runtime/avionics/host/trajectory11.c)
+target_include_directories(triplex_bench PRIVATE ../runtime/avionics/host)
+target_link_libraries(triplex_bench PRIVATE ot_bench)
+set_target_properties(triplex_bench PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+add_executable(triplex_wire analysis/wire12.c)
+target_link_libraries(triplex_wire PRIVATE ot_bench)
+set_target_properties(triplex_wire PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+if(BUILD_TESTING)
+    add_test(NAME wire_delivery COMMAND triplex_wire)
+    foreach(program IN ITEMS test_guard12 test_clock12 test_transport12 test_bench12)
+        add_executable("${program}" "test/${program}.c")
+        target_link_libraries("${program}" PRIVATE ot_bench)
+        add_test(NAME "${program}" COMMAND "${program}")
+    endforeach()
+endif()
+
+if(BUILD_TESTING)
+    foreach(family IN ITEMS vxworks653 integrity178)
+        string(TOUPPER "${family}" selector)
+        set(program "bench_${family}")
+        add_executable("${program}" partition/host12.c partition/app12.c
+            ../runtime/avionics/apex11.c ../runtime/avionics/epoch11.c ../runtime/avionics/launch11.c
+            ../runtime/avionics/mission_port11.c ../runtime/avionics/sil11.c
+            ../runtime/avionics/host/trajectory11.c)
+        target_compile_definitions("${program}" PRIVATE P11_HOST=1 "P11_${selector}=1" P11_ENABLE_BENCH12=1
+            P11_REVIEW_MAJOR_NS=100000000 P11_REVIEW_PHASE_NS=500000 P11_REVIEW_CLOCK_ERROR_NS=10000)
+        target_include_directories("${program}" PRIVATE partition)
+        target_include_directories("${program}" PRIVATE ../runtime/avionics ../runtime/avionics/host)
+        target_link_libraries("${program}" PRIVATE ot_bench)
+        set_target_properties("${program}" PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+        foreach(case IN ITEMS nominal alternate power blind)
+            add_test(NAME "bench12_${family}_${case}" COMMAND "${program}" "${case}" --frames 512)
+        endforeach()
+        add_test(NAME "bench12_${family}_warm" COMMAND "${program}" alternate --frames 512 --warm)
+        set_tests_properties("bench12_${family}_warm" PROPERTIES PASS_REGULAR_EXPRESSION ",OK,OK,2,")
+    endforeach()
+endif()

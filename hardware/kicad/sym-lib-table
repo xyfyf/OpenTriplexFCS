@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "OT12")(type "KiCad")(uri "${KIPRJMOD}/OT12.kicad_sym")(options "")(descr "OpenTriplexFCS bench study"))
+)

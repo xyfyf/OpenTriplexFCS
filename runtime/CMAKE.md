@@ -49,6 +49,8 @@ ctest --test-dir "$build" --output-on-failure
 | `opentriplex` | Static library from all direct C sources in `engineering/flight`, `engineering/sensors/drivers`, `engineering/sensors/frontend` and `runtime/src`. 静态库收录这四个目录下的全部直属 C 源文件。 |
 | `triplex_sil` | Host executable from [cli.c](cli.c). The example commands request absolute north, east and down positions in meters, then heading in radians. [Trace fields](TRACE.md). 示例依次给出北、东、向下绝对位置（米）和航向角（弧度）。 |
 | `triplex_schedule` | [Staged cyclic hover example / 双缓冲周期悬停](CYCLIC.md) |
+| `triplex_bench`, `triplex_wire` | [Virtual receivers and queue schedules](../docs/v012/Guide.md) · [虚拟接收端与排队试验](../docs/v012/Guide.zh-CN.md) |
+| `bench_vxworks653`, `bench_integrity178` | [Partition bench trials](../docs/v012/Results.md) · [台架分区试验](../docs/v012/Results.zh-CN.md) · `BUILD_TESTING=ON` |
 | `triplex_tilt` | [Six-tilt experiment / 六倾转试验](../docs/v011/Review.md) · [中文评审](../docs/v011/Review.zh-CN.md) |
 | `triplex_common`, `triplex_pad`, `triplex_outages` | [Common-cause trials / 共因试验](../docs/v011/Reproduce.md) · [复现](../docs/v011/Reproduce.zh-CN.md) |
 | `host_*`, `layout_*`, `window_*`, `launch_*` | Both [synthetic APEX families](avionics/README.md) require default `BUILD_TESTING=ON`. / [两套合成分区接口](avionics/README.zh-CN.md)使用默认测试构建。 |

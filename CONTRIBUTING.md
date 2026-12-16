@@ -11,7 +11,13 @@ English and Chinese issues and pull requests are welcome. Use one language if th
 - **Safety review / 安全评审** — Pick one [open requirement](runtime/trace.csv) and identify a missing verification method, measurable boundary or independent observation. Preserve status until evidence has been independently reviewed.
 - **Bilingual docs / 双语资料** — Compare the two homepages, improve a technical translation or verify a public source. Include revision, date and applicable jurisdiction.
 
-## v0.11 review tasks / v0.11 协作入口
+## v0.12 review tasks / v0.12 协作入口
+
+- Reproduce [lane re-entry](docs/v012/Guide.md) and test a second fault during the 20-frame check. / 按[逐帧指南](docs/v012/Guide.zh-CN.md)复现重入，检查连续 20 帧复核期间再次发生故障的情形。
+- Audit a [queue schedule](hardware/analysis/delivery.csv) against the receiver masks and [timing assumptions](hardware/README.md). / 核对各接收端的掩码与[传输时序假设](hardware/README.zh-CN.md)。
+- Review the [lab drawings](hardware/kicad) with independent datasheet references. / 用独立核对的器件手册复审台架图纸。
+
+## Continuing review / 持续评审
 
 - Compare [two time bases](tools/windows11.py) and contribute an independently derived rejection case. / 为双时钟检查增加一组独立推导的边界用例。
 - Extend [tilt trials](tools/tilt11.py) with a reproducible command and observed failure. Include a counterexample and its closest passing neighbor. / 用可复现命令提交倾转异常及其相邻通过条件。

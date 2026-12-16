@@ -22,6 +22,26 @@ python3 -B runtime/avionics/test_project11.py
 
 `host_vxworks653 --cases` and `host_integrity178 --cases` list the trials. Compare `host_vxworks653 tilt_checked_pre` with `host_integrity178 tilt_checked_post`. Frames start at zero, so `committed=7608` ends at frame 7607. `PASS` means the test observed its expected behavior. A test can intentionally reproduce a missed detection, rejection or stopped calculation.
 
+## v0.12 bench partition
+
+`bench_vxworks653` and `bench_integrity178` connect the same [bench application](../../hardware/partition/app12.c) to `p11_launch`. The `P11_ENABLE_BENCH12` build adds [profiles](../../hardware/sil/cases12.c) 1200 through 1241. Startup checks the planned release, profile and frame count before reserving the epoch. Cold startup uses 1. The host `--warm` path uses simulated storage at epoch 2 and begins from the same initial state. This checks stale authorization after restart. Airborne takeover remains open.
+
+```sh
+b=../triplex-build
+"$b/bench_vxworks653" spi --frames 225
+"$b/bench_integrity178" spi --frames 225 --warm
+python3 -B hardware/test/campaign.py "$b" ../bench-check --quick
+```
+
+All four fields of the 48 B input must be zero. Output fields are masks for votes, ready receivers, stale permissions and rejected sources. After `PREPARED` the application still compares votes, selection, observed source sets and commands across ten receivers. On the tested 64-bit hosts an image occupies 16,792 B. The application with two banks and management fields occupies 33,888 B. `P11Images` must still fit its largest member, with stack and system overhead accounted for separately. The internal 272 B message and external 48 B sampling port are different interfaces. The internal 3,200 to 3,500 µs transmission window and scripted APEX clock run on separate timelines. Adding them cannot establish physical timing.
+
+The [reproduction guide](../../docs/v012/Results.md) covers 42 cases. Both injections below should exit with code 3. Compare `committed`, `discarded`, `diagnostics`, `after` and `hm`.
+
+```sh
+"$b/bench_vxworks653" nominal --frames 12 --inject pre
+"$b/bench_integrity178" nominal --frames 12 --inject post
+```
+
 ## What differs between the two candidates
 
 | Check | VxWorks 653 candidate | INTEGRITY-178 candidate |
@@ -91,6 +111,8 @@ The [hover](../src/stage11.c) and tilt applications copy the full current image 
 The initial and [repeat](../../docs/v011/portability/repeat.csv) captures each cover 60 timed missions. The second recorded 722 callbacks at or above 3.5 ms with a maximum of 48.2413 ms. The [timing comparison](../../docs/v011/Portability.md) retains single-clock rounding, delay during commit and shared clock counterexamples. A separate two-frame hover program injects hypothetical pauses in 7,720 additional cases. Host callback time never drives an actual APEX clock.
 
 ## After licensed materials become available
+
+For the extended bench application append `--bench12` to the external object build in step 7 below. This option requires `--target`, `--project` and `--objects`. It adds five sources and checks the reviewed state capacity. The `bench12` field in `object-receipt.json` records the choice. The vendor toolchains have not run. Neither host checks nor an object inventory establishes target readiness.
 
 1. Run `python3 -B runtime/avionics/intake11.py --out ../private-p11` for two disabled templates in a new external directory. `contracts11.py --examples` produces separate synthetic examples. Keep project inputs distinct.
 2. Maintain a private `P11-1` manifest per family. Record SDK, BSP, board, processor, compiler version, review ID and a SHA-256 digest for seven distinct inputs named `compiler`, `mapping`, `sdk_record`, `bsp_record`, `module_schedule`, `hm_table` and `memory_map`. Hashes identify bytes without establishing authenticity or license rights.

@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>OpenTriplexFCS · SIL 0.12</title>
+<style>
+:root{--ink:#102e45;--muted:#486273;--teal:#006958;--blue:#195e94;--grid:#d5e1e8;--orange:#953c0c;--paper:#fff;--light:#edf4f8;font:16px/1.52 "Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}body{margin:0;background:var(--light)}.frame{width:min(1200px,95%);margin:auto}
+header{background:#0c293f;color:white;padding:15px 0}header .frame,.line,nav{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+strong{font-size:1.08rem}.brand{font-size:1.2rem;font-weight:700;letter-spacing:.01em}
+.logo{display:inline-block;width:6px;height:20px;transform:skew(-24deg);background:#69ddc0;box-shadow:11px 0 #69ddc0,22px 0 #69ddc0;margin:0 38px -2px 5px}
+.ver{font:600 .84rem Consolas,monospace;color:#ace5de;margin-left:14px}
+button,select{font:inherit;line-height:1.3;border:1px solid #abc0ce;cursor:pointer;padding:8px 13px;border-radius:7px;color:var(--ink);background:#fff;max-width:100%}
+button:hover,button[aria-pressed=true]{background:#e2f6ee;color:var(--teal);border-color:#4c988b}
+button:disabled{opacity:.5;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #bd5900;outline-offset:3px}
+#language{background:none;border-color:#7498b4;color:#fff}
+h1{font-size:clamp(1.55rem,3vw,2.2rem);line-height:1.18;margin:24px 0 10px;letter-spacing:-.015em}
+h2{font-size:1.1rem;line-height:1.35;margin:0 0 12px}h2 i{font:600 .9rem Consolas,monospace;color:var(--teal);margin-right:9px}
+p{margin:6px 0}small,.muted,footer{font-size:.88rem;color:var(--muted)}
+.box{background:var(--paper);border-radius:13px;padding:19px 22px;border:1px solid var(--grid);min-width:0}
+#run{margin:16px 0 12px;border-left:5px solid var(--teal)}
+#run.fail{border-left-color:var(--orange)}
+#run strong{display:block;margin-top:12px;overflow-wrap:anywhere}
+#runlabel{font-weight:650}
+#case{font:600 1rem Consolas,monospace;min-width:min(245px,100%)}
+#outcome,#decision{display:inline-block;background:#dff4eb;padding:4px 10px;border-radius:6px;color:#005d49;font-weight:700;overflow-wrap:anywhere}
+#outcome.fail,#decision.fail{background:#ffeadf;color:var(--orange)}
+#outcome.abort{background:#fff3cd;color:#794000}
+.panels{display:grid;grid-template-columns:1.1fr 1fr;gap:12px}
+#now{background:#11334d;color:#fff;border-radius:9px;padding:11px 15px;margin:13px 0 9px;font-family:Consolas,"Microsoft YaHei",monospace}
+#now strong{font-size:1.18rem}#phase{color:#7fe6cf}
+#plot{display:block;width:100%;height:172px;margin-top:5px;cursor:crosshair;touch-action:pan-y}
+input[type=range]{width:100%;margin:3px auto 6px;accent-color:var(--teal);cursor:pointer}
+.readouts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.readouts>div{padding:7px 0;border-top:1px solid var(--grid);overflow-wrap:anywhere}.readouts b{display:block;font-size:1.18rem;color:var(--ink)}
+nav{justify-content:flex-start;gap:6px}nav button{padding:7px 11px;font-size:.92rem}
+#timeline{margin-bottom:12px}
+table{width:100%;border-collapse:collapse;font-size:.94rem;line-height:1.3}th,td{border-bottom:1px solid var(--grid);text-align:right;padding:6px 4px;font-weight:500}th:first-child,td:first-child{text-align:left}
+thead th{font-size:.84rem;font-weight:650;color:var(--muted)}
+td.on{color:var(--teal);font-weight:700}td.off{color:#657c89}td.bad,.warn{color:var(--orange);font-weight:700}
+#ends{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;margin:10px 0}
+#ends div{padding:5px 1px;text-align:center;border-radius:5px;border:1px solid #c5d7e1;background:#edf5f9}
+#ends div.bad{color:var(--orange);background:#ffefe5;border-color:#f2c5af}#ends b{display:block;font:600 .96rem Consolas,monospace}
+#ends span{font-size:.8rem}#ends div.empty{color:#587285;background:#fafcfd}
+#mask{margin-top:8px}#mask small{display:block}#mask b{font-size:1.04rem}
+#checks{display:flex;gap:5px 20px;flex-wrap:wrap;margin-top:11px}
+#checks span{font-size:.92rem}#signals{margin-top:10px}
+#signals .readouts{grid-template-columns:repeat(3,minmax(0,1fr))}
+#footer{margin:17px 0 28px;overflow-wrap:anywhere}.hint{margin-top:11px}
+code{font: .9rem/1.55 Consolas,monospace;overflow-wrap:anywhere;user-select:all}
+@media(max-width:825px){.panels{grid-template-columns:1fr}.box{padding:15px}.frame{width:94%}#plot{height:156px}}
+@media(max-width:530px){.readouts{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.box{padding:13px}.line,header .frame{gap:8px}table{font-size:.84rem}.ver{display:none}#language{padding:7px 9px}.brand{font-size:1.02rem}#now{font-size:.9rem}nav button{font-size:.84rem;padding:7px}#case{width:100%}th,td{padding:6px 2px}#ends{gap:3px}#ends b{font-size:.76rem}#signals .readouts b{font-size:.95rem}#signals small{font-size:.79rem}}
+@media print{.box{break-inside:avoid}header,button,nav,input{display:none!important}body{background:white}.panels{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><div class="frame"><div class="brand"><span class="logo"></span>OpenTriplexFCS<span class="ver">SIL / 0.12</span></div><button id="language">English</button></div></header>
+<main class="frame">
+<h1 data-t="一帧控制指令是怎样产生的|How a control command reaches the model"></h1>
+<p class="muted" data-t="42 个软件在环工况 · 5 毫秒仿真周期 · 三条计算通道、两条通信链路、十个模拟接收端|42 software-in-the-loop scenarios · 5 ms simulated period · Three lanes, two paths and ten receivers"></p>
+<noscript>本地交互回放需要启用 JavaScript。This offline replay requires JavaScript.</noscript>
+<section class="box" id="run">
+<div class="line"><div class="line"><label id="runlabel" for="case" data-t="选择工况|Scenario"></label><select id="case"></select></div><span id="outcome"></span></div>
+<strong id="caption"></strong><p class="muted" id="summary"></p>
+</section>
+<section class="box" id="timeline">
+<div class="line"><nav id="metrics" aria-label="Chart"><button data-key="height_m" data-t="高度|Height"></button><button data-key="speed_mps" data-t="向北速度|North velocity"></button><button data-key="tilt_deg" data-t="平均倾角|Mean tilt"></button><button data-key="energy_kwh" data-t="累计能量|Energy"></button></nav><small id="legend"></small></div>
+<svg id="plot" xmlns="http://www.w3.org/2000/svg" role="img"></svg>
+<input type="range" id="cursor" min="0" max="1" step="1" value="0" aria-label="Replay sample">
+<div class="line"><nav><button id="previous" data-t="上一点|Previous"></button><button id="next" data-t="下一点|Next"></button><button id="event" data-t="故障注入|Fault onset"></button><button id="end" data-t="末帧|Last attempt"></button></nav><small id="sample"></small></div>
+<div class="line" id="now"><strong id="tick"></strong><span id="phase"></span><span id="decision"></span></div>
+<div id="state" class="readouts"></div><p class="muted" id="stopInfo"></p>
+</section>
+<div class="panels">
+<section class="box"><h2><i>01</i><span data-t="采集与状态估计|Acquisition and state estimation"></span></h2>
+<table id="sensors"></table><p class="muted hint" data-t="✓ 本帧读数成功　I/O 通信失败　· 无新有效样本　— 本帧未提交。气压测量延迟三帧读取。|✓ successful read　I/O transfer failure　· no new valid sample　— uncommitted. Barometer reads lag by three frames."></p>
+<div id="signals"></div>
+</section>
+<section class="box"><h2><i>02</i><span data-t="候选指令、许可与传输|Offers, grants and transport"></span></h2>
+<table id="lanes"></table>
+<p class="muted hint" data-t="路径栏表示至少一个接收端接收成功。若同一源的两份报文内容冲突，该源本帧失去投票资格。|A path mark means at least one receiver accepted a copy. Conflicting copies disqualify that source for the frame."></p>
+<div id="mask" class="readouts"></div><div id="checks"></div>
+</section>
+<section class="box"><h2><i>03</i><span data-t="十个接收端的投票|Votes at the ten receivers"></span></h2>
+<div id="ends"></div><p class="muted" id="endInfo"></p><p class="hint" id="voted"></p>
+<p class="muted" data-t="每格列出相容通道的编号。接收端按源编号计票，同一源经 A、B 路送达只算一次。模型还要回查原始候选指令。|Each cell lists supporting lanes. Copies via A and B count once per source. The model also checks the original offers."></p>
+</section>
+<section class="box"><h2><i>04</i><span data-t="控制律与执行机构响应|Control law and actuator response"></span></h2>
+<p id="demand"></p><table id="commands"></table><p id="surfaces" class="muted hint"></p>
+</section>
+</div>
+<footer id="footer"><b data-t="如何复现|Reproduce this trace"></b><br><code id="cli"></code>
+<p data-t="这是内置采样记录。滑块按存档点移动，曲线横轴为尝试帧的起始时间，折线只连接采样点。故障前后额外保留若干帧。数字来自主机模型，未连接物理设备。|The slider follows archived samples. The time axis marks attempted frame starts. Lines only connect samples, with extra frames around events. All data are from a host model with no physical devices."></p>
+<p data-t="仅供研究。停止仿真无法证明真实飞行器能安全处置故障。未经适航批准。|Research only. Stopping a simulation does not demonstrate safe aircraft recovery. No flight approval."></p></footer>
+</main>
+{{RECORDS}}
+<script>
+"use strict";
+const el=id=>document.getElementById(id), db=JSON.parse(el("records").textContent);
+let zh=!navigator.language.toLowerCase().startsWith("en"), idx=0, metric="height_m", active, points;
+const t=(cn,en)=>zh?cn:en, fmt=(n,k=2)=>n==null?"—":(Math.abs(Number(n))<.5*Math.pow(10,-k)?0:Number(n)).toFixed(k);
+const units={height_m:"m",speed_mps:"m/s",tilt_deg:"°",energy_kwh:"kWh"};
+const phases={hover:"悬停",climb:"爬升",level:"平飞准备",outbound:"向巡航倾转",cruise:"巡航",inbound:"向悬停回转",stabilize:"稳定",descent:"下降",final:"低空悬停",abort:"中止倾转",forward:"前飞",fixed:"固定倾角",retain:"保持高度"};
+const mask=m=>[1,2,3].filter(n=>m&(1<<(n-1))).join("·")||"—";
+function tag(parent,name,value=null,cls=""){
+  const it=document.createElement(name); if(cls)it.className=cls;
+  if(value!=null)it.textContent=value;parent.append(it);return it;
+}
+function show(id,text){el(id).textContent=text}
+function stats(node,data){
+  node.replaceChildren();
+  for(const [label,number] of data){const d=tag(node,"div");tag(d,"small",label);tag(d,"b",number)}
+}
+function table(id,cols,values){
+  const tab=el(id);tab.replaceChildren();
+  const title=tag(tag(tab,"thead"),"tr");
+  for(const label of cols)tag(title,"th",label).scope="col";
+  const body=tag(tab,"tbody");
+  for(const row of values){
+    const tr=tag(body,"tr");
+    row.forEach((cell,i)=>{const e=tag(tr,i?"td":"th",cell,cell==="✓"?"on":cell==="I/O"?"bad":cell==="·"?"off":"");
+      if(!i)e.scope="row"});
+  }
+}
+function localise(){
+  document.documentElement.lang=zh?"zh-CN":"en";
+  for(const e of document.querySelectorAll("[data-t]"))e.textContent=e.dataset.t.split("|")[zh?0:1];
+  show("language",t("English","简体中文"));
+  el("case").replaceChildren();
+  db.cases.forEach((c,i)=>{let item=tag(el("case"),"option",String(i+1).padStart(2,"0")+"   "+c.case);item.value=c.case});
+  el("case").value=active.case;
+  el("cursor").setAttribute("aria-label",t("回放采样点","Replay sample"));
+  show("caption",db.labels[active.case][zh?0:1]);
+  let ok=active.stage==="OK",abort=ok&&active.phase==="abort";
+  el("run").classList.toggle("fail",!ok);
+  show("outcome",ok?(abort?t("中止倾转，算至末帧","Abort to time limit"):t("算至末帧","Run completed")):
+    t("停止  ·  ","Stopped  ·  ")+active.stage+" / "+active.flight);
+  el("outcome").className=ok?(abort?"abort":""):"fail";
+  const a=Number(active.onset)/200;
+  const info=Number(active.span)?t("注入始于 ","Injection at ")+fmt(a,3)+" s   ·   ":"";
+  show("summary",info+t("已提交 ","Committed ")+Number(active.committed).toLocaleString("en-US")+" / 27,600"+
+    t(" 帧   ·   峰值高度跟踪误差 "," frames   ·   Peak height error ")+fmt(active.peak_error_m,3)+" m");
+  show("cli","triplex_bench "+active.case+" --details --stride 400");
+  el("event").disabled=active.case==="nominal";
+  update();
+}
+function chart(){
+  let plot=el("plot"),w=Math.max(240,plot.clientWidth),h=plot.clientHeight,l=56,r=w-14,top=12,bottom=h-26;
+  plot.replaceChildren();
+  const values=points.map(s=>s[metric]), lo=Math.min(...values,0), hi=Math.max(...values,0);
+  const span=Math.max(hi-lo,metric==="energy_kwh" ? .02 : .01);
+  const maxFrame=Math.max(1,points.at(-1).frame), sx=f=>l+(r-l)*f/maxFrame, sy=n=>bottom-(bottom-top)*(n-lo)/span;
+  function item(name,attrs){
+    const it=document.createElementNS("http://www.w3.org/2000/svg",name);
+    for(const [k,v] of Object.entries(attrs))it.setAttribute(k,v);
+    plot.append(it);return it;
+  }
+  function label(x,y,v,anchor="end"){item("text",{x,y,fill:"#486273","font-size":12,"text-anchor":anchor}).textContent=v}
+  for(let i=0;i<3;i++){
+    const v=lo+span*i/2,y=sy(v);
+    item("line",{x1:l,x2:r,y1:y,y2:y,stroke:"#d1dfe9"});
+    label(l-8,y+4,fmt(v,span>2?1:3));
+    label(sx(maxFrame*i/2),h-6,fmt(maxFrame*i/400,maxFrame<2000?2:1)+" s",i===0?"start":i===2?"end":"middle");
+  }
+  if(Number(active.span)){
+    const x=sx(+active.onset);
+    item("line",{x1:x,x2:x,y1:top,y2:bottom,stroke:"#bd5709","stroke-width":2,"stroke-dasharray":"5 4"});
+  }
+  const path=points.map((s,i)=>(i?"L":"M")+sx(s.frame).toFixed(2)+" "+sy(s[metric]).toFixed(2)).join(" ");
+  item("path",{d:path,fill:"none",stroke:"#087663","stroke-width":3,"stroke-linejoin":"round"});
+  const s=points[idx],x=sx(s.frame),y=sy(s[metric]);
+  item("line",{x1:x,x2:x,y1:top,y2:bottom,stroke:"#1b517d","stroke-width":1.5});
+  item("circle",{cx:x,cy:y,r:5.5,fill:s.commit?"#155782":"#b03d07",stroke:"#fff","stroke-width":2});
+  show("legend",(Number(active.span)?t("橙色虚线为注入点  ·  ","Orange dash marks onset  ·  "):"")+
+    fmt(s[metric],3)+" "+units[metric]);
+  plot.setAttribute("aria-label",metric+" "+el("legend").textContent);
+  for(const button of document.querySelectorAll("[data-key]"))button.setAttribute("aria-pressed",button.dataset.key===metric);
+  plot.onclick=e=>{
+    const k=(e.clientX-plot.getBoundingClientRect().left-l)*maxFrame/(r-l);
+    let select=0;points.forEach((p,i)=>{if(Math.abs(p.frame-k)<Math.abs(points[select].frame-k))select=i});
+    move(select);
+  };
+}
+function update(){
+  const d=points[idx],accepted=Boolean(d.commit), ons=[1,2,4], rows=[];
+  el("cursor").value=idx;el("previous").disabled=idx===0;el("next").disabled=idx+1===points.length;
+  show("tick",t("帧 ","Frame ")+d.frame+"   /   "+fmt(d.frame/200,3)+" s");
+  show("sample",t("存档点 ","Sample ")+(idx+1)+" / "+points.length);
+  show("phase",zh?(phases[d.phase]||d.phase):d.phase);
+  show("decision",accepted?t("已提交","Committed"):d.stage+" / "+d.flight);
+  el("decision").className=accepted?"":"fail";
+  stats(el("state"),[[t("模型高度","Model height"),fmt(d.height_m)+" m"],[t("向北速度","North velocity"),fmt(d.speed_mps)+" m/s"],
+    [t("平均实际倾角","Mean actual tilt"),fmt(d.tilt_deg)+"°"],[t("累计能量","Energy"),fmt(d.energy_kwh,3)+" kWh"]]);
+  show("stopInfo",accepted?t("上方为该帧积分后状态，状态时间 ","State after this step at ")+fmt(d.time_s,3)+" s":
+    t("本帧未提交。上方保持最近一次提交的模型状态，空白处没有本帧输出。","Frame refused. The values above retain the previous state. No new output is shown."));
+  el("stopInfo").className=accepted?"muted":"warn";
+  for(const [key,name,hz] of [["imu",t("惯性","IMU"),200],["baro",t("气压","Barometer"),50],
+        ["mag",t("磁场","Magnetometer"),40],["gnss","GNSS",10],["dp",t("差压","Differential"),50]]){
+    rows.push([name,hz,...ons.map(b=>!accepted?"—":d[key+"_ok"]&b?"✓":d[key+"_io"]&b?"I/O":"·")]);
+  }
+  table("sensors",[t("输入","Input"),"Hz","P1","P2","P3"],rows);
+  const signals=el("signals");signals.replaceChildren();
+  if(accepted){
+    tag(signals,"b","P"+(d.selected+1)+t(" 的滤波估计"," filter estimate"));
+    stats(tag(signals,"div",null,"readouts"),[[t("滚转","Roll"),fmt(d.nav_roll_deg)+"°"],[t("俯仰","Pitch"),fmt(d.nav_pitch_deg)+"°"],[t("航向","Yaw"),fmt(d.nav_yaw_deg)+"°"]]);
+    const ages=["baro","mag","gnss"].map(k=>d[k+"_age_us"]===4294967295?"—":fmt(d[k+"_age_us"]/1000,0)).join(" / ");
+    tag(signals,"small",t("气压、磁场、GNSS 观测年龄 ","Baro / magnetic / GNSS ages ")+ages+" ms");
+  }else tag(signals,"span",t("没有已提交的本帧估计。","No estimate committed for this frame."),"warn");
+  const masks=[["nav_mask",t("导航可用","Navigation")],["offer_mask",t("候选指令","Candidate")],
+    ["permit_a",t("A 路许可","Grant A")],["permit_b",t("B 路许可","Grant B")],
+    ["path_a",t("A 路接收","Path A received")],["path_b",t("B 路接收","Path B received")]];
+  table("lanes",[t("处理环节","Stage"),"P1","P2","P3"],masks.map(([k,name])=>[name,...ons.map(b=>d[k]==null?"—":d[k]&b?"✓":"·")]));
+  stats(el("mask"),[[t("接收","Accepted"),d.accepted],[t("丢失","Lost"),d.lost],[t("拒绝","Rejected"),d.rejected],[t("冲突源","Conflict"),mask(d.conflict_mask)]]);
+  const checks=el("checks");checks.replaceChildren();
+  for(const [k,label] of [["crc","CRC"],["time",t("时限","Timing")],["epoch",t("启动代号","Epoch")],["old_frame",t("旧帧","Old frame")]]){
+    if(d[k])tag(checks,"span",label+" × "+d[k],"warn");
+  }
+  for(const [k,label] of [["fast_fault",t("主时钟域","Main domain")],["window_fault",t("观测时钟域","Witness domain")],
+    ["echo_fault",t("回读","Readback")],["stale_grant",t("过期许可","Stale grant")],["offline",t("已离线","Offline")]]){
+    if(d[k])tag(checks,"span",label+"  P"+mask(d[k]),"warn");
+  }
+  if(!checks.children.length)tag(checks,"small",t("计数为所选帧的接收事件。","Counts refer to this frame only."));
+  const ends=el("ends");ends.replaceChildren();
+  for(let i=0;i<10;i++){
+    const bit=1<<i, node=tag(ends,"div",null,(d.split_ends|d.no_pair_ends)&bit?"bad":!(d.ready_ends&bit)?"empty":"");
+    tag(node,"span","E"+i);tag(node,"b",mask(d["end"+i]));
+  }
+  const ready=Array.from({length:10},(_,i)=>(d.ready_ends>>i)&1).reduce((a,b)=>a+b,0);
+  show("endInfo",t("产生有效相容对的接收端 ","Receivers with a compatible pair ")+ready+" / 10");
+  show("voted",accepted?t("选择通道 ","Selected lane ")+"P"+(d.selected+1)+t("，支持票 "," · Support ")+mask(d.vote_mask):
+    t("没有发布新的仿真指令。","No new command committed."));
+  show("demand",accepted?t("总推力需求 ","Thrust demand ")+fmt(d.force_N,0)+" N   ·   "+t("三轴力矩 ","Moments ")+
+    [d.roll_Nm,d.pitch_Nm,d.yaw_Nm].map(n=>fmt(n,1)).join(" / ")+" N·m":"—");
+  const commands=[];
+  for(let j=0;j<6;j++)commands.push(["T"+j,fmt(d["target_thrust_"+j],1),fmt(d["actual_thrust_"+j],1),
+    fmt(d["target_tilt_"+j],2),fmt(d["actual_tilt_"+j],2)]);
+  table("commands",[t("站","Unit"),t("目标 N","Cmd N"),t("实际 N","Act N"),t("目标 °","Cmd °"),t("实际 °","Act °")],commands);
+  show("surfaces",accepted?t("四个舵面的目标 → 实际偏角（°）　","Surfaces, target → actual (°)   ")+
+    [0,1,2,3].map(i=>fmt(d["target_surface_"+i],2)+" → "+fmt(d["actual_surface_"+i],2)).join("   /   "):
+    t("被拒绝的候选不作为输出展示。","Rejected proposals are not shown as commands."));
+  chart();
+}
+function move(i){idx=Math.max(0,Math.min(i,points.length-1));update()}
+function setCase(which){
+  active=db.cases.find(c=>c.case===which)||db.cases[0];
+  points=db.frames[active.case].map(row=>Object.fromEntries(row.map((v,i)=>[db.keys[i],v])));
+  el("cursor").max=points.length-1;
+  idx=active.stage!=="OK"?points.length-1:points.findIndex(x=>x.frame===(active.case==="nominal"?12000:Number(active.onset)));
+  if(idx<0)idx=0;
+  localise();
+}
+el("language").onclick=()=>{zh=!zh;localise()};
+el("case").onchange=e=>setCase(e.target.value);
+el("cursor").oninput=e=>move(+e.target.value);
+el("previous").onclick=()=>move(idx-1);
+el("next").onclick=()=>move(idx+1);
+el("end").onclick=()=>move(points.length-1);
+el("event").onclick=()=>move(points.findIndex(d=>d.frame===+active.onset));
+for(const b of document.querySelectorAll("[data-key]"))b.onclick=()=>{metric=b.dataset.key;chart()};
+window.addEventListener("resize",chart);
+const query=new URLSearchParams(location.hash.slice(1));
+if(query.has("lang"))zh=query.get("lang")==="zh";
+setCase(query.get("case"));
+</script>
+</body>
+</html>

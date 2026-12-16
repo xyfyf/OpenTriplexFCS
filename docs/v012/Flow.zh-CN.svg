@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1290" viewBox="0 0 1200 1290" role="img" aria-labelledby="title desc">
+<title id="title">从传感器到飞行响应</title><desc id="desc">每 5 毫秒推进一帧。三路估计和控制经两种表决路径之一驱动六自由度仿真。</desc>
+<defs><marker id="arr" markerUnits="userSpaceOnUse" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10Z" fill="#527689"/></marker></defs>
+<g font-family="Segoe UI,Arial,Microsoft YaHei,Noto Sans CJK SC,sans-serif">
+<rect x="0" y="0" width="1200" height="1290" rx="0" fill="#f4f8fb" stroke="none" stroke-width="1.6"/>
+<rect x="0" y="0" width="1200" height="118" rx="0" fill="#0b2941" stroke="none" stroke-width="1.6"/>
+<path d="M45 75 l16 -33" stroke="#61dcc2" stroke-width="9"/>
+<path d="M62 75 l16 -33" stroke="#61dcc2" stroke-width="9"/>
+<path d="M79 75 l16 -33" stroke="#61dcc2" stroke-width="9"/>
+<text x="120" y="54" font-size="34" font-weight="700" text-anchor="start" fill="#ffffff">从传感器到飞行响应</text>
+<text x="121" y="89" font-size="21" font-weight="400" text-anchor="start" fill="#cce1eb">OpenTriplexFCS    /    六倾转推进器 · 软件在环</text>
+<text x="1156" y="54" font-size="34" font-weight="700" text-anchor="end" fill="#6de4c5">200 Hz</text>
+<text x="1156" y="89" font-size="20" font-weight="400" text-anchor="end" fill="#cce1eb">每帧 5 ms 仿真时间</text>
+<text x="42" y="159" font-size="21" font-weight="700" text-anchor="start" fill="#006959">01</text>
+<text x="88" y="159" font-size="22" font-weight="700" text-anchor="start" fill="#102d46">三套虚拟传感器，每套按以下频率采集</text>
+<rect x="42" y="181" width="204" height="111" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="144" y="213" font-size="23" font-weight="700" text-anchor="middle" fill="#102d46">惯性测量</text>
+<text x="144" y="244" font-size="20" font-weight="400" text-anchor="middle" fill="#435e72">ICM-42688-P</text>
+<text x="144" y="273" font-size="20" font-weight="700" text-anchor="middle" fill="#006959">SPI  ·  200 Hz</text>
+<path d="M144 292 V312" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<rect x="258" y="181" width="204" height="111" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="360" y="213" font-size="23" font-weight="700" text-anchor="middle" fill="#102d46">气压高度</text>
+<text x="360" y="244" font-size="20" font-weight="400" text-anchor="middle" fill="#435e72">BMP280</text>
+<text x="360" y="273" font-size="20" font-weight="700" text-anchor="middle" fill="#006959">I²C  ·  50 Hz</text>
+<path d="M360 292 V312" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<rect x="474" y="181" width="204" height="111" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="576" y="213" font-size="23" font-weight="700" text-anchor="middle" fill="#102d46">空速差压</text>
+<text x="576" y="244" font-size="20" font-weight="400" text-anchor="middle" fill="#435e72">MS4525DO</text>
+<text x="576" y="273" font-size="20" font-weight="700" text-anchor="middle" fill="#006959">I²C  ·  50 Hz</text>
+<path d="M576 292 V312" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<rect x="690" y="181" width="204" height="111" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="792" y="213" font-size="23" font-weight="700" text-anchor="middle" fill="#102d46">三轴磁场</text>
+<text x="792" y="244" font-size="20" font-weight="400" text-anchor="middle" fill="#435e72">LIS3MDL</text>
+<text x="792" y="273" font-size="20" font-weight="700" text-anchor="middle" fill="#006959">I²C  ·  40 Hz</text>
+<path d="M792 292 V312" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<rect x="906" y="181" width="204" height="111" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="1008" y="213" font-size="23" font-weight="700" text-anchor="middle" fill="#102d46">卫星导航</text>
+<text x="1008" y="244" font-size="20" font-weight="400" text-anchor="middle" fill="#435e72">UBX-NAV-PVT</text>
+<text x="1008" y="273" font-size="20" font-weight="700" text-anchor="middle" fill="#006959">UART  ·  10 Hz</text>
+<path d="M1008 292 V312" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<path d="M144 312 H1008" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<path d="M216 312 V338" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="42" y="340" width="348" height="96" rx="12" fill="#e1f4ef" stroke="#85c9ba" stroke-width="1.6"/>
+<text x="216" y="376" font-size="23" font-weight="700" text-anchor="middle" fill="#006959">P1   /   校验与时间对齐</text>
+<text x="216" y="410" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">15 状态误差卡尔曼滤波</text>
+<path d="M216 436 V469" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M576 312 V338" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="402" y="340" width="348" height="96" rx="12" fill="#e1f4ef" stroke="#85c9ba" stroke-width="1.6"/>
+<text x="576" y="376" font-size="23" font-weight="700" text-anchor="middle" fill="#006959">P2   /   校验与时间对齐</text>
+<text x="576" y="410" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">15 状态误差卡尔曼滤波</text>
+<path d="M576 436 V469" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M936 312 V338" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="762" y="340" width="348" height="96" rx="12" fill="#e1f4ef" stroke="#85c9ba" stroke-width="1.6"/>
+<text x="936" y="376" font-size="23" font-weight="700" text-anchor="middle" fill="#006959">P3   /   校验与时间对齐</text>
+<text x="936" y="410" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">15 状态误差卡尔曼滤波</text>
+<path d="M936 436 V469" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="42" y="471" width="1068" height="94" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="576" y="506" font-size="25" font-weight="700" text-anchor="middle" fill="#102d46">02   /   交叉检查与模式选择</text>
+<text x="576" y="540" font-size="20" font-weight="400" text-anchor="middle" fill="#435e72">高度与空速参照 · 机翼承载 · 推力、倾角、舵位与电源反馈 · 任务目标</text>
+<path d="M216 565 V595" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="42" y="597" width="348" height="114" rx="12" fill="#e8f2fd" stroke="#9dbfdc" stroke-width="1.6"/>
+<text x="216" y="631" font-size="23" font-weight="700" text-anchor="middle" fill="#165a90">P1   /   控制律</text>
+<text x="216" y="664" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">航迹、速度、姿态与倾转</text>
+<text x="216" y="693" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">受限分配与指令复核</text>
+<path d="M216 711 V730" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<path d="M576 565 V595" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="402" y="597" width="348" height="114" rx="12" fill="#e8f2fd" stroke="#9dbfdc" stroke-width="1.6"/>
+<text x="576" y="631" font-size="23" font-weight="700" text-anchor="middle" fill="#165a90">P2   /   控制律</text>
+<text x="576" y="664" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">航迹、速度、姿态与倾转</text>
+<text x="576" y="693" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">受限分配与指令复核</text>
+<path d="M576 711 V730" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<path d="M936 565 V595" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="762" y="597" width="348" height="114" rx="12" fill="#e8f2fd" stroke="#9dbfdc" stroke-width="1.6"/>
+<text x="936" y="631" font-size="23" font-weight="700" text-anchor="middle" fill="#165a90">P3   /   控制律</text>
+<text x="936" y="664" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">航迹、速度、姿态与倾转</text>
+<text x="936" y="693" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">受限分配与指令复核</text>
+<path d="M936 711 V730" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<path d="M216 730 H936" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<path d="M576 730 V750" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="42" y="752" width="1068" height="58" rx="12" fill="#102d46" stroke="none" stroke-width="1.6"/>
+<text x="576" y="789" font-size="23" font-weight="700" text-anchor="middle" fill="#fff">03   /   隔离异常通道，按程序选择一条表决路径</text>
+<path d="M264 810 V841" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M264 985 V1015" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M807 810 V841" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M807 985 V1015" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="42" y="843" width="444" height="142" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="264" y="881" font-size="26" font-weight="700" text-anchor="middle" fill="#165a90">triplex_tilt</text>
+<text x="264" y="921" font-size="22" font-weight="400" text-anchor="middle" fill="#102d46">进程内比较候选指令</text>
+<text x="264" y="956" font-size="21" font-weight="400" text-anchor="middle" fill="#435e72">直接选取相容指令</text>
+<rect x="504" y="843" width="606" height="142" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="807" y="881" font-size="26" font-weight="700" text-anchor="middle" fill="#165a90">triplex_bench</text>
+<text x="807" y="918" font-size="22" font-weight="400" text-anchor="middle" fill="#102d46">时窗许可 → A / B 双链路 → 10 个接收端</text>
+<text x="807" y="954" font-size="21" font-weight="400" text-anchor="middle" fill="#435e72">逐端表决，核对各端结果与原始候选指令</text>
+<rect x="42" y="1017" width="1068" height="79" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="576" y="1050" font-size="23" font-weight="700" text-anchor="middle" fill="#102d46">04   /   功率与执行机构检查</text>
+<text x="576" y="1079" font-size="21" font-weight="400" text-anchor="middle" fill="#435e72">6 路推力 + 6 路倾转角 + 4 路舵偏角</text>
+<path d="M576 1096 V1121" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="42" y="1123" width="1068" height="89" rx="12" fill="#e1f4ef" stroke="#85c9ba" stroke-width="1.6"/>
+<text x="576" y="1158" font-size="24" font-weight="700" text-anchor="middle" fill="#006959">05   /   六自由度模型积分与包线检查</text>
+<text x="576" y="1190" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">整帧通过后提交新状态，生成下一帧观测</text>
+<path d="M1110 1168 H1154 V151 H854" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr)"/>
+<rect x="1127" y="550" width="55" height="132" rx="12" fill="#f4f8fb" stroke="none" stroke-width="1.6"/>
+<text x="1154" y="594" font-size="22" font-weight="700" text-anchor="middle" fill="#006959">下</text>
+<text x="1154" y="623" font-size="22" font-weight="700" text-anchor="middle" fill="#006959">一</text>
+<text x="1154" y="652" font-size="22" font-weight="700" text-anchor="middle" fill="#006959">帧</text>
+<text x="576" y="1260" font-size="20" font-weight="700" text-anchor="middle" fill="#773e13">仅驱动主机内的飞机模型。拒绝提交会停止仿真，实机故障处置仍待验证。</text>
+</g></svg>

@@ -154,3 +154,5 @@ if(BUILD_TESTING)
         add_test(NAME "${name}" COMMAND "${name}")
     endforeach()
 endif()
+
+add_subdirectory(hardware)

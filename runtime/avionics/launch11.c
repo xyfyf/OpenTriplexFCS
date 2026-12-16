@@ -29,8 +29,16 @@ unsigned p11_launch(const P11Launch *request,P11Images *images)
     if(!request||!images)return finish(P11_BOOT_ARGUMENT);
     const P11Launch r=*request;
     bool hover=r.profile==P11_PROFILE_HOVER;
+    bool available=hover||(r.profile>=P11_PROFILE_NOMINAL&&r.profile<=P11_PROFILE_NO_EXIT);
+#ifdef P11_ENABLE_BENCH12
+    bool bench=r.profile>=A12_FIRST_PROFILE&&r.profile-A12_FIRST_PROFILE<s12_count();
+    if(bench){
+        S12Case scenario;
+        available=s12_lookup(s12_name(r.profile-A12_FIRST_PROFILE),&scenario)&&r.frames>scenario.onset;
+    }
+#endif
     if(!r.owner||!r.frames||r.frames>M11_FRAMES||r.counter==UINT_MAX||
-       (!hover&&(r.profile<P11_PROFILE_NOMINAL||r.profile>P11_PROFILE_NO_EXIT))||
+       !available||
        r.warm!=(r.counter!=0)||!r.bank||!r.advance||!r.store||!r.witness)
         return finish(P11_BOOT_ARGUMENT);
 
@@ -48,7 +56,15 @@ unsigned p11_launch(const P11Launch *request,P11Images *images)
     boot.reserve=e11_reserve(&p,r.bank,r.owner,r.counter,E11_BYTES,r.advance,r.store);
     if(boot.reserve!=E11_OK)return finish(P11_BOOT_JOURNAL);
     boot.epoch=p.epoch;
-    P11Application app=hover?p11_sil(&images->hover):p11_mission(&images->tilt);
+    P11Application app;
+#ifdef P11_ENABLE_BENCH12
+    if(bench){
+        app=a12_application(&images->bench);
+    }else
+#endif
+    {
+        app=hover?p11_sil(&images->hover):p11_mission(&images->tilt);
+    }
     /* NORMAL may dispatch the periodic process without returning here.
      * Record the reserved epoch first. Inspect P11Review for execution. */
     if(!p11_install_checked(&p,&app,r.witness))return finish(P11_BOOT_INSTALL);

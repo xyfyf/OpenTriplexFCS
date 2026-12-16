@@ -15,7 +15,7 @@ enum M11Phase {
 enum M11Code {
     M11_OK,M11_INPUT,M11_SEQUENCE,M11_SENSORS,M11_VERTICAL,M11_AIRDATA,
     M11_CONTROL,M11_QUORUM,M11_EFFECTOR,M11_POWER,M11_LIMIT,M11_NUMERIC,
-    M11_ENVELOPE,M11_ENERGY,M11_NO_EXIT
+    M11_ENVELOPE,M11_ENERGY,M11_NO_EXIT,M11_DELIVERY
 };
 typedef struct {
     F11World world;
@@ -69,6 +69,33 @@ typedef struct {
     bool initialized,aborted,diverted,fixed,holding;
     M11Record last;
 } M11Run;
+
+/* Optional software-in-the-loop transport. Each eligible lane emits its
+ * own complete offer. The transport must stage all endpoint receipts.
+ * Only a successful return from m11_step_connected commits a frame. */
+typedef struct {
+    F11Actuators command;
+    C10Estimate nav;
+    double density, speed;
+} M11Offer;
+typedef struct {
+    unsigned observed, votes, selected, pairs;
+} M11Ballot;
+typedef struct {
+    M11Ballot ballot;
+    F11Actuators delivered;
+} M11Receipt;
+typedef struct {
+    unsigned offline;
+    void *context;
+    bool (*exchange)(void *context, unsigned frame, unsigned eligible,
+                     const M11Offer offers[3], M11Receipt *receipt);
+} M11Network;
+
+bool m11_pick(const M11Offer offers[3],unsigned observed,M11Ballot *ballot);
+bool m11_offer_valid(const M11Offer *offer);
+bool m11_commands_equal(const F11Actuators *a,const F11Actuators *b);
+unsigned m11_step_connected(M11Run *run,const M11Input *input,const M11Network *network);
 
 bool m11_reference(unsigned frame,double cruise_mps,F11Target *r,unsigned *phase);
 bool m11_init(M11Run *run,const F11World *initial);

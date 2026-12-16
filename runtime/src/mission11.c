@@ -39,7 +39,7 @@ static bool stimulus(const M11Input *in)
        !valid(in->doppler_bias_mps,-2.,2.)||!valid(in->turn_rad,-.53,.53))return false;
     if(in->assumed_winding!=0.&&!valid(in->assumed_winding,.20,.70))return false;
     for(unsigned i=0;i<3;i++){
-        if(in->sensor_fault[i]>O10_DP_STALE||!valid(in->pitot_offset[i],-100.,100.)||
+        if(in->sensor_fault[i]>=O12_FAULT_COUNT||!valid(in->pitot_offset[i],-100.,100.)||
            !valid(in->height_offset[i],-10.,10.)||!valid(in->air_reference_error[i],-30.,30.)||
            !valid(in->cg_error[i],-.3,.3))return false;
     }
@@ -77,7 +77,8 @@ static void current_check(M11Run *s,double amps[6][2])
         if(s->missing_current[z]>=3u)s->supply_lost|=1u<<z;
     }
 }
-static unsigned acquire(M11Run *s,const M11Input *in,const F11Loads *loads,Candidates *c,M11Record *r)
+static unsigned acquire(M11Run *s,const M11Input *in,const F11Loads *loads,Candidates *c,M11Record *r,
+                        unsigned offline)
 {
     const F11World *w=&in->world;
     const O10Truth *x=&s->plant.body;
@@ -134,6 +135,14 @@ static unsigned acquire(M11Run *s,const M11Input *in,const F11Loads *loads,Candi
         F11Sense *m=&c->sense[i];
         C10Estimate *e=&m->nav;
         O10State *a=&s->sensors[i];
+        if(offline&bit){
+            /* A powered-down processor cannot update its filter, provide
+             * a fresh accelerometer or participate in a later vote. The
+             * bus model latches a full lane power loss for this mission. */
+            a->available=false;
+            s->pressure_valid&=~bit;
+            continue;
+        }
         m->layout=s->layout;
         m->winding=s->assumed_winding;
         m->fixed_heading=in->fixed_heading;
@@ -498,13 +507,41 @@ static unsigned exit_check(M11Run *s,const M11Input *in,Candidates *c,M11Record 
     r->phase=M11_FORWARD;
     return M11_OK;
 }
-static double distance(const Candidates *c,unsigned i,unsigned j)
+bool m11_offer_valid(const M11Offer *p)
 {
-    const F11Actuators *a=&c->action[i].command,*b=&c->action[j].command;
-    const C10Estimate *x=&c->sense[i].nav,*y=&c->sense[j].nav;
-    double score=0.,dot=0.;
-    for(unsigned k=0;k<4;k++)dot+=x->q[k]*y->q[k];
-    if(fabs(dot)<.9998)return -1.;
+    if(!p||!f11_bounds(&p->command)||!valid(p->density,.7,1.5)||!valid(p->speed,0.,200.))
+        return false;
+    double norm=0.;
+    for(unsigned j=0;j<4;j++){
+        if(!valid(p->nav.q[j],-1.001,1.001))return false;
+        norm+=p->nav.q[j]*p->nav.q[j];
+    }
+    if(!valid(norm,.999,1.001))return false;
+    for(unsigned j=0;j<3;j++)if(!valid(p->nav.p[j],-20000.,20000.)||
+       !valid(p->nav.v[j],-300.,300.)||!valid(p->nav.omega[j],-20.,20.))return false;
+    return true;
+}
+bool m11_commands_equal(const F11Actuators *a,const F11Actuators *b)
+{
+    if(!a||!b)return false;
+    /* Avoid comparing padding or reading across array bounds. */
+    return !memcmp(a->thrust,b->thrust,sizeof a->thrust)&&
+           !memcmp(a->tilt,b->tilt,sizeof a->tilt)&&
+           !memcmp(a->surface,b->surface,sizeof a->surface);
+}
+static double distance(const M11Offer c[3],unsigned i,unsigned j)
+{
+    const F11Actuators *a=&c[i].command,*b=&c[j].command;
+    const C10Estimate *x=&c[i].nav,*y=&c[j].nav;
+    double score=0.,dot=0.,nx=0.,ny=0.;
+    for(unsigned k=0;k<4;k++){
+        dot+=x->q[k]*y->q[k];
+        nx+=x->q[k]*x->q[k];
+        ny+=y->q[k]*y->q[k];
+    }
+    /* Compare the absolute cosine of the half-angle. Scaling or flipping
+     * a valid quaternion must not change a compatibility decision. */
+    if(!valid(nx,.999,1.001)||!valid(ny,.999,1.001)||dot*dot<(.9998*.9998)*nx*ny)return -1.;
     for(unsigned k=0;k<3;k++)if(fabs(x->p[k]-y->p[k])>.35||
         fabs(x->v[k]-y->v[k])>.2||fabs(x->omega[k]-y->omega[k])>.04)return -1.;
     for(unsigned k=0;k<6;k++){
@@ -516,14 +553,50 @@ static double distance(const Candidates *c,unsigned i,unsigned j)
         double ds=a->surface[k]-b->surface[k];
         /* Limit commanded travel and its aerodynamic significance. At low
          * pressure two distinct surface angles can have little authority. */
-        double q=.5*fmax(c->sense[i].density*c->sense[i].speed*c->sense[i].speed,
-                          c->sense[j].density*c->sense[j].speed*c->sense[j].speed);
+        double q=.5*fmax(c[i].density*c[i].speed*c[i].speed,
+                          c[j].density*c[j].speed*c[j].speed);
         if(fabs(ds)>.25||fabs(ds)*fmax(1.,q)>142.)return -1.;
         score+=1.e7*ds*ds;
     }
     return score;
 }
-static unsigned select_lane(M11Run *s,const M11Input *in,Candidates *c,M11Record *r)
+/* The receiver and the direct path use the same deterministic comparison.
+ * Compare every eligible pair. With two edges use the common vertex,
+ * retaining the closer supporting pair. With three use the medoid. */
+bool m11_pick(const M11Offer c[3],unsigned eligible,M11Ballot *out)
+{
+    if(!c||!out||eligible>7u||count(eligible)<2u)return false;
+    for(unsigned i=0;i<3;i++)if((eligible&(1u<<i))&&!m11_offer_valid(c+i))return false;
+    double best=1.e30,score[3]={0};
+    unsigned pairs=0,common=eligible;
+    M11Ballot result={.observed=eligible,.selected=M11_NONE};
+    M11Ballot *r=&result;
+    for(unsigned i=0;i<3;i++)for(unsigned j=i+1;j<3;j++){
+        unsigned pair=(1u<<i)|(1u<<j);
+        if((eligible&pair)!=pair)continue;
+        double d=distance(c,i,j);
+        if(d<0.)continue;
+        pairs++;
+        common&=pair;
+        score[i]+=d;
+        score[j]+=d;
+        if(d<best){r->selected=i;r->votes=pair;best=d;}
+    }
+    if(!pairs)return false;
+    if(pairs==2){
+        if(count(common)!=1u)return false;
+        for(unsigned i=0;i<3;i++)if(common==(1u<<i))r->selected=i;
+    }
+    if(pairs==3){
+        r->selected=0;r->votes=7;
+        for(unsigned i=1;i<3;i++)if(score[i]<score[r->selected])r->selected=i;
+    }
+    r->pairs=pairs;
+    *out=*r;
+    return true;
+}
+static unsigned select_lane(M11Run *s,const M11Input *in,Candidates *c,M11Record *r,
+                            const M11Network *link)
 {
     unsigned available=0;
     for(unsigned i=0;i<3;i++){
@@ -542,33 +615,37 @@ static unsigned select_lane(M11Run *s,const M11Input *in,Candidates *c,M11Record
         else {s->quarantined|=bit;s->good[i]=0;}
     }
     if(count(available)<2u)return M11_CONTROL;
+    M11Offer proposals[3]={0};
+    for(unsigned i=0;i<3;i++)if(available&(1u<<i)){
+        proposals[i].command=c->action[i].command;
+        proposals[i].nav=c->sense[i].nav;
+        proposals[i].density=c->sense[i].density;
+        proposals[i].speed=c->sense[i].speed;
+    }
     unsigned eligible=available&~s->quarantined;
     /* A shadow lane has to match the entire healthy pair for 20 frames.
      * Never count two recovering lanes as each other's reference. */
     for(unsigned i=0;i<3;i++)if((available&s->quarantined)&(1u<<i)){
         unsigned a=(i+1u)%3u,b=(i+2u)%3u;
-        if(eligible!=(7u^(1u<<i))||distance(c,a,b)<0.||distance(c,i,a)<0.||distance(c,i,b)<0.)
+        if(eligible!=(7u^(1u<<i))||distance(proposals,a,b)<0.||distance(proposals,i,a)<0.||distance(proposals,i,b)<0.)
             s->good[i]=0;
         else if(++s->good[i]>=20u){eligible|=1u<<i;s->quarantined&=~(1u<<i);}
     }
-    double best=1.e30,score[3]={0};
-    unsigned pairs=0;
-    r->primary=eligible;
-    for(unsigned i=0;i<3;i++)for(unsigned j=i+1;j<3;j++){
-        unsigned pair=(1u<<i)|(1u<<j);
-        if((eligible&pair)!=pair)continue;
-        double d=distance(c,i,j);
-        if(d<0.)continue;
-        pairs++;
-        score[i]+=d;
-        score[j]+=d;
-        if(d<best){r->selected=i;r->votes=pair;best=d;}
-    }
-    if(!pairs)return M11_QUORUM;
-    if(pairs==3){
-        r->selected=0;r->votes=7;
-        for(unsigned i=1;i<3;i++)if(score[i]<score[r->selected])r->selected=i;
-    }
+    M11Ballot ballot={0};
+    if(link){
+        M11Receipt receipt={0};
+        if(!link->exchange(link->context,r->frame,eligible,proposals,&receipt))return M11_DELIVERY;
+        /* A central simulation barrier rechecks complete-view agreement.
+         * It is not a distributed atomic commit protocol or a safety credit. */
+        const M11Ballot *reply=&receipt.ballot;
+        if((reply->observed & ~eligible)||!m11_pick(proposals,reply->observed,&ballot)||
+           reply->votes!=ballot.votes||reply->pairs!=ballot.pairs||reply->selected!=ballot.selected||
+           !m11_commands_equal(&receipt.delivered,&proposals[ballot.selected].command))return M11_DELIVERY;
+    }else if(!m11_pick(proposals,eligible,&ballot))return M11_QUORUM;
+    r->primary=ballot.observed;
+    r->votes=ballot.votes;
+    r->selected=ballot.selected;
+    unsigned pairs=ballot.pairs;
     for(unsigned i=0;i<3;i++){
         if(available&(1u<<i))s->law[i]=c->next[i];
         if(pairs==1&&!(r->votes&(1u<<i))&&!(s->quarantined&(1u<<i))){
@@ -634,7 +711,7 @@ static void route(M11Run *s,M11Record *r)
     s->path_n+=t->speed*rm11_cos(t->course)*F11_DT;
     s->path_e+=t->speed*rm11_sin(t->course)*F11_DT;
 }
-static unsigned evaluate(M11Run *s,const M11Input *in,M11Record *r)
+static unsigned evaluate(M11Run *s,const M11Input *in,M11Record *r,const M11Network *link)
 {
     F11Loads loads;
     if(!stimulus(in)||!f11_loads(&s->plant,&in->world,&loads))return M11_INPUT;
@@ -647,7 +724,7 @@ static unsigned evaluate(M11Run *s,const M11Input *in,M11Record *r)
     }
     if(s->turn_rad!=in->turn_rad||s->assumed_winding!=rating)return M11_INPUT;
     Candidates c={0};
-    unsigned status=acquire(s,in,&loads,&c,r);
+    unsigned status=acquire(s,in,&loads,&c,r,link?link->offline:0u);
     if(status)return status;
     status=monitor_air(s,in,&c,r);
     if(status)return status;
@@ -656,7 +733,7 @@ static unsigned evaluate(M11Run *s,const M11Input *in,M11Record *r)
     status=exit_check(s,in,&c,r);
     if(status)return status;
     route(s,r);
-    status=select_lane(s,in,&c,r);
+    status=select_lane(s,in,&c,r,link);
     if(status)return status;
     status=enforce(s,in,r);
     if(status)return status;
@@ -680,15 +757,25 @@ static unsigned evaluate(M11Run *s,const M11Input *in,M11Record *r)
     s->next++;
     return M11_OK;
 }
-unsigned m11_step(M11Run *s,const M11Input *in)
+static unsigned run_path(M11Run *s,const M11Input *in,const M11Network *link)
 {
     if(!s||!s->initialized)return M11_INPUT;
     if(s->terminal)return s->terminal;
     M11Run next=*s;
     M11Record r={.frame=s->next,.selected=M11_NONE};
-    r.status=evaluate(&next,in,&r);
+    r.status=evaluate(&next,in,&r,link);
     if(!r.status)*s=next;
     s->terminal=r.status;
     s->last=r;
     return r.status;
+}
+
+unsigned m11_step(M11Run *s,const M11Input *in)
+{
+    return run_path(s,in,NULL);
+}
+unsigned m11_step_connected(M11Run *s,const M11Input *in,const M11Network *link)
+{
+    if(!link||!link->exchange||link->offline>7u)return M11_INPUT;
+    return run_path(s,in,link);
 }

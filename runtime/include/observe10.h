@@ -9,7 +9,8 @@ typedef struct {
 
 enum {
     O10_NORMAL, O10_IMU_IO, O10_GNSS_GAP, O10_GNSS_CRC,
-    O10_BARO_BAD, O10_MAG_OVERRUN, O10_DP_STALE
+    O10_BARO_BAD, O10_MAG_OVERRUN, O10_DP_STALE, O10_I2C_IO,
+    O12_BARO_IO, O12_MAG_IO, O12_DP_IO, O12_FAULT_COUNT
 };
 enum {
     O10_BARO = 0, O10_MAG, O10_GNSS, O10_IMU, O10_DP, O10_DEVICES
@@ -34,6 +35,7 @@ typedef struct {
     Bmp bmp;
     Ubx ubx;
     bool fail_spi;
+    uint8_t blocked_i2c; /* 0 none, a 7-bit branch address, or 0xff for the shared bus */
     Nav15 prior;
     NavInput history[4];
     unsigned used;

@@ -33,6 +33,7 @@ static bool spi(void *ctx,const uint8_t *tx,uint8_t *rx,size_t n)
 static bool i2c(void *ctx,uint8_t addr,const uint8_t *tx,size_t m,uint8_t *rx,size_t n)
 {
     O10State *s=ctx;
+    if(s->blocked_i2c==0xffu||s->blocked_i2c==addr)return false;
     if(addr==0x28u) {
         if(m || n!=4u) return false;
         memcpy(rx,s->dp,4);
@@ -49,6 +50,19 @@ static bool i2c(void *ctx,uint8_t addr,const uint8_t *tx,size_t m,uint8_t *rx,si
     if(mag && a==0x28u) s->lis[0x27]=0;
     return true;
 }
+/* Sense loses the entire segment. The alternate Branch interface
+ * uses a different controller for each of the three devices. */
+static uint8_t blocked(unsigned fault)
+{
+    switch(fault){
+        case O10_I2C_IO: return 0xffu;
+        case O12_BARO_IO: return 0x76u;
+        case O12_MAG_IO: return 0x1eu;
+        case O12_DP_IO: return 0x28u;
+        default: return 0;
+    }
+}
+
 static SensorBus bus(O10State *s)
 {
     SensorBus b={s,spi,i2c,idle};
@@ -234,6 +248,7 @@ static SResult differential(O10State *s,const SensorBus *b,const O10Truth *t,uns
    calibrated input records. No held measurement is retagged as current. */
 static SResult start_pressure(O10State *s,const SensorBus *b,const O10Truth *t,unsigned fault)
 {
+    if(s->bmp.busy)return S_WAIT;
     double pa=101325.0*(1.0+t->p[2]/8434.5)+0.4*noise(s,O10_BARO);
     if(pa<30000.0 || pa>110000.0) return S_BAD;
     uint32_t raw=1048576u-(uint32_t)lround(pa*6.0);
@@ -250,7 +265,16 @@ static bool pressure_update(O10State *s,const SensorBus *b)
     Pressure p;
     SResult r=bmp_read(&s->bmp,b,s->now,&p);
     record(s,O10_BARO,r);
-    if(r!=S_OK) return true;
+    if(r!=S_OK) {
+        /* One read slot per trigger. A failed status read may leave the
+         * underlying driver busy. Abandon this synthetic conversion and
+         * its replay window before accepting another trigger. Never mark
+         * a missing observation as fresh. Real hardware needs a verified
+         * bus reset and resynchronisation procedure. */
+        s->bmp.busy=false;
+        s->used=0;
+        return true;
+    }
     if(!s->used || p.us!=s->history[0].imu.us) return false;
     s->history[0].baro=p;
     s->history[0].valid|=OBS_BARO;
@@ -293,7 +317,7 @@ static bool observe(O10State *s,unsigned frame,const O10Truth *truth,unsigned fa
     s->available=false;
     if(!s->initialized || s->latched) return false;
     if(frame!=s->next) return stop(s,O10_ORDER);
-    if(!p || !v || !q || !omega || fault>O10_DP_STALE || !valid_truth(truth,pressure_pa!=NULL))
+    if(!p || !v || !q || !omega || fault>=O12_FAULT_COUNT || !valid_truth(truth,pressure_pa!=NULL))
         return stop(s,O10_INPUT);
     s->next++;
     s->now=frame*5000u;
@@ -302,6 +326,7 @@ static bool observe(O10State *s,unsigned frame,const O10Truth *truth,unsigned fa
     memcpy(rejected,s->nav.rejected,sizeof rejected);
     for(unsigned j=0;j<O10_DEVICES;j++) s->status[j]=S_WAIT;
     SensorBus b=bus(s);
+    s->blocked_i2c=blocked(fault);
     NavInput in={0};
     s->fail_spi=fault==O10_IMU_IO;
     SResult ir=inertial(s,&b,truth,frame);

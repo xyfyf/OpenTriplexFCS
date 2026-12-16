@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -223,6 +225,45 @@ class Project(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ports11.external("vxworks653", self.manifest, dest)
         self.assertFalse((dest/"object-receipt.json").exists())
+
+    def test_extended_partition_receipt(self):
+        def stub(args, **unused):
+            self.assertIn("-DP11_ENABLE_BENCH12=1", args)
+            self.assertIn("-DP11_EXTERNAL=1", args)
+            self.assertNotIn("-DP11_HOST=1", args)
+            self.assertIn("-c", args)
+            Path(args[-1]).write_bytes(b"UNIT TEST: NO EXECUTABLE CODE")
+        for family in ports11.FAMILIES:
+            self.cfg["target"] = family
+            self.save()
+            dest = self.root/family
+            with patch("ports11.subprocess.run", side_effect=stub), patch("builtins.print"):
+                ports11.external(family, self.manifest, dest, bench12=True)
+            receipt = contracts11.read(dest/"object-receipt.json")
+            self.assertIs(receipt["bench12"], True)
+            self.assertEqual(receipt["status"], "OBJECTS_ONLY")
+            self.assertEqual(receipt["hardware"], "NOT_RUN")
+            units = {r["source"] for r in receipt["objects"]}
+            for path in ports11.BENCH_SOURCES:
+                self.assertIn(path.relative_to(ports11.ROOT).as_posix(), units)
+            self.assertFalse(any(x.endswith(("main12.c", "host12.c")) for x in units))
+            headers = receipt["project_headers"]
+            self.assertIn("engineering/sensors/frontend/nav_update.inc", headers)
+            for path in ports11.BENCH_HEADERS:
+                self.assertEqual(headers[path.relative_to(ports11.ROOT).as_posix()], ports11.digest(path))
+
+    def test_extended_partition_arguments(self):
+        script = Path(__file__).with_name("run.py")
+        for argv, reason in [
+            ([], "require an explicit --target family"),
+            (["--target", "vxworks653"], "requires the explicit object-only build"),
+            (["--target", "integrity178", "--cc", "gcc"], "Host flags are incompatible"),
+        ]:
+            result = subprocess.run([sys.executable, "-B", script, "--bench12", *argv],
+                                    text=True, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(reason, result.stderr)
+            self.assertEqual(result.stdout, "")
 
     def test_failed_compilation(self):
         self.save()

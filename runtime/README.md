@@ -1,9 +1,14 @@
-# OpenTriplexFCS v0.11 · Runtime / 运行手册
+# OpenTriplexFCS · Runtime / 运行手册
+
+[v0.12 walkthrough](../docs/v012/Guide.md) · [v0.12 逐帧指南](../docs/v012/Guide.zh-CN.md) · [Host replay](../docs/v012/Replay.html)
 
 [Engineering review](../docs/v011/Review.md) · [工程评审](../docs/v011/Review.zh-CN.md) · [Reproduce](../docs/v011/Reproduce.md) · [复现](../docs/v011/Reproduce.zh-CN.md)
 
 | Program / 程序 | Scope / 范围 |
 |---|---|
+| [triplex_bench](../hardware/sil/main12.c) | Three sources, two paths and ten voting receivers. / 三个来源、双链路与十端表决。 |
+| [triplex_wire](../hardware/analysis/wire12.c) | 480 queue and delivery schedules. / 480 组排队与到达时间试验。 |
+| [bench_vxworks653, bench_integrity178](../hardware/partition/host12.c) | Checked bench launch under two host APEX bindings. / 两套 APEX 主机接口启动台架应用。 |
 | [triplex_tilt](tilt.c) | Six moving axes, four surfaces, three primary contexts and a 138 s target. / 六倾转轴、四舵面、三主通道、138 秒目标任务。 |
 | [triplex_common](common.c), [triplex_pad](pad.c) | Shared vertical errors and paired local measurements. / 垂向共因偏差和双局部测量。 |
 | [triplex_outages](outages.c) | Explicit source outages at seven starting points. / 七个起始条件下的明确失联。 |

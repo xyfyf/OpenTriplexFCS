@@ -1,0 +1,169 @@
+board,ref,value,pins,note
+Link,J1,Current-limited 24 V,2,Bench source only
+Link,F1,Fuse TBD,2,Choose rating and interruption capacity for the bench
+Link,D1,Series diode TBD,2,"Pin 1 cathode, pin 2 anode. Check surge and loss."
+Link,C1,2.2uF 100V,2,X7R. Verify effective capacitance under bias.
+Link,C2,220nF 100V,2,X7R. Verify effective capacitance under bias.
+Link,U1,LMR36510ADDAR,9,DDA. 400 kHz. Exposed thermal pad represented by pin 9.
+Link,C3,1uF 16V,2,X7R. Verify effective capacitance under bias.
+Link,C4,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Link,L1,22uH,2,"Check saturation, DCR, EMI and temperature"
+Link,R1,100k 0.1%,2,Divider upper 0.1 percent
+Link,R2,43.2k 0.1%,2,Divider lower 0.1 percent
+Link,C5,22uF 25V,2,X7R. Verify effective capacitance under bias.
+Link,C6,22uF 25V,2,X7R. Verify effective capacitance under bias.
+Link,C7,22uF 25V,2,X7R. Verify effective capacitance under bias.
+Link,R3,3.9k,2,1 percent unless noted
+Link,U2,TPS3431SDRBR,9,DRB. WDO_N and ENOUT are open drain. Pad 9. Slow diagnostic only.
+Link,C8,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Link,R4,10k,2,1 percent unless noted
+Link,R5,3.9k,2,1 percent unless noted
+Link,R6,47k,2,1 percent unless noted
+Link,U3,SN74LVC1G08DBV,5,DBV. Two-input AND. Check loading and unpowered I/O.
+Link,C9,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Link,TP1,IO_3V3,1,Passive observation only
+Link,TP2,WD_OK,1,Passive observation only
+Link,J2,Lane J3,9,Same order as Lane J3. One common reference only.
+Link,R7,10k,2,1 percent unless noted
+Link,R8,10k,2,1 percent unless noted
+Link,U4,SN74LVC1G08DBV,5,DBV. Two-input AND. Check loading and unpowered I/O.
+Link,C10,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Link,U5,SN74LVC1G08DBV,5,DBV. Two-input AND. Check loading and unpowered I/O.
+Link,C11,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Link,U6,SN74LVC1G126DBV,5,DBV. Active high output enable. Idle pull-up when disabled.
+Link,C12,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Link,R9,4.7k,2,1 percent unless noted
+Link,R10,10k,2,1 percent unless noted
+Link,TP3,GATE,1,Passive observation only
+Link,TP4,TX_IDLE,1,Passive observation only
+Link,J4,3.3 V host UART,4,TTL levels. Host supply and return are separate from IO.
+Link,C13,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Link,R11,10k,2,1 percent unless noted
+Link,U7,ISO7721D,8,SOIC-8 D. Non-F default high. Left side belongs to host.
+Link,C14,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Link,TP5,IO_GND,1,Passive observation only
+Link,TP6,HOST_GND,1,Passive observation only
+Link,TP7,PWR_OK,1,Passive observation only
+Link,TP8,WDI,1,Passive observation only
+Link,TP9,IO_OK,1,Passive observation only
+Link,TP10,QUAL,1,Passive observation only
+Lane,J1,Limited logic supply,2,Carrier logic only
+Lane,C7,4.7uF 16V,2,X7R. Verify effective capacitance under bias.
+Lane,J2,COM diagnostic,9,External compute via a reviewed voltage adapter
+Lane,J3,Link J2,9,Ties IO_GND to REF_GND. Positive supplies stay separate.
+Lane,J4,COM checkpoint,5,Module boundary. Review voltage and reset state.
+Lane,J5,MON checkpoint,10,Module boundary. Review voltage and reset state.
+Lane,R1,33R,2,1 percent unless noted
+Lane,R2,33R,2,1 percent unless noted
+Lane,R3,33R,2,1 percent unless noted
+Lane,R4,10k,2,1 percent unless noted
+Lane,R5,10k,2,1 percent unless noted
+Lane,R6,10k,2,1 percent unless noted
+Lane,R15,10k,2,1 percent unless noted
+Lane,R16,10k,2,1 percent unless noted
+Lane,R7,13k,2,1 percent unless noted
+Lane,R8,13k,2,1 percent unless noted
+Lane,J6,External guard module,10,RTL contract. Separate module supply. Input conditioning and clock domain crossing TBD.
+Lane,J7,Timing fixture,7,Bench reference clock and distinct witness-window source required.
+Lane,R9,5.6k,2,1 percent unless noted
+Lane,R10,5.6k,2,1 percent unless noted
+Lane,R11,5.6k,2,1 percent unless noted
+Lane,R12,5.6k,2,1 percent unless noted
+Lane,R13,10k,2,1 percent unless noted
+Lane,R14,10k,2,1 percent unless noted
+Lane,U1,SN74LVC1G08DBV,5,DBV. Two-input AND. Check loading and unpowered I/O.
+Lane,C1,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Lane,U2,SN74LVC1G08DBV,5,DBV. Two-input AND. Check loading and unpowered I/O.
+Lane,C2,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Lane,U3,SN74LVC1G08DBV,5,DBV. Two-input AND. Check loading and unpowered I/O.
+Lane,C3,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Lane,U4,SN74LVC1G08DBV,5,DBV. Two-input AND. Check loading and unpowered I/O.
+Lane,C4,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Lane,J10,COM SPI A,9,Module boundary. Review voltage and reset state.
+Lane,J11,Bench MAC A,8,Externally supplied module. Final output inhibit and independent readback required.
+Lane,R101,33R,2,1 percent unless noted
+Lane,R102,33R,2,1 percent unless noted
+Lane,R103,33R,2,1 percent unless noted
+Lane,R104,10k,2,1 percent unless noted
+Lane,R105,10k,2,1 percent unless noted
+Lane,R106,5.6k,2,1 percent unless noted
+Lane,R107,10k,2,1 percent unless noted
+Lane,R108,10k,2,1 percent unless noted
+Lane,U10,SN74LVC1G08DBV,5,DBV. Two-input AND. Check loading and unpowered I/O.
+Lane,C10,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Lane,TP10,A_PERMIT,1,Passive observation only
+Lane,TP11,A_READ,1,Passive observation only
+Lane,J20,COM SPI B,9,Module boundary. Review voltage and reset state.
+Lane,J21,Bench MAC B,8,Externally supplied module. Final output inhibit and independent readback required.
+Lane,R201,33R,2,1 percent unless noted
+Lane,R202,33R,2,1 percent unless noted
+Lane,R203,33R,2,1 percent unless noted
+Lane,R204,10k,2,1 percent unless noted
+Lane,R205,10k,2,1 percent unless noted
+Lane,R206,5.6k,2,1 percent unless noted
+Lane,R207,10k,2,1 percent unless noted
+Lane,R208,10k,2,1 percent unless noted
+Lane,U20,SN74LVC1G08DBV,5,DBV. Two-input AND. Check loading and unpowered I/O.
+Lane,C20,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Lane,TP20,B_PERMIT,1,Passive observation only
+Lane,TP21,B_READ,1,Passive observation only
+Sense,J1,Limited sensor supply,2,3.3 V candidate module rail. Verify each sensor board separately.
+Sense,C1,4.7uF 16V,2,X7R. Verify effective capacitance under bias.
+Sense,C2,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Sense,J2,COM sensor header,8,Logic adapter. Open-drain I2C required. Separate module power.
+Sense,R1,33R,2,1 percent unless noted
+Sense,R2,33R,2,1 percent unless noted
+Sense,R3,33R,2,1 percent unless noted
+Sense,R4,10k,2,1 percent unless noted
+Sense,R5,10k,2,1 percent unless noted
+Sense,TP1,SENS_3V3,1,Passive observation only
+Sense,TP2,SENS_GND,1,Passive observation only
+Sense,J3,ICM-42688-P module,6,3.3 V compatible adapter. SPI mode 0.
+Sense,C3,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Sense,R6,47k,2,1 percent unless noted
+Sense,J4,UBX navigation module,2,Self-powered receiver. External configuration. UBX-NAV-PVT length 92.
+Sense,R7,33R,2,1 percent unless noted
+Sense,R8,10k,2,1 percent unless noted
+Sense,TP3,IMU_SCK,1,Passive observation only
+Sense,TP4,IMU_CS_N,1,Passive observation only
+Sense,TP5,GNSS_RX,1,Passive observation only
+Sense,R9,2.2k,2,1 percent unless noted
+Sense,R10,2.2k,2,1 percent unless noted
+Sense,J5,BMP280 module   0x76,4,7-bit 0x76. Address strap on module.
+Sense,C4,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Sense,J6,LIS3MDL module   0x1E,4,7-bit 0x1E. Address strap on module.
+Sense,C5,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Sense,J7,MS4525DO adapter   0x28,4,7-bit 0x28. Require voltage-compatible variant and adapter.
+Sense,C6,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Sense,TP6,SDA,1,Passive observation only
+Sense,TP7,SCL,1,Passive observation only
+Sense,J8,Local witness adapter,4,Synthetic independent instrument. Isolated adapter and protocol TBD.
+Sense,J9,MON observer,4,"Dedicated isolated MON receiver side, no COM link."
+Sense,TP8,W_CLK,1,Passive observation only
+Sense,TP9,W_DATA,1,Passive observation only
+Sense,TP10,W_CS_N,1,Passive observation only
+Sense,TP11,W_GND,1,Passive observation only
+Branch,J1,Three COM controllers,7,Separate open-drain interfaces. No multiplexer.
+Branch,J2,Limited 3.3 V rails,4,"External current limitation, power sequencing and fault containment TBD."
+Branch,TP10,AUX_GND,1,Passive observation only
+Branch,J5,BMP280 module  0x76,4,One external 3.3 V module only. Check existing module pull-ups.
+Branch,C1,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Branch,R1,2.2k,2,1 percent unless noted
+Branch,R2,2.2k,2,1 percent unless noted
+Branch,TP1,BAR_3V3,1,Passive observation only
+Branch,TP2,BAR_SDA,1,Passive observation only
+Branch,TP3,BAR_SCL,1,Passive observation only
+Branch,J6,LIS3MDL module  0x1E,4,One external 3.3 V module only. Check existing module pull-ups.
+Branch,C2,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Branch,R3,2.2k,2,1 percent unless noted
+Branch,R4,2.2k,2,1 percent unless noted
+Branch,TP4,MAG_3V3,1,Passive observation only
+Branch,TP5,MAG_SDA,1,Passive observation only
+Branch,TP6,MAG_SCL,1,Passive observation only
+Branch,J7,MS4525DO module  0x28,4,One external 3.3 V module only. Check existing module pull-ups.
+Branch,C3,100nF 16V,2,X7R. Verify effective capacitance under bias.
+Branch,R5,2.2k,2,1 percent unless noted
+Branch,R6,2.2k,2,1 percent unless noted
+Branch,TP7,AIR_3V3,1,Passive observation only
+Branch,TP8,AIR_SDA,1,Passive observation only
+Branch,TP9,AIR_SCL,1,Passive observation only

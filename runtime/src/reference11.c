@@ -11,8 +11,8 @@ const char *m11_phase(unsigned n)
 const char *m11_code(unsigned n)
 {
     static const char *const names[]={"OK","INPUT","SEQUENCE","SENSORS","VERTICAL","AIRDATA",
-        "CONTROL","QUORUM","EFFECTOR","POWER","LIMIT","NUMERIC","ENVELOPE","ENERGY","NO_EXIT"};
-    return n<=M11_NO_EXIT?names[n]:"UNKNOWN";
+        "CONTROL","QUORUM","EFFECTOR","POWER","LIMIT","NUMERIC","ENVELOPE","ENERGY","NO_EXIT","DELIVERY"};
+    return n<=M11_DELIVERY?names[n]:"UNKNOWN";
 }
 static double ramp(double t,double duration,double speed,double *a)
 {

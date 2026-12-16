@@ -122,3 +122,13 @@ p11_project.h
 object-receipt.json
 p11-private.json
 review-hashes.json
+*.kicad_prl
+*.kicad_sch-bak
+*.kicad_pcb-bak
+*.lck
+*-backups/
+fp-info-cache
+triplex_bench
+triplex_wire
+bench_vxworks653
+bench_integrity178

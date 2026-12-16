@@ -10,6 +10,40 @@ permissions:
   contents: read
 
 jobs:
+  circuits:
+    name: Digital supervision and passive circuit checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install distribution tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ngspice iverilog yosys
+      - name: Compare analytic values and synthesized logic
+        run: |
+          python3 -B hardware/analysis/levels.py --spice "$RUNNER_TEMP/passive"
+          python3 -B hardware/logic/verify.py "$RUNNER_TEMP/monitor"
+          test -z "$(git status --porcelain)"
+  cad:
+    name: KiCad electrical checks and exported connections
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    container:
+      image: debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+    steps:
+      - name: Install KiCad 9 and tooling
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates kicad python3
+          kicad-cli version
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check schematics, exported nets, board design rules and schematic parity
+        run: python3 -B hardware/cad/review.py --native "$RUNNER_TEMP/native-cad"
   records:
     name: Bilingual records and study evidence
     runs-on: ubuntu-24.04
@@ -22,6 +56,15 @@ jobs:
         run: |
           python3 -B verify.py
           python3 -B assurance/verify.py
+          python3 -B hardware/cad/review.py
+          python3 -B hardware/test/test_drawings.py
+          python3 -B hardware/analysis/levels.py
+          python3 -B hardware/analysis/network.py
+          python3 -B tools/transition12.py
+          python3 -B tools/flow12.py
+          python3 -B tools/bench12/replay.py
+          python3 -B tools/source_count.py --all
+          python3 -B tools/records12.py
           python3 -B bench/test_check.py
           python3 -B tools/evidence11.py
           python3 -B tools/check_portability11.py
@@ -65,6 +108,12 @@ jobs:
           cmake -S . -B "$RUNNER_TEMP/host" -G Ninja -DCMAKE_BUILD_TYPE="$config"
           cmake --build "$RUNNER_TEMP/host" --parallel 3
           ctest --test-dir "$RUNNER_TEMP/host" -j 2 --output-on-failure
+      - name: Verify endpoint and partition behavior
+        run: |
+          python3 -B hardware/analysis/network.py --binary "$RUNNER_TEMP/host/triplex_wire"
+          flags="--quick"
+          if [ "$MODE" = Release ] && [ "$CC" = gcc ]; then flags=""; fi
+          python3 -B hardware/test/campaign.py "$RUNNER_TEMP/host" "$RUNNER_TEMP/bench12" --jobs 2 $flags
       - name: Compare both synthetic partition interfaces
         run: |
           b="$RUNNER_TEMP/host"
@@ -79,25 +128,27 @@ jobs:
         run: |
           b="$RUNNER_TEMP/host"
           python3 -B tools/check_api.py --cc "$CC"
+          python3 -B tools/transition12.py --binary "$b/triplex_tilt"
           python3 -B tools/scenarios.py "$b/triplex_sil"
           python3 -B tools/tilt11.py "$b/triplex_tilt" --jobs 2
           python3 -B tools/common11.py "$b/triplex_common" --full
           python3 -B tools/pad11.py "$b/triplex_pad" --full --jobs 2
           python3 -B tools/outages11.py "$b/triplex_outages"
-      - name: Compare strict replay on GCC and Clang across the 88 fixed cases
+      - name: Compare strict replay on GCC and Clang and rebuild the bench replay
         if: matrix.cc == 'gcc' && matrix.mode == 'Release'
         run: |
           for compiler in gcc clang; do
             b="$RUNNER_TEMP/replay-$compiler"
             cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$compiler" -DOPENTRIPLEX_REPLAY_MATH=ON
-            cmake --build "$b" --target triplex_tilt --parallel 3
+            cmake --build "$b" --target triplex_tilt triplex_bench --parallel 3
           done
           python3 -B tools/portability11.py "$RUNNER_TEMP/replay-gcc/triplex_tilt" "$RUNNER_TEMP/replay-clang/triplex_tilt" --jobs 2 --strict --out "$RUNNER_TEMP/replay.csv"
+          python3 -B tools/bench12/replay.py --build "$RUNNER_TEMP/replay-gcc" --jobs 2
       - name: Recompute all 1,939 exploratory and regression cases on manual GCC runs
         if: github.event_name == 'workflow_dispatch' && matrix.cc == 'gcc' && matrix.mode == 'Release'
         run: |
           python3 -B tools/study11.py "$RUNNER_TEMP/host" --out "$RUNNER_TEMP/study" --jobs 2 --repeat 1
           python3 -B tools/evidence11.py --extract "$RUNNER_TEMP/study" --data "$RUNNER_TEMP/derived"
-          python3 -B tools/compare11.py "$RUNNER_TEMP/derived"
+          python3 -B tools/transition12.py "$RUNNER_TEMP/derived"
       - name: Verify a clean checkout
         run: test -z "$(git status --porcelain)"

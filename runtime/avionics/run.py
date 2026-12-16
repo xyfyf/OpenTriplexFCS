@@ -70,16 +70,20 @@ def main():
     parser.add_argument("--build", type=Path, help="Reuse the two host CMake fixture executables")
     parser.add_argument("--project", type=Path, help="External private adapter manifest for validation")
     parser.add_argument("--objects", type=Path, help="Explicitly compile objects in a new external directory")
+    parser.add_argument("--bench12", action="store_true",
+                        help="Include the extended SIL partition with --target and --objects")
     opts = parser.parse_args()
     if opts.target != "host":
         if opts.contract_only or opts.cc or opts.zig or opts.build:
             parser.error("Use --project with target toolchain inputs. Host flags are incompatible.")
+        if opts.bench12 and not opts.objects:
+            parser.error("--bench12 requires the explicit object-only build with --objects")
         try:
-            ports11.external(opts.target, opts.project, opts.objects)
+            ports11.external(opts.target, opts.project, opts.objects, opts.bench12)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             parser.error(str(exc))
         return
-    if opts.project or opts.objects:
+    if opts.project or opts.objects or opts.bench12:
         parser.error("Private toolchain options require an explicit --target family")
     selected = opts.cc or opts.zig or "zig"
     compiler = shutil.which(selected)

@@ -1,5 +1,7 @@
 # Reproducing OpenTriplexFCS v0.11
 
+> This page records v0.11. With the current voter use [the v0.12 study procedure](../v012/Results.md) and `python3 -B tools/transition12.py ../derived` in place of the historical `compare11.py` command. The old data is preserved.
+
 [简体中文](Reproduce.zh-CN.md) · [Engineering review](Review.md) · [Partition interfaces](../../runtime/avionics/README.md) · [Timing and numerical comparisons](Portability.md) · [Offline review](Review.html)
 
 ## Choose a starting point

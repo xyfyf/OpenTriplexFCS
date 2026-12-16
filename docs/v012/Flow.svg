@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1290" viewBox="0 0 1200 1290" role="img" aria-labelledby="title desc">
+<title id="title">From sensor data to aircraft response</title><desc id="desc">Three estimates and control laws. Either voting path advances the same six-axis simulation.</desc>
+<defs><marker id="arr" markerUnits="userSpaceOnUse" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10Z" fill="#527689"/></marker></defs>
+<g font-family="Segoe UI,Arial,Microsoft YaHei,Noto Sans CJK SC,sans-serif">
+<rect x="0" y="0" width="1200" height="1290" rx="0" fill="#f4f8fb" stroke="none" stroke-width="1.6"/>
+<rect x="0" y="0" width="1200" height="118" rx="0" fill="#0b2941" stroke="none" stroke-width="1.6"/>
+<path d="M45 75 l16 -33" stroke="#61dcc2" stroke-width="9"/>
+<path d="M62 75 l16 -33" stroke="#61dcc2" stroke-width="9"/>
+<path d="M79 75 l16 -33" stroke="#61dcc2" stroke-width="9"/>
+<text x="120" y="54" font-size="34" font-weight="700" text-anchor="start" fill="#ffffff">From sensor data to aircraft response</text>
+<text x="121" y="89" font-size="21" font-weight="400" text-anchor="start" fill="#cce1eb">OpenTriplexFCS    /    Six-tilt aircraft · Software in the loop</text>
+<text x="1156" y="54" font-size="34" font-weight="700" text-anchor="end" fill="#6de4c5">200 Hz</text>
+<text x="1156" y="89" font-size="20" font-weight="400" text-anchor="end" fill="#cce1eb">5 ms of simulated time per frame</text>
+<text x="42" y="159" font-size="21" font-weight="700" text-anchor="start" fill="#006959">01</text>
+<text x="88" y="159" font-size="22" font-weight="700" text-anchor="start" fill="#102d46">Three virtual sensor suites, each sampled as follows</text>
+<rect x="42" y="181" width="204" height="111" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="144" y="213" font-size="23" font-weight="700" text-anchor="middle" fill="#102d46">Inertial</text>
+<text x="144" y="244" font-size="20" font-weight="400" text-anchor="middle" fill="#435e72">ICM-42688-P</text>
+<text x="144" y="273" font-size="20" font-weight="700" text-anchor="middle" fill="#006959">SPI  ·  200 Hz</text>
+<path d="M144 292 V312" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<rect x="258" y="181" width="204" height="111" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="360" y="213" font-size="23" font-weight="700" text-anchor="middle" fill="#102d46">Barometer</text>
+<text x="360" y="244" font-size="20" font-weight="400" text-anchor="middle" fill="#435e72">BMP280</text>
+<text x="360" y="273" font-size="20" font-weight="700" text-anchor="middle" fill="#006959">I²C  ·  50 Hz</text>
+<path d="M360 292 V312" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<rect x="474" y="181" width="204" height="111" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="576" y="213" font-size="23" font-weight="700" text-anchor="middle" fill="#102d46">Differential</text>
+<text x="576" y="244" font-size="20" font-weight="400" text-anchor="middle" fill="#435e72">MS4525DO</text>
+<text x="576" y="273" font-size="20" font-weight="700" text-anchor="middle" fill="#006959">I²C  ·  50 Hz</text>
+<path d="M576 292 V312" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<rect x="690" y="181" width="204" height="111" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="792" y="213" font-size="23" font-weight="700" text-anchor="middle" fill="#102d46">Magnetic</text>
+<text x="792" y="244" font-size="20" font-weight="400" text-anchor="middle" fill="#435e72">LIS3MDL</text>
+<text x="792" y="273" font-size="20" font-weight="700" text-anchor="middle" fill="#006959">I²C  ·  40 Hz</text>
+<path d="M792 292 V312" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<rect x="906" y="181" width="204" height="111" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="1008" y="213" font-size="23" font-weight="700" text-anchor="middle" fill="#102d46">GNSS</text>
+<text x="1008" y="244" font-size="20" font-weight="400" text-anchor="middle" fill="#435e72">UBX-NAV-PVT</text>
+<text x="1008" y="273" font-size="20" font-weight="700" text-anchor="middle" fill="#006959">UART  ·  10 Hz</text>
+<path d="M1008 292 V312" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<path d="M144 312 H1008" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<path d="M216 312 V338" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="42" y="340" width="348" height="96" rx="12" fill="#e1f4ef" stroke="#85c9ba" stroke-width="1.6"/>
+<text x="216" y="376" font-size="23" font-weight="700" text-anchor="middle" fill="#006959">P1   /   Check and align</text>
+<text x="216" y="410" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">15-state error-state EKF</text>
+<path d="M216 436 V469" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M576 312 V338" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="402" y="340" width="348" height="96" rx="12" fill="#e1f4ef" stroke="#85c9ba" stroke-width="1.6"/>
+<text x="576" y="376" font-size="23" font-weight="700" text-anchor="middle" fill="#006959">P2   /   Check and align</text>
+<text x="576" y="410" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">15-state error-state EKF</text>
+<path d="M576 436 V469" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M936 312 V338" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="762" y="340" width="348" height="96" rx="12" fill="#e1f4ef" stroke="#85c9ba" stroke-width="1.6"/>
+<text x="936" y="376" font-size="23" font-weight="700" text-anchor="middle" fill="#006959">P3   /   Check and align</text>
+<text x="936" y="410" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">15-state error-state EKF</text>
+<path d="M936 436 V469" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="42" y="471" width="1068" height="94" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="576" y="506" font-size="25" font-weight="700" text-anchor="middle" fill="#102d46">02   /   Cross-checks and mode selection</text>
+<text x="576" y="540" font-size="20" font-weight="400" text-anchor="middle" fill="#435e72">Height and airspeed references, wing support, actuator and supply feedback, mission targets</text>
+<path d="M216 565 V595" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="42" y="597" width="348" height="114" rx="12" fill="#e8f2fd" stroke="#9dbfdc" stroke-width="1.6"/>
+<text x="216" y="631" font-size="23" font-weight="700" text-anchor="middle" fill="#165a90">P1   /   Flight control law</text>
+<text x="216" y="664" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">Path, speed, attitude, tilt</text>
+<text x="216" y="693" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">Allocate and recheck</text>
+<path d="M216 711 V730" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<path d="M576 565 V595" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="402" y="597" width="348" height="114" rx="12" fill="#e8f2fd" stroke="#9dbfdc" stroke-width="1.6"/>
+<text x="576" y="631" font-size="23" font-weight="700" text-anchor="middle" fill="#165a90">P2   /   Flight control law</text>
+<text x="576" y="664" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">Path, speed, attitude, tilt</text>
+<text x="576" y="693" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">Allocate and recheck</text>
+<path d="M576 711 V730" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<path d="M936 565 V595" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="762" y="597" width="348" height="114" rx="12" fill="#e8f2fd" stroke="#9dbfdc" stroke-width="1.6"/>
+<text x="936" y="631" font-size="23" font-weight="700" text-anchor="middle" fill="#165a90">P3   /   Flight control law</text>
+<text x="936" y="664" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">Path, speed, attitude, tilt</text>
+<text x="936" y="693" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">Allocate and recheck</text>
+<path d="M936 711 V730" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<path d="M216 730 H936" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round"/>
+<path d="M576 730 V750" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="42" y="752" width="1068" height="58" rx="12" fill="#102d46" stroke="none" stroke-width="1.6"/>
+<text x="576" y="789" font-size="23" font-weight="700" text-anchor="middle" fill="#fff">03   /   Quarantine suspect lanes, then use one voting path</text>
+<path d="M264 810 V841" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M264 985 V1015" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M807 810 V841" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M807 985 V1015" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="42" y="843" width="444" height="142" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="264" y="881" font-size="26" font-weight="700" text-anchor="middle" fill="#165a90">triplex_tilt</text>
+<text x="264" y="921" font-size="22" font-weight="400" text-anchor="middle" fill="#102d46">Compare offers in process</text>
+<text x="264" y="956" font-size="21" font-weight="400" text-anchor="middle" fill="#435e72">Select a compatible command</text>
+<rect x="504" y="843" width="606" height="142" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="807" y="881" font-size="26" font-weight="700" text-anchor="middle" fill="#165a90">triplex_bench</text>
+<text x="807" y="918" font-size="22" font-weight="400" text-anchor="middle" fill="#102d46">Time gates → paths A / B → 10 receivers</text>
+<text x="807" y="954" font-size="21" font-weight="400" text-anchor="middle" fill="#435e72">Vote locally, compare results and original offers</text>
+<rect x="42" y="1017" width="1068" height="79" rx="12" fill="#fff" stroke="#becfd9" stroke-width="1.6"/>
+<text x="576" y="1050" font-size="23" font-weight="700" text-anchor="middle" fill="#102d46">04   /   Power and actuator checks</text>
+<text x="576" y="1079" font-size="21" font-weight="400" text-anchor="middle" fill="#435e72">6 thrusts + 6 tilt angles + 4 control surface deflections</text>
+<path d="M576 1096 V1121" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" marker-end="url(#arr)"/>
+<rect x="42" y="1123" width="1068" height="89" rx="12" fill="#e1f4ef" stroke="#85c9ba" stroke-width="1.6"/>
+<text x="576" y="1158" font-size="24" font-weight="700" text-anchor="middle" fill="#006959">05   /   Integrate six degrees of freedom and check limits</text>
+<text x="576" y="1190" font-size="21" font-weight="400" text-anchor="middle" fill="#102d46">Commit the state only after a complete frame succeeds</text>
+<path d="M1110 1168 H1154 V151 H854" stroke="#527689" fill="none" stroke-width="2.7" stroke-linejoin="round" stroke-dasharray="8 6" marker-end="url(#arr)"/>
+<rect x="1127" y="550" width="55" height="132" rx="12" fill="#f4f8fb" stroke="none" stroke-width="1.6"/>
+<g transform="translate(1161 616) rotate(-90)">
+<text x="0" y="0" font-size="21" font-weight="700" text-anchor="middle" fill="#006959">Next frame</text>
+</g>
+<text x="576" y="1260" font-size="20" font-weight="700" text-anchor="middle" fill="#773e13">Host simulation only. A rejected frame stops this run. In-flight recovery remains unverified.</text>
+</g></svg>

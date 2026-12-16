@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "OT12Bench")(type "KiCad")(uri "${KIPRJMOD}/OT12Bench.pretty")(options "")(descr "Passive prototype only"))
+)

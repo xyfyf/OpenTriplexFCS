@@ -6,11 +6,17 @@
 #include "epoch11.h"
 #include "sil11.h"
 #include "mission_port11.h"
+#ifdef P11_ENABLE_BENCH12
+#include "app12.h"
+#endif
 
 enum { P11_PROFILE_HOVER=610 };
 typedef union {
     S11Trial hover;
     P11Mission tilt;
+#ifdef P11_ENABLE_BENCH12
+    A12App bench;
+#endif
 } P11Images;
 typedef struct {
     int64_t major_origin_ns;
