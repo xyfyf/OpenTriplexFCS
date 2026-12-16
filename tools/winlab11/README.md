@@ -59,7 +59,7 @@ py -3.12 -B tools/winlab11/test_lab.py --lab $out
 py -3.12 -B tools/winlab11/receipts.py "$out/cases.csv" ../demo-results.csv --suite demo
 ```
 
-For local byte comparison, use two fresh build and output directories. The example fixes the linker timestamp to the v0.11 study commit `8344e2e` and omits separate debug symbols with `-s`. Source paths in assertions are relative. The CMake host tests keep assertions enabled. Use a dedicated PowerShell session so later unrelated builds do not inherit the timestamp. Compare SHA-256 for the launcher and each of its ten child programs. This is a check on the specified build configuration. Different toolchains and libraries may change bytes or results.
+For local byte comparison, use two fresh build and output directories. The example fixes the linker timestamp to the v0.11 study commit `8e62895` and omits separate debug symbols with `-s`. Source paths in assertions are relative. The CMake host tests keep assertions enabled. Use a dedicated PowerShell session so later unrelated builds do not inherit the timestamp. Compare SHA-256 for the launcher and each of its ten child programs. This is a check on the specified build configuration. Different toolchains and libraries may change bytes or results.
 
 Use `--part 1/3`, `--part 2/3` and `--part 3/3` for three disjoint parts of a suite. Capture each with `--csv` in a separate file. The following example verifies the complete platform suite. Missing, duplicate, changed or unexpected records are rejected.
 

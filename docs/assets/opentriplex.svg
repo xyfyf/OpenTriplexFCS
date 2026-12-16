@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-labelledby="title desc">
+  <title id="title">OpenTriplexFCS</title>
+  <desc id="desc">A triplex flight control research platform. Three signal paths converge beside a plan view of a six-tilt electric aircraft.</desc>
+  <defs>
+    <linearGradient id="sky"><stop stop-color="#091a30"/><stop offset="1" stop-color="#123550"/></linearGradient>
+    <pattern id="lattice" x="10" y="6" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M0 32V0H32" fill="none" stroke="#b1e8ff" stroke-opacity=".11"/>
+      <circle r="1.15" fill="#c0ecff" fill-opacity=".23"/>
+    </pattern>
+    <linearGradient id="fade"><stop stop-color="#fff" stop-opacity="0"/><stop offset=".6" stop-color="#fff"/></linearGradient>
+    <mask id="mesh"><rect x="440" width="760" height="300" fill="url(#fade)"/></mask>
+    <linearGradient id="skin"><stop stop-color="#7bb4ca"/><stop offset=".35" stop-color="#daeef8"/><stop offset=".55" stop-color="#f2faff"/><stop offset="1" stop-color="#77a6c4"/></linearGradient>
+    <linearGradient id="blade" x2="0" y2="1"><stop stop-color="#b1fff0"/><stop offset="1" stop-color="#26c9b0"/></linearGradient>
+    <g id="blade-set">
+      <path id="one" d="M-1 -2 Q-6 -12 -5 -26 L-2 -38 Q1 -40 2 -37 L4 -21 L2 -4Z" fill="url(#blade)" stroke="#99fff0" stroke-width=".7"/>
+      <use xlink:href="#one" transform="rotate(72)"/><use xlink:href="#one" transform="rotate(144)"/>
+      <use xlink:href="#one" transform="rotate(216)"/><use xlink:href="#one" transform="rotate(288)"/>
+      <circle r="6" fill="#0b263a" stroke="#54d8c5" stroke-width="2"/><circle r="2" fill="#eafefe"/>
+    </g>
+    <g id="disc">
+      <circle r="42" fill="#4ed7c6" fill-opacity=".07" stroke="#4ed7c6" stroke-opacity=".55"/>
+      <circle r="45" fill="none" stroke="#72decc" stroke-dasharray="1 8.42"/>
+      <use xlink:href="#blade-set" transform="rotate(21)"/>
+    </g>
+    <g id="half">
+      <path d="M0 111 L201 128 Q208 130 209 137 L208 148 L192 151 L74 156 L30 160 L0 169Z" fill="#a9d1e5" stroke="#edf9ff" stroke-width="1.6"/>
+      <path d="M24 122 L201 135 L204 142 L34 145Z" fill="#d8eef8"/>
+      <path d="M35 147 L193 142 L192 151 L35 158Z" fill="#5a8fae" stroke="#367599" stroke-width="1"/>
+      <path d="M98 144 L100 154 M157 143 L158 152" fill="none" stroke="#1d4866" stroke-width="2"/>
+      <path d="M0 206 Q26 213 75 221 L70 233 L0 229Z" fill="#afd7ed" stroke="#f4ffff" stroke-width="1.5"/>
+      <path d="M15 220 L70 229 L68 233 L18 229Z" fill="#467996"/>
+      <path id="nacelle" d="M-6 -3 Q0 -14 6 -3 L8 31 L5 55 Q0 66 -5 55 L-8 31Z" transform="translate(188 94)" fill="url(#skin)" stroke="#487998" stroke-width="1.3"/>
+      <use xlink:href="#nacelle" transform="translate(-108 -9)"/>
+      <use xlink:href="#nacelle" transform="translate(52 221) scale(1 -1.15) translate(-188 -94)"/>
+      <path d="M28 196 L52 175 L56 181 L30 215Z" fill="#c7e0eb"/>
+    </g>
+  </defs>
+  <rect width="1200" height="300" rx="16" fill="url(#sky)"/>
+  <rect x="440" width="760" height="300" fill="url(#lattice)" mask="url(#mesh)"/>
+  <g fill="none" stroke="#9dc8de" stroke-opacity=".38">
+    <path d="M639 132H1170 M912 11V289" stroke-dasharray="20 4 3 4"/>
+    <circle cx="912" cy="132" r="127" stroke-dasharray="2 7"/>
+    <path d="M639 54V23H670 M1153 23H1176V46 M639 246V277H670 M1153 277H1176V254" stroke-width="2"/>
+  </g>
+  <g transform="translate(912 2)">
+    <use xlink:href="#half"/><use xlink:href="#half" transform="scale(-1 1)"/>
+    <path d="M0 31 C-12 31 -27 68 -27 100 L-25 143 C-25 180 -12 195 -9 220 L-4 246 Q0 250 4 246 L9 220 C12 195 25 180 25 143 L27 100 C27 68 12 31 0 31Z" fill="url(#skin)" stroke="#effbff" stroke-width="1.7"/>
+    <path d="M-19 85 Q0 65 19 85 L22 111 L15 127 L-15 127 L-22 111Z" fill="#153751" stroke="#70acc9" stroke-width="2"/>
+    <path d="M-18 90 Q-11 78 -2 79 L-2 99 L-19 104Z M2 79 Q11 78 18 90 L19 104 L2 99Z" fill="#4f91ab"/>
+    <path d="M-20 111H20 M0 81V126 M-15 127H15 M0 157V234" stroke="#b8dbe7" stroke-width="1.7" fill="none"/>
+    <path d="M-16 143H16 M-14 148H14 M-11 153H11" stroke="#237796" stroke-width="2.8"/>
+    <use xlink:href="#disc" transform="translate(-188 94)"/><use xlink:href="#disc" transform="translate(-80 85) rotate(36)"/>
+    <use xlink:href="#disc" transform="translate(80 85)"/><use xlink:href="#disc" transform="translate(188 94) rotate(36)"/>
+    <use xlink:href="#disc" transform="translate(-52 221) rotate(26)"/><use xlink:href="#disc" transform="translate(52 221) rotate(62)"/>
+  </g>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <g transform="translate(51 50)" fill="#61e2c7">
+      <path d="M0 24L14 0H25L11 24Z"/><path d="M17 24L31 0H42L28 24Z"/><path d="M34 24L48 0H59L45 24Z"/>
+    </g>
+    <text x="128" y="70" fill="#b2d5e9" letter-spacing="4" font-weight="bold" font-size="19">FLIGHT CONTROL</text>
+    <text x="46" y="164" fill="#f0f8ff" font-size="76" font-weight="bold" letter-spacing="-3.5">OpenTriplex<tspan fill="#61e2c7">FCS</tspan></text>
+    <text x="52" y="225" fill="#bfe1ee" font-size="22" letter-spacing="2.3">CREWED eVTOL</text>
+  </g>
+  <g stroke="#60dfc8" stroke-width="2.5" fill="none" stroke-linejoin="round">
+    <path d="M299 203H397L413 219H601 M299 219H403 M299 235H397L413 219"/>
+    <g fill="#153349"><circle cx="294" cy="203" r="4"/><circle cx="294" cy="219" r="4"/><circle cx="294" cy="235" r="4"/></g>
+    <path d="M593 212L602 219L593 226"/>
+  </g>
+</svg>
