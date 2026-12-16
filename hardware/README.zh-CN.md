@@ -81,4 +81,6 @@ python3 -B hardware/logic/verify.py ../logic
 
 构建主机程序后，另运行 `python3 -B hardware/analysis/network.py --binary ../ot12-linux/triplex_wire` 验证实际 C 接收器。KiCad 9.0.9 对四图 ERC、Sense DRC、未连接项和图板一致性均报告零项。`--native` 另导出 PDF、XML 网表和 JSON 报告。检查器逐针核对导出网表，再对板上几何与网络做针对性检查。[故意引入的错误](test/test_drawings.py)包括错接、断线和铺铜错误。
 
+KiCad 9.0.2 的 JSON 可能没有 `included_severities`。仅在 `--native` 新建目录并实际执行全严重度、发现违规即失败的检查时接受该旧格式。`--read` 始终要求报告明确列出错误和警告两档。所有模式都检查未连接、图板一致性和各页违规记录。
+
 原理图、器件表和项目库由 [boards.py](cad/boards.py)、[footprints.py](cad/footprints.py) 和 [generate.py](cad/generate.py) 管理。`generate.py --write` 会覆盖生成文件。PCB 直接用 KiCad 编辑，改图后另行同步、复查并保留差异记录。硬件在环工作见[实物试验清单](../assurance/hil_cases.zh-CN.csv)。

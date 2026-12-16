@@ -81,4 +81,6 @@ python3 -B hardware/logic/verify.py ../logic
 
 After building the host programs run `python3 -B hardware/analysis/network.py --binary ../ot12-linux/triplex_wire` to check the C receiver. KiCad 9.0.9 reported zero findings in all four schematic ERC runs, Sense DRC, unconnected items and schematic parity. `--native` also exports PDFs, XML netlists and JSON reports. The checker compares the exported connections pin by pin and examines specific layout geometry and nets. [Negative tests](test/test_drawings.py) cover miswiring, broken tracks and return-zone errors.
 
+KiCad 9.0.2 JSON may omit `included_severities`. The older format is accepted only during a fresh `--native` check that requests all severities and fails on violations. `--read` always requires explicit error and warning coverage. Both paths check unconnected items, parity and every sheet's findings.
+
 [boards.py](cad/boards.py), [footprints.py](cad/footprints.py) and [generate.py](cad/generate.py) define the drawings, parts lists and local libraries. `generate.py --write` overwrites generated files. Edit the PCB in KiCad, synchronize it separately and review the differences. See the [hardware-in-the-loop plan](../assurance/hil_cases.csv).

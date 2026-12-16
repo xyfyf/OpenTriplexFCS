@@ -15,7 +15,7 @@ import sys
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from pathlib import Path
-from layout_review import board_check, check_drc, parse
+from layout_review import board_check, check_drc, check_severities, parse
 
 ROOT = Path(__file__).resolve().parents[1] / "kicad"
 NAMES = ("Link", "Lane", "Sense", "Branch")
@@ -148,16 +148,17 @@ def rule_check(parts, pins):
     contact("Branch", "AUX_GND", "J1.7 J2.4 J5.4 J6.4 J7.4 C1.2 C2.2 C3.2 TP10.1")
     return Counter(s for s, _ in nets)
 
-def native_compare(directory, parts, pins):
+def native_compare(directory, parts, pins, live=False):
     drc = json.loads((directory / "Sense-drc.json").read_text(encoding="utf-8"))
-    check_drc(drc)
+    check_drc(drc, live)
     print("Sense DRC and schematic parity clean", drc["kicad_version"])
     read_parts, read_pins = {}, {}
     for board in NAMES:
         report = json.loads((directory / f"{board}.json").read_text(encoding="utf-8"))
-        need(report["sheets"] and {"error", "warning"} <= set(report["included_severities"]), board)
+        check_severities(report, live)
+        need(report["sheets"] and report["source"] == board + ".kicad_sch", board)
         for sheet in report["sheets"]:
-            need(not sheet["violations"], (board, sheet["violations"][:3]))
+            need(sheet.get("violations") == [], (board, sheet.get("violations")))
         xml = ET.parse(directory / f"{board}.xml")
         for component in xml.findall("components/comp"):
             key = board, component.attrib["ref"]
@@ -206,7 +207,10 @@ def main():
     if args.native:
         native(args.native)
     if args.native or args.read:
-        need(native_compare(args.native or args.read, parts, pins) == counts, "net counts")
+        # Only native() has just run KiCad in a fresh directory with both
+        # --severity-all and --exit-code-violations. Never infer that for --read.
+        need(native_compare(args.native or args.read, parts, pins, live=args.native is not None)
+             == counts, "net counts")
     print("Reviewed", len(parts), "parts", len(pins), "pins", sum(counts.values()), "nets", dict(counts))
 
 

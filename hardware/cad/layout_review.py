@@ -153,8 +153,17 @@ def board_check(board, parts, pins):
     return len(refs), len(actual), len(tracks), len(planes)
 
 
-def check_drc(report):
+def check_severities(report, live=False):
+    """Only a fresh --severity-all invocation can vouch for older JSON."""
+    if "included_severities" not in report:
+        check(live and report.get("kicad_version") == "9.0.2", "unverified KiCad severity filter")
+        return
+    levels = report["included_severities"]
+    check(isinstance(levels, list) and "warning" in levels and "error" in levels, "KiCad severity filter")
+
+
+def check_drc(report, live=False):
     check(report["source"] == "Sense.kicad_pcb", "wrong board")
-    check({"error", "warning"} <= set(report["included_severities"]), "DRC severity filter")
+    check_severities(report, live)
     for key in ("violations", "unconnected_items", "schematic_parity"):
-        check(report[key] == [], (key, report[key][:3]))
+        check(report.get(key) == [], (key, report.get(key)))

@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cad"))
 from review import ROOT, rule_check, tables
-from layout_review import board_check, check_drc, many, parse
+from layout_review import board_check, check_drc, check_severities, many, parse
 
 
 class TestBench(unittest.TestCase):
@@ -124,6 +124,23 @@ class TestLayout(unittest.TestCase):
                 check_drc(clean | {k: ["error"]})
         with self.assertRaises(ValueError):
             check_drc(clean | {"included_severities": ["error"]})
+
+    def test_kicad_902_live_only(self):
+        old = dict(source="Sense.kicad_pcb", kicad_version="9.0.2",
+                   violations=[], unconnected_items=[], schematic_parity=[])
+        check_drc(old, live=True)
+        with self.assertRaises(ValueError):
+            check_drc(old)
+        for key in ("violations", "unconnected_items", "schematic_parity"):
+            with self.assertRaises(ValueError):
+                check_drc(old | {key: ["warning"]}, live=True)
+            with self.assertRaises(ValueError):
+                check_drc({k: v for k, v in old.items() if k != key}, live=True)
+        with self.assertRaises(ValueError):
+            check_severities({"kicad_version": "9.0.9"}, live=True)
+        for value in ([], None, ["error"], ["warning"], "error,warning"):
+            with self.assertRaises(ValueError):
+                check_severities(old | {"included_severities": value}, live=True)
 
 
 if __name__ == "__main__":
