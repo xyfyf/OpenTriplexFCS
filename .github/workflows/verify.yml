@@ -27,6 +27,8 @@ jobs:
           python3 -B tools/check_portability11.py
           python3 -B tools/trace11.py
           python3 -B tools/view11.py --check
+          python3 -B tools/winlab11/index.py --check
+          python3 -B tools/winlab11/test_lab.py
           python3 -B runtime/avionics/test_project11.py
           python3 -B runtime/avionics/test_contracts11.py
           test -z "$(git status --porcelain)"

@@ -16,6 +16,8 @@ Run a 138-second mission in C11 with six tilting propulsors. Start in hover, cli
 
 ## Reproduce a failure
 
+[OpenTriplex Lab for Windows x64](tools/winlab11/README.md) builds a bilingual offline runner from the same C programs. Start with 32 demo calls or run all 9,725 partition checks without a Python installation on the review PC. The complete catalog covers 12,048 invocations. Matching a retained failure only confirms its reproduction.
+
 On Linux use CMake 3.20+, Ninja and GCC. On Windows follow the [PowerShell and Zig instructions](docs/v011/Reproduce.md). No vendor SDK is required for the host tests.
 
 ```sh

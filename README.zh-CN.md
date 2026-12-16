@@ -15,6 +15,8 @@ Open-source triplex flight control research for crewed eVTOL aircraft
 
 ## 从一条命令看到故障
 
+[Windows x64 离线复算工具](tools/winlab11/README.zh-CN.md)将同一套 C 程序封装为中英文运行器。构建后，评审电脑无需安装 Python。可以先看 32 次快速演示，再执行 9,725 次分区检查。完整索引包含 12,048 次调用，其中包含需要保留的停算和漏检反例。
+
 Linux 使用 CMake 3.20+、Ninja 和 GCC。Windows 见 [PowerShell 与 Zig 构建指南](docs/v011/Reproduce.zh-CN.md)。主程序无需厂商 SDK。
 
 ```sh
