@@ -11,6 +11,13 @@ English and Chinese issues and pull requests are welcome. Use one language if th
 - **Safety review / 安全评审** — Pick one [open requirement](runtime/trace.csv) and identify a missing verification method, measurable boundary or independent observation. Preserve status until evidence has been independently reviewed.
 - **Bilingual docs / 双语资料** — Compare the two homepages, improve a technical translation or verify a public source. Include revision, date and applicable jurisdiction.
 
+## v0.11 review tasks / v0.11 协作入口
+
+- Compare [two time bases](tools/windows11.py) and contribute an independently derived rejection case. / 为双时钟检查增加一组独立推导的边界用例。
+- Extend [tilt trials](tools/tilt11.py) with a reproducible command and observed failure. Include a counterexample and its closest passing neighbor. / 用可复现命令提交倾转异常及其相邻通过条件。
+- Review a row in the [evidence table](docs/v011/trace.csv). Keep measured outages separate from dependency projections. / 核查一条追溯，区分逻辑失联注入与共因推断。
+- Follow the [new study guide](docs/v011/Reproduce.md) or [中文指南](docs/v011/Reproduce.zh-CN.md). Report the arithmetic option, compiler and exact case ID. / 请说明数学库配置、编译器及场景编号。
+
 ## Development loop / 开发流程
 
 1. Fork the project, create a topic branch and follow [the build guide](runtime/CMAKE.md). Keep all generated files outside the checkout. / 建立主题分支，使用仓库外构建目录。
@@ -22,6 +29,10 @@ English and Chinese issues and pull requests are welcome. Use one language if th
 python3 -B verify.py
 python3 -B assurance/verify.py
 python3 -B bench/test_check.py
+python3 -B tools/evidence11.py
+python3 -B tools/trace11.py
+python3 -B tools/view11.py --check
+python3 -B tools/check_portability11.py
 ```
 
 For changes to historical baseline code, run [the isolated reproduction helper](tools/reproduce.py) with Zig 0.13.0 and the pinned Python dependencies. Never refresh `EVIDENCE.sha256` just to make a test pass. Preserve earlier versions and explain changes. / 修改历史基线后，用独立副本复算，解释任何散列或结果变化。

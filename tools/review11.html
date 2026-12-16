@@ -1,0 +1,407 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later. Source template for tools/view11.py. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>OpenTriplexFCS · v0.11</title>
+<style>
+:root{color-scheme:light dark;--paper:#f0f3f6;--panel:#fff;--ink:#162d42;--quiet:#50657b;--rule:#d6dfe8;--nav:#102942;--navtext:#f1f8ff;--teal:#00776d;--blue:#265cba;--amber:#a65408;--red:#aa3d2d;--tint:#f4f7fb;--risk:#fff5df;--mono:"SFMono-Regular",Consolas,monospace}
+@media(prefers-color-scheme:dark){:root{--paper:#101b29;--panel:#172639;--ink:#e3eef9;--quiet:#a7bdd1;--rule:#33485e;--nav:#091728;--teal:#58e0cb;--blue:#90bdff;--amber:#ffc783;--red:#ff9c8a;--tint:#1d3046;--risk:#392d1f}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.55 "Segoe UI","PingFang SC","Microsoft YaHei",Arial,sans-serif;color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums}
+header{color:var(--navtext);background:var(--nav)}
+.wrap{max-width:1210px;margin:auto;padding:0 clamp(12px,3vw,32px)}
+.bar,.row,.legend,.tools,.spread,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.spread,.bar{justify-content:space-between}.bar{padding:19px 0 16px}
+.brand{display:flex;align-items:center;gap:13px;font-size:21px;letter-spacing:-.45px;font-weight:670}
+.mark{display:inline-grid;gap:3px;transform:skew(-32deg);width:23px;align-content:center}.mark b{background:#65dac6;height:4px}.mark b:nth-child(2){width:17px}.mark b:nth-child(3){width:12px}
+.release{font:12px var(--mono);color:#b8cce2;letter-spacing:0}
+button,select,input{font:inherit;color:inherit;max-width:100%}button,select,input[type=search]{border:1px solid var(--rule);border-radius:7px;background:var(--panel);padding:8px 12px;min-height:41px}
+button,select{cursor:pointer}button:disabled{opacity:.45;cursor:default}
+button:hover:not(:disabled),select:hover{border-color:var(--teal)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+header button{background:transparent;border-color:#58748f;color:var(--navtext);font-size:14px}
+header button:hover{background:#204364}nav{gap:5px}nav button{font-size:15px;border:0;border-radius:4px 4px 0 0;border-bottom:3px solid transparent;padding:10px 16px;color:#c5d6e7}
+nav button[aria-pressed=true]{border-bottom-color:#65dac6;color:#fff;background:#1e3b56}
+.scope{font-size:13px;color:#cae3f8}
+#warning{font-size:14px;padding:10px 0 12px;color:var(--quiet)}
+section{background:var(--panel);border:1px solid var(--rule);border-radius:13px;padding:clamp(14px,2.2vw,26px);margin:0 0 16px}
+h1,h2,h3,p{margin:0}h1{font-weight:640;font-size:clamp(23px,3vw,32px);line-height:1.25;letter-spacing:-.45px}
+h2{font-size:19px;font-weight:620}h3{font-size:15px;font-weight:600}p+*,.top{margin-top:14px}
+.kicker{font:600 12px/1.55 var(--mono);color:var(--teal);letter-spacing:.07em;margin-bottom:8px}
+.sub,small,footer{color:var(--quiet);font-size:13px}.sub{font-size:14px;margin-top:6px}
+.tools{align-items:end;gap:16px;margin-top:18px}label{display:grid;gap:5px;color:var(--quiet);font-size:13px;min-width:0}
+label select,label input{font-size:15px;color:var(--ink)}
+.tools label{flex:1 1 170px}.tools .long{flex:2 1 280px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;border-block:1px solid var(--rule);margin-top:18px;padding:14px 0}
+.kpi{min-width:0}.kpi strong{display:block;font-size:clamp(18px,2vw,24px);line-height:1.35;font-weight:600;overflow-wrap:anywhere}
+.kpi small{display:block;margin-bottom:4px}.kpi .u{font-size:14px;font-weight:400;color:var(--quiet)}
+.mono,code{font-family:var(--mono);font-size:13px;overflow-wrap:anywhere}
+.negative,.negative strong{color:var(--red)}.accent{color:var(--teal)}
+.notice{padding:12px 16px;border-radius:7px;background:var(--risk);color:var(--amber);font-size:14px;margin-top:16px}
+.cmd{background:var(--tint);padding:11px 14px;border-radius:7px;word-break:break-word}
+.plot{margin-top:12px;position:relative}.plot svg{display:block;width:100%;touch-action:pan-y;cursor:crosshair;overflow:visible}
+.plot text{font:12px var(--mono);fill:var(--quiet)}
+.legend{font-size:14px;gap:10px 22px}.legend span{display:inline-flex;align-items:center;gap:7px}.legend i{width:23px;border-top:3px solid}
+.legend strong{font:600 14px var(--mono)}
+.read{display:grid;grid-template-columns:auto 1fr auto;gap:15px;align-items:center;margin-top:6px}
+.read input{width:100%;min-width:30px;accent-color:var(--teal)}.read output{min-width:91px;font:600 15px var(--mono)}.read button{padding:6px 10px}
+.bus{display:grid;grid-template-columns:1fr 1fr;gap:16px}.bus section{min-width:0}
+.table{overflow:auto;margin-top:16px;max-width:100%}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:right;white-space:nowrap;border-bottom:1px solid var(--rule);padding:10px 11px}
+th{font-weight:550;color:var(--quiet);background:var(--tint)}th:first-child,td:first-child{text-align:left}td:first-child{font:13px var(--mono)}
+td button{padding:4px 10px;min-height:32px;font:13px var(--mono);color:var(--teal)}tr.focus{background:var(--tint)}
+.tag{font:600 13px var(--mono);padding:7px 11px;border-radius:5px;background:var(--tint)}.chip{font:13px var(--mono);padding:6px 9px}.chip[aria-pressed=true]{color:var(--navtext);background:var(--nav)}
+footer{padding:0 0 28px;overflow-wrap:anywhere}.plot .cursor{pointer-events:none}
+@media(max-width:780px){.bus{grid-template-columns:1fr;gap:0}.kpis{grid-template-columns:1fr 1fr}.tools{gap:11px}.scope{display:none}nav button{padding:8px 10px;font-size:14px}select,input,button{min-height:44px}label select,label input{font-size:16px}.brand{font-size:18px}.legend{font-size:13px}.read{gap:7px}.read output{min-width:72px;font-size:13px}.release{display:none}}
+@media(max-width:430px){.brand{gap:8px}.bar{gap:4px}.mark{width:18px}.bar button{padding:5px 8px}.legend{gap:5px 14px}.tools label{flex-basis:100%}nav{gap:0}nav button{font-size:13px;padding:7px 8px}.kpis{gap:11px 6px}.kpi small{font-size:12px}.read{grid-template-columns:auto 1fr}.read input{grid-column:1/-1;grid-row:2}.read button{justify-self:end}.plot text{font-size:11px}}
+@media print{body{background:white}button,nav,.read input{display:none}header{color:black;background:white}section{break-inside:avoid}.table{overflow:visible}body{font-size:12px}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><div class="bar"><div class="brand"><span class="mark" aria-hidden="true"><b></b><b></b><b></b></span>OpenTriplexFCS <span class="release">/ v0.11</span></div><div class="row"><span class="scope" id="scope"></span><button id="lang"></button></div></div><nav id="nav"></nav></div></header>
+<div class="wrap"><div id="warning"></div><main id="main"></main><footer id="foot"></footer></div>
+<script id="evidence" type="application/json">@@DATA@@</script>
+<script>
+"use strict";
+const data=JSON.parse(document.getElementById("evidence").textContent);
+const rows={};
+for(const [key,[cols,body]] of Object.entries(data.index))
+  rows[key]=body.map(r=>Object.fromEntries(cols.map((c,i)=>[c,r[i]])));
+const $=key=>document.getElementById(key);
+let zh=location.hash==="#zh"||(location.hash!=="#en"&&navigator.language.startsWith("zh"));
+const t=(en,cn)=>zh?cn:en;
+const esc=v=>String(v).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+const n=(x,d=0)=>Number(x).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+const fmt=(x,d=2)=>Math.abs(+x)<.5*10**(-d)?n(0,d):n(x,d);
+const unique=a=>[...new Set(a)];
+const objectKey=(a,k)=>Object.fromEntries(a.map(v=>[v[k],v]));
+const tilt=objectKey(rows.tilt,"id"), heights=objectKey(rows.height,"id"), pads=objectKey(rows.pad,"id");
+const opts=(list,chosen)=>list.map(x=>{const [key,label]=Array.isArray(x)?x:[x,x];return '<option value="'+esc(key)+'" '+(key===chosen?'selected':'')+'>'+esc(label)+'</option>'}).join("");
+const control=(id,title,list,val,wide=false)=>'<label class="'+(wide?'long':'')+'">'+title+'<select id="'+id+'">'+opts(list,val)+'</select></label>';
+const kpis=items=>'<div class="kpis">'+items.map(([key,val,unit="",bad=false])=>'<div class="kpi '+(bad?'negative':'')+'"><small>'+key+'</small><strong>'+val+' <span class="u">'+unit+'</span></strong></div>').join("")+'</div>';
+const table=(cols,lines)=>'<div class="table"><table><thead><tr>'+cols.map(v=>'<th scope="col">'+v+'</th>').join('')+'</tr></thead><tbody>'+lines.map(c=>'<tr>'+c.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+const note=text=>'<div class="notice">'+text+'</div>';
+const heading=(eyebrow,title,sub)=>'<div class="kicker">'+eyebrow+'</div><h1>'+title+'</h1><div class="sub">'+sub+'</div>';
+const selectChange=(id,func)=>{$(id).onchange=e=>func(e.target.value)};
+const formatTime=f=>+f<0?'—':fmt(+f*.005,3)+' s';
+const committedTime=f=>fmt((+f+1)*.005,3)+' s';
+const statusTag=r=>'<span class="tag '+(r.outcome==="TRACK"?"accent":"negative")+'">'+r.outcome+(r.code!=="OK"?" / "+r.code:"")+'</span>';
+const style=['var(--teal)','var(--amber)','var(--blue)','var(--red)'];
+const statusText=()=>({
+ TRACK:t("The full profile met this study’s tracking criteria.","完整运行达到了本研究设定的跟踪要求。"),
+ STOP:t("The trial stopped. The missing interval has no trajectory. No safe landing is established.","仿真已停算。未计算区间没有轨迹，无法据此判定安全着陆。"),
+ ABORT:t("Conversion was cancelled. The model attempted a deceleration within the remaining time.","已取消倾转过渡，模型在剩余时间内尝试减速。"),
+ FIXED:t("The controller tried to synchronize with a jammed tilt mechanism.","控制器尝试跟随卡滞倾角，未演示着陆。"),
+ FORWARD:t("Forward motion continued to the end of the run. No landing route is modeled.","维持前飞至仿真终点，未建模着陆路径。"),
+ RETAIN:t("The model interrupted the maneuver and tried to hold a nearby altitude.","模型中止原机动，尝试在附近高度保持。"),
+ LATENT:t("The injected effector fault did not trigger its monitor during this run.","注入的执行机构故障在仿真结束前未被监视器识别。"),
+ MISS:t("At least one tracking criterion was missed.","至少有一项跟踪指标未达到设定值。")
+});
+let page=0,flight="nominal",metric="speed",compare="off",when=55,exp="step",zTime=4.5;
+let timingRun="F",delayPoint="*",eventID="lag-55";
+let family="vxworks653",which="tilt_checked_pre",mask="1",query="",filter="*",group="*",chunk=0,policy="strict",context="hover";
+let redraw=null;
+const headings=()=>[t("Transition","倾转"),t("Common cause","共因"),t("Power","供电"),t("RTOS hosts","RTOS 主机"),t("Case index","试验索引")];
+function render(){
+  redraw=null;
+  document.documentElement.lang=zh?"zh-CN":"en";
+  document.title="OpenTriplexFCS · "+headings()[page]+" · v0.11";
+  $("lang").textContent=zh?"English":"简体中文";
+  $("scope").textContent=t("Offline engineering review","离线工程评审");
+  $("nav").innerHTML=headings().map((v,i)=>'<button aria-pressed="'+(i===page)+'" data-page="'+i+'">'+v+'</button>').join('');
+  document.querySelectorAll("#nav button").forEach(b=>b.onclick=()=>{page=+b.dataset.page;render();$("nav").children[page].focus()});
+  $("warning").textContent=t("Synthetic tests only. No commercial kernel, airborne hardware, landing demonstration or flight approval.","仅为合成试验。未运行商业内核，未经机载硬件验证，未演示着陆，无飞行批准。");
+  $("foot").innerHTML=t("GPL-3.0-or-later · Data manifest SHA-256","GPL-3.0-or-later · 数据清单 SHA-256")+'<br><span class="mono">'+esc(data.manifest)+'</span><br>'+t("Comparison manifest SHA-256","对照清单 SHA-256")+'<br><span class="mono">'+esc(data.comparison)+'</span>';
+  [flightView,commonView,powerView,hostView,indexView][page]();
+}
+$("lang").onclick=()=>{zh=!zh;location.hash=zh?"zh":"en";render()};
+window.addEventListener("resize",()=>{if(redraw)redraw()});
+
+const chartScaffold=()=>'<div class="spread top"><h2 id="graphTitle"></h2><small id="phase"></small></div><div class="plot" id="plot"></div><div id="legend" class="legend"></div><div class="read"><output id="value" for="seek"></output><input id="seek" type="range" min="0" step=".005" aria-label="'+t("Time in seconds","仿真时间（秒）")+'"><button id="jump"></button></div>';
+function trace(points,fields,field,title,index=0,sign=1){
+ const j=fields.indexOf(field);
+ if(j<0)throw Error("missing "+field);
+ return {title,index,points:points.map(v=>[(v[0]+1)*.005,sign*v[j],v[1]])};
+}
+function chart(series,title,unit,span,time,setTime,eventAt,eventText,digits=2,phase=false){
+ const line=series.flatMap(s=>s.points.map(p=>p[1]));
+ let lo=Math.min(0,...line),hi=Math.max(0,...line);
+ if(hi-lo<.002){lo-=.001;hi+=.001}
+ let d=(hi-lo)*.07;lo-=d;hi+=d;
+ const ticks=[0.0002,.0005,.001,.002,.005,.01,.02,.05,.1,.2,.25,.5,1,2,2.5,5,10,15,20,25,30,50,100,150,200,250,500,1000];
+ const step=ticks.find(x=>x>=(hi-lo)/5)||Math.ceil((hi-lo)/5);
+ const dec=Math.max(0,Math.ceil(-Math.log10(step))+((step===.25||step===2.5)?1:0));
+ let x0,x,y,w;
+ const h=254,top=18,chartEnd=h-32;
+ const phases={hover:'悬停',climb:'爬升',level:'平飞准备',outbound:'向前倾转',cruise:'巡航',inbound:'回转减速',stabilize:'悬停稳定',descent:'下降',final:'末段悬停',abort:'中止过渡',forward:'维持前飞',fixed:'固定倾角',retain:'近高度保持'};
+ $("graphTitle").textContent=title+" · "+unit;
+ $("seek").max=span;
+ const path=(p,c,s)=>'<path d="'+p+'" fill="none" stroke="'+c+'" '+s+'/>';
+ const segment=(x1,y1,x2,y2,what)=>'<line x1="'+x1+'" y1="'+y1+'" x2="'+x2+'" y2="'+y2+'" '+what+'/>';
+ function display(v){
+   time=Math.max(0,Math.min(v,span));setTime(time);
+   $("seek").value=time;$("value").textContent=fmt(time,3)+" s";
+   let a=segment(x(time),top,x(time),chartEnd,'stroke="var(--quiet)" stroke-width="1.1"');
+   let legend="",read="";
+   for(const s of series){
+     const points=s.points;
+     let point=null;
+     if(time<=points.at(-1)[0]+1e-7){
+       point=points.reduce((m,p)=>Math.abs(p[0]-time)<Math.abs(m[0]-time)?p:m);
+     }
+     if(s===series[0]&&phase)read=point?(zh?phases[point[2]]:point[2])+" · "+t("sample","采样")+" "+fmt(point[0],3)+" s":t("No further samples","此后无数据");
+     if(point)a+='<circle cx="'+x(point[0])+'" cy="'+y(point[1])+'" r="4.4" fill="'+style[s.index]+'" stroke="var(--panel)" stroke-width="1.8"/>';
+     legend+='<span><i style="border-color:'+style[s.index]+';border-top-style:'+(s.index===1?'dashed':s.index===2?'dotted':'solid')+'"></i>'+esc(s.title)+' <strong>'+(point?fmt(point[1],digits):'—')+'</strong></span>';
+   }
+   $("legend").innerHTML=legend;$("crosshair").innerHTML=a;
+   $("phase").textContent=read||t("Nearest stored sample","最邻近的已存采样点");
+ }
+ function draw(){
+   const root=$("plot");
+   if(!root||redraw!==draw)return;
+   w=root.clientWidth;
+   if(w<110){
+     const observer=new ResizeObserver(()=>{
+       if(!root.isConnected||redraw!==draw){observer.disconnect();return}
+       if(root.clientWidth>=110){observer.disconnect();draw()}
+     });
+     observer.observe(root);
+     return;
+   }
+   x0=dec>2?64:48;const right=w-15;
+   x=s=>x0+(right-x0)*s/span;
+   y=z=>top+(chartEnd-top)*(hi-z)/(hi-lo);
+   let g='<svg width="'+w+'" height="'+h+'" role="img" aria-label="'+esc(title+" ("+unit+") "+series.map(s=>s.title).join(", "))+'">';
+   const xticks=span===138?(w<490?[0,50,100,138]:[0,20,40,60,80,100,120,138]):(w<490?[0,5,10,15]:[0,3,6,9,12,15]);
+   for(const t0 of xticks){
+     g+=segment(x(t0),top,x(t0),chartEnd,'stroke="var(--rule)" stroke-opacity=".58"');
+     g+='<text x="'+x(t0)+'" y="'+(h-10)+'" text-anchor="'+(t0===span?"end":"middle")+'">'+t0+(t0===span?" s":"")+'</text>';
+   }
+   for(let v=Math.ceil(lo/step)*step;v<=hi+1e-8;v+=step){
+     g+=segment(x0,y(v),right,y(v),'stroke="'+(Math.abs(v)<1e-7?'var(--quiet)':'var(--rule)')+'" stroke-opacity=".7"');
+     g+='<text x="'+(x0-9)+'" y="'+(y(v)+4)+'" text-anchor="end">'+fmt(v,dec)+'</text>';
+   }
+   if(series[0].points.at(-1)[0]<span-.05){
+      const stop=x(series[0].points.at(-1)[0]);
+      g+='<rect x="'+stop+'" width="'+(right-stop)+'" y="'+top+'" height="'+(chartEnd-top)+'" fill="var(--red)" opacity=".055"/>';
+      g+=segment(stop,top,stop,chartEnd,'stroke="var(--red)" stroke-dasharray="4 4"');
+   }
+   for(const s of series){
+     const p=s.points.map((q,i)=>(i?'L':'M')+x(q[0]).toFixed(2)+' '+y(q[1]).toFixed(2)).join('');
+     g+=path(p,style[s.index],'stroke-linecap="round" stroke-linejoin="round" stroke-width="'+(s.index===0?2.6:2.1)+'" stroke-dasharray="'+['none','7 6','2 5','9 3 2 3'][s.index]+'"');
+   }
+   $("plot").innerHTML=g+'<g class="cursor" id="crosshair"></g></svg>';
+   const move=e=>display((e.clientX-$("plot").getBoundingClientRect().left-x0)/(right-x0)*span);
+   const svg=$("plot").firstElementChild;
+   svg.onpointerdown=move;svg.onpointermove=e=>{if(e.buttons===1)move(e)};
+   $("seek").oninput=e=>display(+e.target.value);
+   $("jump").textContent=eventText;$("jump").onclick=()=>display(eventAt);
+   display(time);
+ }
+ redraw=draw;draw();
+}
+function flightView(){
+ const metrics={
+ speed:[t("Along-track speed","沿航迹速度"),"m/s","track_mps","speed_ref_mps"],
+ tilt:[t("Tilt from vertical","相对垂直方向倾角"),"°","tilt_deg","tilt_ref_deg"],
+ height:[t("Height above origin","相对原点高度"),"m","height_m","height_ref_m"],
+ cross:[t("Signed cross-track error","有符号横向偏差"),"m","cross_m"],
+ air:[t("Pitot and estimated airspeed","空速与估算空速"),"m/s","pitot_mps","air_ref_mps"],
+ power:[t("Zone 0 power","0 区功率"),"kW","bus0_kw","z0_kw"],
+ support:[t("Estimated wing support","估算机翼承载比"),t("fraction of weight","占重力的比例"),"support"]
+ };
+ const r=tilt[flight], names=Object.keys(data.flight);
+ if(compare===flight)compare="off";
+ const m=metrics[metric];
+ $("main").innerHTML='<section>'+heading("01 / TRANSITION",t("Transition with six tilt stations","六站倾转过渡"),t("33 stored trajectories · 5 ms integration step · chart samples every 0.5 s and near selected events.","33 条轨迹 · 5 毫秒主步长 · 图中每 0.5 秒取样，部分事件附近加密。"))+
+ '<div class="tools">'+control("flight",t("Scenario","场景"),names,flight,true)+control("metric",t("Quantity","观测量"),Object.entries(metrics).map(([k,v])=>[k,v[0]]),metric,true)+control("compare",t("Compare with","对照场景"),[["off",t("None","不对照")],...names.filter(k=>k!==flight)],compare)+'</div>'+
+ '<div class="row top" aria-live="polite">'+statusTag(r)+'<span>'+statusText()[r.outcome]+'</span></div>'+chartScaffold()+
+ kpis([[t("Processed","已计算"),n(r.frames),t("frames","帧")],[t("Peak height error","高度误差峰值"),fmt(r.max_h_error,3),"m"],[t("Peak lateral error","横向误差峰值"),fmt(r.max_cross,3),"m"],[t("Maximum tilt","最大倾角"),fmt(r.max_tilt,1),"°"],[t("First alert","首次告警"),formatTime(r.alert)]])+
+ '<div class="cmd top"><code>triplex_tilt '+esc(r.arguments)+' --stride 10</code></div>'+
+ (r.outcome==="STOP"?note(t("Last command held without feedback for up to 2 s in a separate consequence test. Steps completed","独立后果试验中开环保持最后指令，最多 2 秒。已积分步数")+" "+r.coast+"/400 · Δh "+fmt(r.coast_dh,3)+" m"):"")+
+ '<div class="sub">'+t("The curves stop at the last available sample. The criteria are experimental. Height and error summaries use all accepted frames.","曲线止于最后一条采样。判据仅用于研究，高度与误差汇总依据所有已接受帧。")+'</div></section>';
+ const series=[trace(data.flight[flight],data.fields,m[2],flight)];
+ if(m[3])series.push(trace(data.flight[flight],data.fields,m[3],metric==="power"?t("Predicted","预测"):metric==="air"?t("Estimated","估算"):t("Reference","目标"),1));
+ if(compare!=="off")series.push(trace(data.flight[compare],data.fields,m[2],compare,2));
+ const event=+r.alert>=0?(+r.alert)*.005:60;
+ chart(series,m[0],m[1],138,when,v=>when=v,event,+r.alert>=0?t("First alert","定位首次告警"):t("Cruise","定位巡航"),metric==="cross"?3:2,true);
+ selectChange("flight",v=>{flight=v;when=+tilt[v].alert>=0?Math.min(+tilt[v].alert*.005,+tilt[v].frames*.005-.05):55;flightView()});
+ selectChange("compare",v=>{compare=v;flightView()});selectChange("metric",v=>{metric=v;flightView()});
+}
+
+function commonView(){
+ const choices={
+ step:[t("Two biased lanes","两通道共同偏移"),["legacy_step","guarded_step","guarded_backups"],t("With both backups lost, the guard shares a local height reference across the three primary lanes. Agreement no longer proves independence.","两路备份丢失后，三主通道共用局部高度参考。三票一致不能证明独立性。")],
+ blind:[t("Common datum drift","共同基准漂移"),["guarded_coherent","guarded_blind","guarded_datum"],t("Motion closure detects two drift patterns. If acceleration also shares the error, the undetected displacement exceeds 1 m.","运动一致性监视能发现两种漂移。加速度也共用错误基准时，漏检位移超过 1 米。")],
+ slow:[t("Slow and subthreshold bias","缓变与小偏差"),["guarded_nominal","guarded_slow","guarded_small"],t("A 25 mm input bias remains below the detector threshold in this trial.","此例中 25 毫米的输入偏移低于检测门限。")],
+ datum:[t("Separate pad reference","局部起降坪参考"),null,t("With a separate reference the monitor stops at a discrepancy. Locked mode uses the local pair from frame zero. Its ability to hold depends on the reference remaining correct.","监视模式在发现冲突时停算。锁定模式从首帧开始使用局部双源，能否保持高度取决于双源是否正确。")],
+ "datum-move":[t("Pad reference in motion","机动中的局部参考"),null,t("Two altitude steps under reference drift. Locked mode uses a delayed synthetic pair over a surveyed plane.","基准漂移期间先后改变两次目标高度。锁定模式依赖已知平面上有时延的两种合成测量。")],
+ "pad-only":[t("Both pad signals drift","仅局部双源同漂"),null,t("Two local signals can agree on a wrong height. The locked mode reports the conflict but follows that wrong reference.","两路局部信号可能同时指向错误高度。锁定模式报告冲突，却仍跟随该错误参考。")],
+ coupled:[t("Every reference drifts","所有基准同漂"),null,t("All paths agree on the same error. The monitor misses the event and the locked trial still deviates by over 1 m.","所有观测同向偏移，监视器漏检，锁定试验偏离仍超过 1 米。")]
+ };
+ const c=choices[exp],pad=!c[1],keys=c[1]||["baseline_","monitor_","locked_"].map(p=>p+exp);
+ const names=keys.map(k=>pad?({baseline:t("Baseline","基线"),monitor:t("Monitor","监视"),locked:t("Locked","锁定")})[pads[k].mode]:k);
+ const records=keys.map(k=>(pad?pads:heights)[k]);
+ const series=keys.map((k,i)=>trace((pad?data.pad:data.height)[k],pad?data.pad_fields:data.common_fields,"down_m",names[i],i,-1));
+ if(exp==="datum-move")series.push(trace(data.pad[keys[0]],data.pad_fields,"target_down_m",t("Target","目标"),3,-1));
+ $("main").innerHTML='<section>'+heading("02 / COMMON CAUSE",t("When agreement is misleading","一致读数下的共同偏差"),t("15 s hover experiments · plotted height is positive up · each line ends at the final exported observation.","15 秒近悬停试验 · 图中高度向上为正 · 各曲线止于其最后一条输出。"))+
+ '<div class="tools">'+control("exp",t("Experiment","试验"),Object.entries(choices).map(([k,v])=>[k,v[0]]),exp,true)+'</div>'+chartScaffold()+
+ table([t("Trial","试验"),t("Frames","帧数"),t("First alert","首次报警"),pad?t("Peak |height|","高度绝对峰值"):t("Peak climb","最大爬升"),t("Result","结果")],
+ records.map((r,i)=>[esc(keys[i]),n(r.frames),formatTime(pad?r.flag:r.first_alert),fmt(pad?r.peak_m:r.peak_up,5)+" m",+r.status?'<span class="negative">STOP / '+(pad?r.cause:r.reason)+'</span>':t("Ran 15 s","运行至 15 秒")]))+
+ note(c[2])+'<div class="sub">'+t("Stop means no further calculation. All paths share a host and plant. This study establishes no hardware independence.","停算后没有后续计算。所有路径共用主机和动力学模型，未证明硬件独立性。")+'</div></section>'+
+ '<section><h2>'+t("Source outage cuts","信号中断最小割集")+'</h2><div class="tools">'+
+ control("policy",t("Policy","策略"),[["strict",t("Both witnesses required","要求双辅助源")],["single",t("Isolate one explicit outage","隔离一路明确失联")]],policy)+
+ control("context",t("State","状态"),[["hover",t("Hover","悬停")],["backup",t("Backup latched","已锁定备份")],["tilt",t("Transition","倾转任务")]],context)+'</div><div id="cuts"></div></section>';
+ const alerts=records.map(r=>+(pad?r.flag:r.first_alert)).filter(x=>x>=0);
+ chart(series,t("Vertical displacement","垂直位移"),"m",15,zTime,v=>zTime=v,alerts.length?Math.min(...alerts)*.005:10,alerts.length?t("First alert","定位首次报警"):t("At 10 s","定位 10 秒"),4);
+ function showCuts(){
+   const selected=rows.cuts.filter(r=>r.policy===policy&&r.graph===context);
+   const observed=selected.filter(r=>r.basis==="injected"), projected=selected.filter(r=>r.basis==="projection");
+   $("cuts").innerHTML=kpis([[t("Injected minimal sets","注入所得割集"),observed.length],[t("Injected singletons","注入单点"),observed.filter(r=>r.order==="1").length],[t("Projected singletons","假设依赖下的单点"),projected.filter(r=>r.order==="1").length]])+
+    '<div class="sub">'+t("25-frame test. P0–P2 denote primaries, B0–B1 backups, Z height and V vertical speed. Projected causes are assumptions about shared dependencies.","25 帧窗口。P0–P2 为主通道，B0–B1 为备份，Z 为高度，V 为垂速。投影原因基于假设的依赖关系。")+'</div>'+
+    table([t("Minimal cut","最小割集"),t("Signals","中断信号"),t("Basis","依据")],selected.filter(r=>r.basis==="injected"||r.order==="1").map(r=>[esc(r.causes),esc(r.sources),r.basis==="injected"?t("Injected","直接注入"):t("Projected singleton","投影单点")]));
+ }
+ selectChange("exp",v=>{exp=v;zTime=4.5;commonView()});selectChange("policy",v=>{policy=v;showCuts()});selectChange("context",v=>{context=v;showCuts()});showCuts();
+}
+function powerView(){
+ const fields=[t("Actual","模型实际"),t("Assumed","控制器假设"),"TRACK","FORWARD","STOP"];
+ const grid={};
+ for(const row of rows.tilt.filter(r=>r.arguments.includes("--winding "))){
+   const a=row.arguments.split(" ");
+   const p=+a[a.indexOf("--winding")+1],q=+a[a.indexOf("--assumed-winding")+1];
+   const item=grid[p+","+q]??={p,q,TRACK:0,STOP:0,FORWARD:0};
+   item[row.outcome]++;
+ }
+ const designs={baseline:t("Original","原方案"),best_unique:t("Distinct pairs","各站配对唯一"),best_balanced:t("Candidate","候选方案"),split:t("Split","分组方案")};
+ const bitNames=s=>[0,1,2,3].filter(i=>(+s)&(1<<i)).join(" + ")||t("None","无");
+ const options=Array.from({length:16},(_,i)=>[String(i),bitNames(i)]);
+ const bounds=Object.entries(designs).map(([key,desc])=>{
+   const group=rows.power.filter(r=>r.design===key&&r.mask===mask);
+   const low=group.reduce((a,b)=>+a.mass_bound_kg<=+b.mass_bound_kg?a:b);
+   return [desc,esc(low.feeds),fmt(low.cg_x)+" / "+fmt(low.cg_y),'<span class="'+(+low.mass_bound_kg<2400?"negative":"accent")+'">'+n(low.mass_bound_kg,1)+" kg</span>",group.filter(r=>r.supports_2400==="1").length+"/5"];
+ });
+ $("main").innerHTML='<section>'+heading("03 / POWER",t("Can the remaining stations balance hover?","剩余推力能否维持悬停平衡"),t("Synthetic static screen at five centers of gravity. Four supply zones, six stations and two windings per station.","五个重心位置的合成静力筛选。四个供电区，六个推力站，每站双绕组。"))+
+ '<div class="tools">'+control("mask",t("Zones lost","已失电区域"),options,mask)+'</div>'+
+ table([t("Design","方案"),t("Zone pairs","各站双区配对"),t("Worst CG x / y (m)","最差重心 x / y（米）"),t("Minimum mass bound","最小质量上限"),t("At 2,400 kg","可支撑 2,400 kg")],bounds)+
+ '<div class="sub">'+t("Equal 50% winding assumption. Static upper bounds do not include transients, installation, thermal limits or landing. Layout comparisons carry no approval.","假设单绕组可提供 50% 推力。静态上限未考虑瞬态、安装、热限制和着陆，布线尚未定型。")+'</div></section>'+
+ '<section><h2>'+t("What if the controller overestimates the remaining winding?","高估剩余绕组能力会怎样")+'</h2><div class="sub">'+t("Each pair covers 60 trials with the candidate layout. Fractions refer to remaining station thrust, not electrical efficiency.","每组 60 次候选布线试验。百分比表示剩余绕组能提供的站级推力比例。")+'</div>'+
+ table(fields,Object.values(grid).map(r=>[n(100*r.p,1)+"%",n(100*r.q,1)+"%",r.TRACK,r.FORWARD,'<span class="'+(r.STOP?'negative':'')+'">'+r.STOP+'</span>']))+
+ note(t("40% available and 50% assumed led to 40 stops in 60 cases. At 40% for both, all 60 tracked the profile.","实际 40% 而控制器假设 50% 时，60 组中 40 组停算。两者均为 40% 时，全部 60 组满足本次跟踪判据。"))+'</section>'+
+ '<section><h2>'+t("Masked loss of zone 0","0 区失电被错误读数掩盖")+'</h2>'+
+ table([t("Case","场景"),t("Injection","注入"),t("First recognized","首次识别"),t("Delay","延迟"),t("Result","结果")],["masked-voltage","masked-alt","silent-zone","silent-alt"].map(k=>{const r=tilt[k];return [k,"38 s",formatTime(r.fault),formatTime(+r.fault-7600),statusTag(r)]}))+
+ '<div class="sub">'+t("Masked cases corrupt voltage indications. Silent cases also corrupt current. Suffix alt denotes the candidate layout.","masked 场景中电压误报，silent 场景中电压和电流都误报。alt 为候选布线。")+'</div></section>';
+ selectChange("mask",v=>{mask=v;powerView()});
+}
+
+function hostView(){
+ const families=[["vxworks653","VxWorks 653"],["integrity178","INTEGRITY-178"]];
+ const cases=rows.partitions.filter(r=>r.family===family), names=cases.map(r=>r.case);
+ if(!names.includes(which))which="tilt_checked_pre";
+ const r=cases.find(r=>r.case===which),layout=rows.layout.find(r=>r.family===family);
+ const code="IDLE ARGUMENT CONFIGURATION PORT PROCESS START MODE READY CLOCK EARLY LATE INPUT APP BUDGET OUTPUT COMMIT WAIT DONE REENTRY WATCH".split(" ")[+r.status];
+ const trialList=[rows.elapsed,rows.repeat].map(values=>values.filter(e=>e.family===family));
+ const trials=trialList[timingRun==="E"?0:1];
+ const trialSummary=trialList.map((a,i)=>[i?"F":"E",n(a.reduce((s,v)=>s+(+v.frames),0)),n(Math.max(...a.map(v=>+v.peak_ns))/1e6,4),n(a.reduce((s,v)=>s+(+v.at_least_3500us),0))]);
+ const delayed=["local","both","local_pause","shared_pause"].map((m,i)=>{
+   const counts=[0,0,0,0];
+   for(const [run,f,key,point,...values] of data.stalls){
+     if(run===timingRun&&f===family&&m===key&&(delayPoint==="*"||point===delayPoint)) values.forEach((x,j)=>counts[j]+=x);
+   }
+   const labels=[t("Single local clock","仅本地钟"),t("Both advance","两钟均计时"),t("Local stops","本地钟停滞"),t("Both stop","两钟同停")];
+   return [labels[i],...counts.slice(0,3),'<span class="'+(counts[3]?'negative':'')+'">'+counts[3]+'</span>'];
+ });
+ const paired=rows.paired.find(e=>e.case===which);
+ const same=paired&&paired.vxworks653_sha256===paired.integrity178_sha256&&paired.vxworks653_sha256===paired.direct_prefix_sha256;
+ const detail=paired?'<section><h2>'+t("Committed state comparison","已提交状态对照")+'</h2>'+
+ '<p>'+n(paired.committed)+t(" frames × 53 fields · "," 帧 × 53 个字段 · ")+(same?t("Both host streams match the direct run up to this frame count.","两套主机接口与直接运行在这段帧序列上逐字节一致。"):t("Mismatch, inspect the records.","存在差异，需核查记录。"))+'</p>'+
+ '<div class="cmd"><code>triplex_tilt '+esc(paired.direct_args)+' --summary</code></div>'+
+ '<p class="sub">'+t("The host observer compares 29 plant states, 16 requested values and eight discrete fields after each commit within the same build. The three runs share one simulation model.","主机观察程序在同一构建内逐帧对比 29 个模型状态、16 个请求量和 8 个离散字段。三次运行共用仿真模型。")+'</p>'+
+ '<div class="cmd"><code>SHA-256 '+esc(paired.direct_prefix_sha256)+'</code></div></section>':"";
+ const clock=["local","separate","shared"].map((key,i)=>{
+   const z=rows.windows.filter(v=>v.family===family&&v.mode===key&&v.fault==="none");
+   const blocked=z.filter(v=>+v.committed===1).length;
+   const after=z.filter(v=>+v.after_commit===1).length;
+   const silent=z.filter(v=>+v.breach&&!+v.after_commit).length;
+   return [[t("Local only","仅本地时钟"),t("Separate","分离时钟"),t("Shared error","同源误差")][i],z.length-blocked-after-silent,blocked,after,'<span class="'+(silent?'negative':'')+'">'+silent+'</span>'];
+ });
+ const late=+r.after_commit?note(t("An overrun was reported after the state switch. The committed frame cannot be retracted.","状态切换后才报告超时，已经提交的帧不能撤销。")):+r.diagnostics>+r.committed?note(t("A PREPARED diagnostic left the mocked port, but that candidate did not become the current simulation state.","模拟端口发出了 PREPARED 诊断，候选状态没有成为当前仿真状态。")):"";
+ $("main").innerHTML='<section>'+heading("04 / PARTITION",t("ARINC 653 host experiments","ARINC 653 主机试验"),t("The two synthetic C layouts use different time units, IDs and field offsets. Neither represents a supplier ABI.","两组合成 C 布局刻意使用不同的时间单位、标识宽度和字段偏移，均未核对厂商 ABI。"))+
+ '<div class="tools">'+control("family",t("Candidate integration","候选接入"),families,family)+control("which",t("Host case","主机场景"),names,which,true)+'</div>'+
+ '<div class="row top"><span class="tag">'+code+" / "+r.cause+'</span><span class="mono">FNV-1a '+r.signature+'</span></div>'+
+ kpis([[t("Committed","已提交"),n(r.committed)],[t("Discarded","丢弃候选"),n(r.discarded)],[t("Diagnostics","成功发出诊断"),n(r.diagnostics)],[t("Clock samples checked","第二时钟检查数"),n(r.checked)],[t("HM reports","健康监控报告"),n(r.hm)]])+late+
+ '<div class="cmd top"><code>host_'+family+' '+esc(which)+'</code></div>'+
+ '<div class="sub">'+t("Tests pass when the specified response occurs, including expected rejection or failure.","测试通过表示行为与预期相符，包括预期的拒绝和错误。")+'</div></section>'+
+ detail+'<section><h2>'+t("If both clocks pause together","当两个时钟一起暂停")+'</h2>'+
+ table([t("Time basis","时基"),t("Unflagged on time","按时且未报警"),t("Blocked","未提交"),t("Flagged after","提交后报告"),t("Missed","违规漏检")],clock)+
+ '<p class="sub">'+t("180 time combinations per row. 17 additional input and identity checks per row are excluded here. An independent test oracle checks committed frames. Rejection counts include conservative stops.","每行 180 种时序组合，另有 17 组输入和标识检查未计入本表。独立测试判据检查已提交帧，未提交数包含保守拒绝。")+'</p>'+
+ note(t("A separate simulated clock found the tested violations at the cost of more rejected frames. A shared clock still missed 36 cases. Real oscillator and power independence remain unverified.","分离的模拟时钟在这些组合中消除了漏检，同时增加了拒绝。时钟共源仍漏检 36 组。真实振荡器和供电独立性待验证。"))+'</section>'+
+ '<section><h2>'+t("Cold start and replay after restart","冷启动与重启后的重放")+'</h2>'+
+ table([t("Case","场景"),t("Prior epoch","之前代次"),t("Observed","计数器"),t("Reservation","预留结果"),t("Committed","提交帧")],
+ rows.restarts.filter(e=>e.family===family&&["cold","warm","replay","bank-back","counter-back","shared-rollback","same-domain"].includes(e.case)).map(e=>[e.case,e.before,e.observed,["OK","ARGUMENT","STALE","TORN","ADVANCE","READBACK","SKIPPED"][+e.reserve],e.committed]))+
+ note(t("An earlier mailbox is rejected with a current epoch. Rolling back both simulated persistent sources can still cause a replay. Source identity cannot be authenticated by CRC.","当前代次能拒绝旧报文。模拟存储和计数器一起回退时仍能重放，CRC 无法认证发送者身份。"))+'</section>'+
+ '<section><h2>'+t("Host layout and elapsed time","主机布局与耗时")+'</h2>'+
+ kpis([[t("Cases","场景"),cases.length],[t("Committed frames","累计提交帧"),n(cases.reduce((s,v)=>s+(+v.committed),0))],[t("Clock unit","计时单位"),n(layout.tick_ns),"ns"],[t("Stack model","假设栈容量"),n(layout.stack_units*layout.stack_unit_bytes),"B"]])+
+ '<div class="sub">'+t("Two-image storage, hover / transition","悬停与倾转双缓冲占用")+" "+n(layout.hover_storage)+" / "+n(layout.tilt_storage)+" B · "+t("Host observations only. The scripted clock is independent of elapsed measurements. No worst-case execution time claim.","仅为主机实测。脚本时钟独立于耗时测量，不提供目标机最坏执行时间保证。")+'</div>'+
+ table([t("Build","构建"),t("Frames","帧数"),t("Maximum (ms)","最长耗时 (ms)"),"≥ 3.5 ms"],trialSummary)+
+ '<div class="tools">'+control("timingRun",t("Detailed observations","详细观测"),[["F",t("F · repeat","F · 复测")],["E",t("E · initial","E · 初测")]],timingRun)+'</div>'+
+ table([t("Case","场景"),t("Repeats","次数"),t("Max median","最高中位数")+" (μs)",t("Max p99","最高 p99")+" (μs)",t("Observed max","观测最大值")+" (μs)","≥ 3.5 ms"],unique(trials.map(v=>v.case)).map(k=>{
+     const a=trials.filter(v=>v.case===k);
+     return [esc(k),a.length,...["median_ns","p99_ns","peak_ns"].map(z=>n(Math.max(...a.map(v=>+v[z]))/1000,1)),a.reduce((s,v)=>s+(+v.at_least_3500us),0)];
+ }))+'</section><section><h2>'+t("Move a delay through the frame","改变延迟发生的位置")+'</h2>'+
+ '<div class="sub">'+t("All 60 peak durations from both fixtures in build ","取两套接口的 60 个观测峰值，来自构建 ")+timingRun+t(". Each value is added as a hypothetical pause in the second hover frame for the selected fixture. The actual location and cause are unknown.","。在所选接口第二个悬停帧上把每个峰值作为额外延迟注入。实测延迟的原因和位置未知。")+'</div>'+
+ '<div class="tools">'+control("delayPoint",t("Delay begins at","延迟开始点"),[["*",t("All five points","全部五点")],["start",t("Release","释放")],["read",t("Read","读取")],["compute",t("Computation","计算")],["before",t("Before commit","提交前")],["after",t("During commit","提交中")]],delayPoint)+'</div>'+
+ '<div id="delayed" aria-live="polite">'+table([t("Clock model","时钟模型"),t("On time","按时"),t("Blocked","未提交"),t("Flagged after","提交后报告"),t("Missed","违规漏检")],delayed)+'</div>'+
+ note(t("The post-commit check can report a late state change. It cannot undo one. A common clock pause can hide a violation from both clocks.","提交后检查可报告超时，无法撤回已发生的状态切换。两钟同停可能掩盖违规。"))+'</section>';
+ function changeView(id,store){
+   selectChange(id,v=>{store(v);hostView();$(id).focus({preventScroll:true})});
+ }
+ changeView("timingRun",v=>timingRun=v);
+ changeView("delayPoint",v=>delayPoint=v);
+ selectChange("family",v=>{family=v;hostView()});selectChange("which",v=>{which=v;hostView()});
+}
+function indexView(){
+ const cases=rows.tilt;
+ $("main").innerHTML='<section>'+heading("05 / INDEX",t("Reproduce a scenario","复现任一试验"),t("Each record comes from one deterministic test. Scenario counts cannot estimate a failure probability.","每条记录对应一次确定性试验，场景计数不能估计失效概率。"))+
+ kpis([[t("Tilt cases","倾转场景"),n(cases.length)],[t("Stopped","停算"),cases.filter(r=>r.outcome==="STOP").length,"",true],[t("No modeled exit","无模型退出路径"),cases.filter(r=>r.code==="NO_EXIT").length,"",true],[t("Latent cases","潜伏故障"),cases.filter(r=>r.outcome==="LATENT").length]])+
+ '<div class="tools">'+control("group",t("Group","分组"),[["*",t("All groups","全部分组")],...unique(cases.map(r=>r.group))],group)+control("filter",t("Outcome","结果"),[["*",t("All outcomes","全部结果")],...unique(cases.map(r=>r.outcome))],filter)+
+ '<label class="long">'+t("Search ID, arguments or stop code","按 ID、参数或停算原因搜索")+'<input type="search" id="query" value="'+esc(query)+'" placeholder="NO_EXIT"></label></div>'+
+ '<div id="results"></div></section>'+
+ '<section><h2>'+t("Same outcome, different selected lane","终点一致，选中通道不同")+'</h2>'+
+ '<p class="sub">'+t("Windows Zig and Linux GCC builds. Counts cover all accepted frames from both full sweeps. Binary64 changes count fields, including signed zeros.","对照 Windows Zig 与 Linux GCC。本表覆盖两次全量对照的所有已提交帧。浮点差异按字段计数，包含零的符号差异。")+'</p>'+
+ table([t("Arithmetic","数学路径"),t("Cases","场景"),t("Frames","帧数"),t("Lane differences","选通差异帧"),t("Binary64 differences","浮点差异单元")],data.comparison_runs.map((a,i)=>[i?t("Bounded replay","有界回放"):t("System libm","系统库"),...a.map(x=>n(x))]))+
+ '<div class="tools">'+control("eventID",t("System libm counterexample","系统库反例"),unique(rows.selection.map(v=>v.id)),eventID)+'</div>'+
+ '<div id="events" aria-live="polite"></div>'+
+ note(t("Lane numbers start at zero. Both builds retained all three votes and ended in FORWARD. Equal replay results on this pair do not establish accuracy or target equivalence.","通道从 0 编号。两次构建均保留三路投票并以 FORWARD 结束。这对构建的回放一致性无法证明物理精度或目标机等效。"))+'</section>';
+ function showEvents(){
+   const changes=rows.selection.filter(v=>v.id===eventID);
+   $("events").innerHTML='<div class="cmd"><code>triplex_tilt '+esc(tilt[eventID].arguments)+' --summary</code></div>'+
+    table([t("Frame","帧"),"Windows","Linux",t("Max thrust Δ (N)","最大推力请求差 (N)"),t("Max position Δ (mm)","最大位置分量差 (mm)")],changes.map(e=>[n(e.frame),e.a_selected,e.b_selected,n(e.request_N,4),n(+e.displacement_m*1000,6)]));
+ }
+ selectChange("eventID",v=>{eventID=v;showEvents()});showEvents();
+ function lists(){
+   const found=cases.filter(r=>(filter==="*"||filter===r.outcome)&&(group==="*"||group===r.group)&&
+    [r.id,r.arguments,r.code].join(" ").toLowerCase().includes(query.toLowerCase().trim()));
+   const size=12;
+   chunk=Math.min(chunk,Math.max(0,Math.ceil(found.length/size)-1));
+   const part=found.slice(size*chunk,size*chunk+size);
+   $("results").innerHTML='<div class="spread top"><strong aria-live="polite">'+(part.length?(chunk*size+1)+"–"+(chunk*size+part.length):"0")+" / "+n(found.length)+'</strong>'+
+    '<div class="row"><button id="prev" '+(chunk===0?'disabled':'')+'>'+t("Previous","上一页")+'</button><button id="next" '+((chunk+1)*size>=found.length?'disabled':'')+'>'+t("Next","下一页")+'</button></div></div>'+
+    (part.length?table([t("Case","场景"),t("Outcome","结果"),t("Frames","帧数"),t("Peak Δh","高度误差峰值")+" (m)",t("Peak cross-track","横向偏差峰值")+" (m)",t("Action","操作")],
+      part.map(r=>[esc(r.id),statusTag(r),n(r.frames),fmt(r.max_h_error,3),fmt(r.max_cross,3),'<button data-show="'+r.id+'">'+t("Command","命令")+'</button> '+(data.flight[r.id]?'<button data-open="'+r.id+'">'+t("Chart","查看曲线")+'</button>':'')])):"")+
+    '<div class="cmd top" id="command" aria-live="polite"></div>';
+   function cmd(id){
+     const r=tilt[id];$("command").innerHTML=r?'<code>triplex_tilt '+esc(r.arguments)+' --summary</code><div class="sub">'+statusText()[r.outcome]+'</div>':t("No matching cases.","没有匹配场景。");
+   }
+   cmd(part[0]?.id);
+   $("prev").onclick=()=>{chunk--;lists()};$("next").onclick=()=>{chunk++;lists()};
+   document.querySelectorAll("[data-show]").forEach(b=>b.onclick=()=>{cmd(b.dataset.show);$("command").scrollIntoView({block:"nearest"})});
+   document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{flight=b.dataset.open;compare="off";when=Math.min(55,+tilt[flight].frames*.0025);page=0;render();window.scrollTo(0,0)});
+ }
+ selectChange("group",v=>{group=v;chunk=0;lists()});selectChange("filter",v=>{filter=v;chunk=0;lists()});
+ $("query").oninput=e=>{query=e.target.value;chunk=0;lists()};lists();
+}
+render();
+</script>
+</body>
+</html>

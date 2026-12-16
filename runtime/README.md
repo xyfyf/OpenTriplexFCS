@@ -1,4 +1,18 @@
-# OpenTriplexFCS v0.10 · Runtime / 运行手册
+# OpenTriplexFCS v0.11 · Runtime / 运行手册
+
+[Engineering review](../docs/v011/Review.md) · [工程评审](../docs/v011/Review.zh-CN.md) · [Reproduce](../docs/v011/Reproduce.md) · [复现](../docs/v011/Reproduce.zh-CN.md)
+
+| Program / 程序 | Scope / 范围 |
+|---|---|
+| [triplex_tilt](tilt.c) | Six moving axes, four surfaces, three primary contexts and a 138 s target. / 六倾转轴、四舵面、三主通道、138 秒目标任务。 |
+| [triplex_common](common.c), [triplex_pad](pad.c) | Shared vertical errors and paired local measurements. / 垂向共因偏差和双局部测量。 |
+| [triplex_outages](outages.c) | Explicit source outages at seven starting points. / 七个起始条件下的明确失联。 |
+| [Two partition fixtures](avionics/README.md) · [双分区接口试验](avionics/README.zh-CN.md) | Alternative host layouts, staged state and fault injection. / 两套替代布局、状态暂存和故障注入。 |
+| [triplex_schedule](CYCLIC.md) | Synchronous executive with a staged hover application. / 同步执行器与双缓冲悬停应用。 |
+
+## T10 hover interface / T10 悬停接口
+
+The rest of this page describes `triplex_sil` unless another binary is named. Its 10 kN model is separate from the 7 kN tilt study. / 下文未另指明程序时均为 `triplex_sil`。该模型的 10 kN 设定与倾转研究的 7 kN 设定分开。
 
 [Project](../README.md) · [中文首页](../README.zh-CN.md) · [Build / 编译](CMAKE.md) · [Results / 实测记录](RESULTS.md) · [Traceability / 需求追溯](TRACE.md)
 
@@ -20,8 +34,8 @@ python3 -B tools/plot.py ../trials ../height.svg
 python3 -B runtime/avionics/run.py --cc clang
 ```
 
-`triplex_schedule` uses a virtual clock with assigned callback costs. `--profile` measures host elapsed time within each slot without pacing the releases. It can fail on a busy machine. A synchronous callback can already have changed the simulated state when its overrun is detected. Neither mode measures board deadlines.<br>
-默认用虚拟时钟及人为指定的任务耗时检查调用顺序。`--profile` 测量主机槽内耗时，帧间不等待，主机繁忙时可能失败。同步任务返回之后才能发现其超期，已经发生的仿真状态变更不会自动撤销。两种方式均不能验证实板时限。
+`triplex_schedule` uses a virtual clock with assigned callback costs. `--profile` measures host elapsed time within each slot without pacing the releases. It can fail on a busy machine. The staged example discards the pending hover image when the executive reports an error. Its final state switch is outside that measurement. Neither mode measures board deadlines.<br>
+默认用虚拟时钟及人为指定的任务耗时检查调用顺序。`--profile` 测量主机槽内耗时，帧间不等待，主机繁忙时可能失败。执行器报告错误时示例会丢弃悬停候选映像，最后的状态切换不在该计时范围内。两种方式均不能验证实板时限。
 
 ## Scenario index / 场景索引
 

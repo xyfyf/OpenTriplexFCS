@@ -8,3 +8,7 @@ engineering/evidence/** linguist-generated=true
 bench/evidence/** linguist-generated=true
 assurance/baseline/** linguist-generated=true
 Demo*.html linguist-vendored=false
+docs/v011/data/** linguist-generated=true
+docs/v011/portability/** linguist-generated=true
+docs/v011/Review.html linguist-generated=true
+docs/v011/overview*.svg linguist-generated=true

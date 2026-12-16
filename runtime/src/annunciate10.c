@@ -15,6 +15,8 @@ A10Panel a10_status(const T10Record *r)
     else if(r->authority==24u)panel.action="BACKUP_HOVER";
     else if(r->transition_denied)panel.action="HOVER_ONLY";
     else if(r->isolated)panel.action="REVIEW_STATION";
+    else if(r->pad_lock)panel.action=r->pad_conflict?"PAD_CONFLICT":"PAD_SHARED";
+    else if(r->conditioned_down)panel.action="SHARED_HEIGHT";
     else if(r->height_substituted)panel.action="REVIEW_HEIGHT";
     else if(r->authority!=7u||r->backup_ok!=3u)panel.action="REVIEW_LANES";
     else panel.action="TRACK";

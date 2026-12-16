@@ -125,14 +125,14 @@ void o10_reset(O10State *s,unsigned lane)
     s->reason=s->initialized?O10_OK:O10_SENSOR;
 }
 
-static bool valid_truth(const O10Truth *t)
+static bool valid_truth(const O10Truth *t,bool extended)
 {
     if(!t) return false;
     double norm=0;
     for(unsigned j=0;j<4u;j++) norm+=t->q[j]*t->q[j];
     if(!(fabs(norm-1.0)<=0.001)) return false;
     for(unsigned j=0;j<3u;j++) {
-        if(!(fabs(t->p[j])<=3500.0 && fabs(t->v[j])<=120.0 &&
+        if(!(fabs(t->p[j])<=(extended&&j==0u?4700.:3500.) && fabs(t->v[j])<=120.0 &&
              fabs(t->omega[j])<=16.0 && fabs(t->specific_force[j])<=100.0)) return false;
     }
     return true;
@@ -212,12 +212,13 @@ static SResult gps(O10State *s,const O10Truth *t,unsigned frame,unsigned fault,N
     return S_OK;
 }
 
-static SResult differential(O10State *s,const SensorBus *b,const O10Truth *t,unsigned fault)
+static SResult differential(O10State *s,const SensorBus *b,const O10Truth *t,unsigned fault,
+                            const double *pressure_pa)
 {
     double local[3];
     body(t->q,t->v,local);
     double forward=fmax(0.0,local[0]);
-    double pa=0.5*1.225*forward*forward+0.2*noise(s,O10_DP);
+    double pa=(pressure_pa?*pressure_pa:0.5*1.225*forward*forward)+0.2*noise(s,O10_DP);
     uint32_t code=8192u+(uint32_t)lround(pa*(6553.6/6894.7573));
     if(code>16383u) code=16383u;
     s->dp[0]=(uint8_t)(code>>8); s->dp[1]=(uint8_t)code;
@@ -285,14 +286,14 @@ static bool quality(O10State *s,const uint32_t previous[3],const uint32_t reject
     }
     return ok;
 }
-bool o10_step(O10State *s,unsigned frame,const O10Truth *truth,unsigned fault,
-              double p[3],double v[3],double q[4],double omega[3])
+static bool observe(O10State *s,unsigned frame,const O10Truth *truth,unsigned fault,
+              const double *pressure_pa,double p[3],double v[3],double q[4],double omega[3])
 {
     if(!s) return false;
     s->available=false;
     if(!s->initialized || s->latched) return false;
     if(frame!=s->next) return stop(s,O10_ORDER);
-    if(!p || !v || !q || !omega || fault>O10_DP_STALE || !valid_truth(truth))
+    if(!p || !v || !q || !omega || fault>O10_DP_STALE || !valid_truth(truth,pressure_pa!=NULL))
         return stop(s,O10_INPUT);
     s->next++;
     s->now=frame*5000u;
@@ -316,7 +317,7 @@ bool o10_step(O10State *s,unsigned frame,const O10Truth *truth,unsigned fault,
         if(r==S_OK) in.valid|=OBS_GPS;
     }
     if(frame%4u==0u) {
-        record(s,O10_DP,differential(s,&b,truth,fault));
+        record(s,O10_DP,differential(s,&b,truth,fault,pressure_pa));
         if(ir==S_OK) {
             SResult r=start_pressure(s,&b,truth,fault);
             if(r!=S_OK) record(s,O10_BARO,r);
@@ -350,5 +351,29 @@ bool o10_step(O10State *s,unsigned frame,const O10Truth *truth,unsigned fault,
     }
     s->reason=O10_OK;
     s->available=true;
+    return true;
+}
+bool o10_step(O10State *s,unsigned frame,const O10Truth *truth,unsigned fault,
+              double p[3],double v[3],double q[4],double omega[3])
+{
+    return observe(s,frame,truth,fault,NULL,p,v,q,omega);
+}
+bool o11_step_air(O10State *s,unsigned frame,const O10Truth *truth,unsigned fault,
+                  double pressure_pa,double p[3],double v[3],double q[4],double omega[3])
+{
+    if(!isfinite(pressure_pa)||pressure_pa<0.||pressure_pa>20000.)return false;
+    return observe(s,frame,truth,fault,&pressure_pa,p,v,q,omega);
+}
+
+bool o11_down_accel(const O10State *s,double *out)
+{
+    if(!s||!out||!s->available||s->status[O10_IMU]!=S_OK||s->now!=s->imu.us)return false;
+    const float *q=s->nav.q;
+    const double down[3]={2.*(q[1]*q[3]-q[0]*q[2]),2.*(q[0]*q[1]+q[2]*q[3]),
+                          1.-2.*(q[1]*q[1]+q[2]*q[2])};
+    double a=9.80665;
+    for(unsigned j=0;j<3;j++)a+=down[j]*(s->imu.a[j]-s->nav.ba[j]);
+    if(!(fabs(a)<35.))return false;
+    *out=a;
     return true;
 }

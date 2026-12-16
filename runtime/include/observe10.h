@@ -44,4 +44,10 @@ typedef struct {
 void o10_reset(O10State *s, unsigned lane);
 bool o10_step(O10State *s, unsigned frame, const O10Truth *truth, unsigned fault,
               double p[3], double v[3], double q[4], double omega[3]);
+/* Rotate a fresh, calibrated accelerometer sample into navigation down. */
+bool o11_down_accel(const O10State *s,double *value);
+/* Optional pressure stimulus for a tilted, moving SIL vehicle. Navigation
+ * still observes ground-relative motion. Only the pitot port sees air data. */
+bool o11_step_air(O10State *s,unsigned frame,const O10Truth *truth,unsigned fault,
+                  double pressure_pa,double p[3],double v[3],double q[4],double omega[3]);
 #endif

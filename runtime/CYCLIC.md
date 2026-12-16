@@ -28,13 +28,13 @@ A start may be 0–250 µs after its planned release. Early starts are rejected.
 2. Call `cy10_run` once per intended frame. Begin at frame 0 with an absolute `release_us` in the caller's time base. Increase the frame by one and planned release by exactly 5000 µs. A skipped or repeated frame latches a fault. There is no catch-up loop.
 3. The clock callback returns nondecreasing unsigned 64-bit microseconds. Equal readings are allowed. A reading of `UINT64_MAX`, a regression or an unrepresentable next release is rejected. Widen any wrapping hardware-derived counter outside this module before supplying timestamps.
 4. The executive samples at entry, after each executed callback, and at final completion. A frame takes three clock reads with no services and five when both run. Task durations are differences between adjacent readings, including dispatch overhead. `elapsed_us` and `peak_us` start at planned release, including lateness. The final sample excludes later counter updates and function return.
-5. A nonzero return latches the first failure until explicit reset. Inspect `reason`, `failed_frame`, `failed_task` and `task_code`. Frame and service counters advance only on complete success. Already executed application side effects cannot be undone. Discard the failed run and reset both application and executive before a new experiment.
+5. A nonzero return latches the first failure until explicit reset. Inspect `reason`, `failed_frame`, `failed_task` and `task_code`. Frame and service counters advance only on complete success. The executive cannot undo arbitrary callback side effects. The v0.11 example stages all simulated state until success. Discard the failed run and reset both application and executive before a new experiment.
 
 1. 用 `cy10_reset` 初始化一个 `Cy10`，另行复位仿真应用。首帧前可以调用 `cy10_bind`，空指针对应的服务关闭。运行开始后、执行中或闭锁时拒绝修改绑定。
 2. 每个计划帧调用一次 `cy10_run`。帧号从 0 开始，`release_us` 为调用方时基中的计划绝对释放时刻。下一帧序号加一，计划时刻严格加 5000 µs。漏帧或重复帧闭锁，不补跑。
 3. 时钟回调返回单调不减的无符号 64 位微秒数，允许相邻时间相同。读数为 `UINT64_MAX`、时间倒退或下次释放时刻不可表示时拒绝。若时间源会回绕，调用方需先扩展计数。
 4. 执行器在入口、每个已执行的任务回调结束和整帧结束时采样。无服务时每帧读取三次，两项服务均执行时读取五次。任务时长取相邻读数之差，包含调度开销。`elapsed_us` 和 `peak_us` 自计划释放时刻起算，包含迟到时间。最后一次采样之后的计数器更新和函数返回不在测量内。
-5. 非零返回使首个故障保持闭锁，需显式复位。诊断字段为 `reason`、`failed_frame`、`failed_task`、`task_code`。帧计数和服务计数仅在整帧成功后递增。已执行任务的副作用无法撤回。失败后丢弃该次运行，重新试验前同时复位应用和执行器。
+5. 非零返回使首个故障保持闭锁，需显式复位。诊断字段为 `reason`、`failed_frame`、`failed_task`、`task_code`。帧计数和服务计数仅在整帧成功后递增。执行器不能撤回任意回调已经产生的副作用。v0.11 示例在帧成功前仅改动仿真候选映像。失败后丢弃该次运行，重新试验前同时复位应用和执行器。
 
 Use a single owner. Callbacks must return, must not reset or mutate the executive, and must not call it concurrently. A nested `cy10_run` on the same object is detected, including from a clock callback. This is a synchronous guard. It cannot stop a hung callback, detect a permanently stopped caller without a subsequent release, guarantee clock accuracy or resolve a data race.
 
@@ -53,9 +53,9 @@ ctest --test-dir ../opentriplex-zig -R "^(triplex_schedule|test_cyclic10)$" --ou
 ../opentriplex-zig/triplex_schedule --profile
 ```
 
-The default run calls `t10_reset`, `t10_tick` and `t10_report` for a real execution of the synthetic application. The virtual clock advances by 1200 µs per computation, 80 µs per 20 ms service and 100 µs per 100 ms service. Expected results are 1000 frames, 50 major frames, 250 and 50 service calls, and a 1380 µs virtual peak. The independent test also runs 1000 integrated frames with synthetic jitter and a 1400 µs maximum. It exercises late or early releases, repeated or skipped frames, clock faults, reentry, budget and deadline boundaries, and callback failures.
+The default host example calls [s11_start and s11_prepare](src/stage11.c). Services inspect the pending image. `s11_commit` follows successful dispatch, outside the measured callback window. Errors invoke `s11_abort`. The virtual clock advances by 1200 µs per computation, 80 µs per 20 ms service and 100 µs per 100 ms service. Expected results are 1000 frames, 50 major frames, 250 and 50 service calls, and a 1380 µs virtual peak. The independent test also runs 1000 integrated frames with synthetic jitter and a 1400 µs maximum. It exercises late or early releases, repeated or skipped frames, clock faults, reentry, budget and deadline boundaries, and callback failures.
 
-默认运行实际调用 `t10_reset`、`t10_tick` 和 `t10_report` 执行合成应用。虚拟时钟为主链、20 ms 服务、100 ms 服务分别增加 1200、80、100 µs。预期为 1000 帧、50 个主周期、两类服务分别 250 次和 50 次，虚拟峰值 1380 µs。独立测试另以合成抖动执行 1000 个集成帧，最大值 1400 µs，覆盖迟到、提前、重复、漏帧、时钟错误、重入、预算及截止期边界和回调失败。
+示例调用 `s11_start` 和 `s11_prepare`，服务检查暂存映像。成功返回后才调用 `s11_commit`，该切换不在回调计时窗口内。失败调用 `s11_abort`。虚拟时钟为主链、20 ms 服务、100 ms 服务分别增加 1200、80、100 µs。预期为 1000 帧、50 个主周期、两类服务分别 250 次和 50 次，虚拟峰值 1380 µs。独立测试另以合成抖动执行 1000 个集成帧，最大值 1400 µs，覆盖迟到、提前、重复、漏帧、时钟错误、重入、预算及截止期边界和回调失败。
 
 `--profile` measures unpaced host execution against a synthetic release schedule. It can fail under host load. Neither virtual timestamps nor host timing establish target worst-case execution time (WCET), real-time scheduling, fault containment or airworthiness.
 

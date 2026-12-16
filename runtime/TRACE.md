@@ -66,3 +66,9 @@ The [dual-slot simulation](LOAD.md) checks interrupted writes and rollback of RA
 本表可核查需求到测试的关联。可重复的主机试验和符合性记录需分别管理。升版时重新核对标识、函数、构型和反例，避免沿用旧版本判断。
 
 Use this register to inspect requirement-to-test links. Manage reproducible host experiments and compliance records separately. Recheck identifiers, functions, configurations and counterexamples at every revision before carrying any assessment forward.
+
+## v0.11 supplement / v0.11 补充记录
+
+The original mapping above is the v0.10 review. [50 new links](../docs/v011/trace.csv) join source symbols, executable tests, exact data predicates and remaining gaps. [trace11.py](../tools/trace11.py) checks all 53 parent IDs and 13 hardware test IDs. Multiple links can refer to one requirement. None changes the historical evidence class or closes a requirement.
+
+以上保留 v0.10 评审。[50 条补充记录](../docs/v011/trace.csv)给出函数、试验入口、筛选条件与证据缺口。`predicate` 采用竖线分隔的等值条件，所有条件须同时成立。每条记录的 `expected_count` 为封存表中符合条件的行数。`UNTESTED` 使用短横线和零行。[校验工具](../tools/trace11.py)核对 53 项上游标识与 13 项实物试验标识，原证据等级与开放状态不变。

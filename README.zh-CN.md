@@ -3,56 +3,51 @@
 **面向载人 eVTOL、以适航标准为设计目标的开源三余度飞控研究平台**<br>
 Open-source triplex flight control research for crewed eVTOL aircraft
 
-[English](README.md) · [编译指南](runtime/CMAKE.md) · [运行场景](runtime/README.md) · [需求追溯](runtime/TRACE.md) · [参与共建](CONTRIBUTING.md) · [GPL-3.0-or-later](LICENSE)
+[English](README.md) · [复现试验](docs/v011/Reproduce.zh-CN.md) · [工程评审](docs/v011/Review.zh-CN.md) · [商业 RTOS 接口](runtime/avionics/README.zh-CN.md) · [参与共建](CONTRIBUTING.md) · [GPL-3.0-or-later](LICENSE)
 
-**v0.10 · 软件在环研究**<br>
-三条通道投票一致，飞机还会偏离目标吗？会。你可以在本地复现这个反例，接入备份高度观测，再观察两路备份也失效后的风险。
+**v0.11 · 离线软件在环**　用 C11 跑通一段 138 秒的六倾转任务，从悬停、爬升、向前倾转到机翼承载巡航，再回转、下降并保持低空悬停。可以注入单站失效、空速同漂和时钟停滞，检查三路控制如何投票，在哪一帧失去可用的退出方案。
 
-欢迎中国、美国及世界各地的工程师、研究者和学生用中文或英文参与。一个能复现的反例、一项需求的独立审查、一段测试代码，都能帮助我们共建开源载人飞控生态。[从第一个贡献开始](CONTRIBUTING.md)。
+![合成标称任务的沿航迹速度与倾角。1,939 个场景中 265 个停算，其中 130 个缺少模型内退出路径](docs/v011/overview.zh-CN.svg)
 
-> **用途与限制**<br>
-> 所有指令只进入六个垂直推力站的近悬停合成模型。三主双备共用一台主机，尚无物理隔离、实机作动接口、经验证的机载实时操作系统集成或飞行批准。[53 条拟议需求](runtime/trace.csv)和[12 项产品关口](assurance/gates.zh-CN.csv)全部开放，[13 项硬件与安装试验](assurance/hil_cases.zh-CN.csv)均未执行。
+**[下载双语交互评审页](https://raw.githubusercontent.com/xyfyf/OpenTriplexFCS/main/docs/v011/Review.html)**，保存为 HTML 后用浏览器打开。也可直接打开仓库中的 [Review.html](docs/v011/Review.html)。无需联网即可对比 33 条代表轨迹，查看共因、供电和两套 RTOS 主机接口，按编号或终止原因查找 [1,939 组试验](docs/v011/data/tilt.csv)。
 
-## 先用两组试验复现高度共因偏差
+> **仅限仿真研究。** 总体构型参考 [Joby JAS4-1 公开资料](https://www.govinfo.gov/content/pkg/FR-2024-03-08/pdf/2024-04690.pdf)。几何、气动、推进能力、控制律和失效数据均为本项目合成假设。未运行商业内核，未验证物理隔离、接地着陆或完整安全飞行包线，没有载人飞行、商业装机或适航批准。
 
-以下命令适用于装有 CMake 3.20+、Ninja 和 Clang 的 Linux 主机。Windows 可按[双语指南](runtime/CMAKE.md)使用 Zig 0.13.0。C 主程序无需下载运行时依赖。
+## 从一条命令看到故障
+
+Linux 使用 CMake 3.20+、Ninja 和 GCC。Windows 见 [PowerShell 与 Zig 构建指南](docs/v011/Reproduce.zh-CN.md)。主程序无需厂商 SDK。
 
 ```sh
 git clone https://github.com/xyfyf/OpenTriplexFCS.git
 cd OpenTriplexFCS
-cmake -S . -B ../triplex-build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release
-cmake --build ../triplex-build --parallel 4
-ctest --test-dir ../triplex-build --output-on-failure
-../triplex-build/triplex_sil bias > ../backup-available.csv
-../triplex-build/triplex_sil common > ../backup-lost.csv
+b=../triplex-build
+cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc
+cmake --build "$b" --parallel 4
+ctest --test-dir "$b" --output-on-failure -j 2
+"$b/triplex_tilt" nominal --stride 10 > "$b/nominal.csv"
+"$b/host_vxworks653" tilt_checked_pre
+"$b/host_integrity178" tilt_checked_post
+"$b/triplex_tilt" loss0 --onset 5 --summary
 ```
 
-在第 1 秒，让两路导航位置估计和高度监控值一起向下偏移 1 米。`bias` 场景下，两个备份估计相互一致，系统转入备份悬停。`common` 场景下，两路备份同时不可用，两路错误的主通道估计仍能相互支持，模型最高爬升约 **1.08 米**。CSV 采用**向下为正**的坐标，图中高度向上为正。
+标称任务提交 27,600 帧，最高平均倾角 90°，巡航目标 62 m/s，最大高度误差约 0.247 m。最后一条命令**预期退出码为 3**。在 2,400 kg 模型爬升时失去 0 号站，1,003 帧后返回 `STOP / NO_EXIT`。增加 `--mass 2100` 可复现局部保持。进入保持或维持前飞后能否安全降落，仍需研究。
 
-![两路备份可用和丢失时的高度变化](docs/bias.svg)
+## 本版能验证什么
 
-[场景定义](runtime/cli.c) · [数据检查](tools/scenarios.py) · [绘图代码](tools/plot.py) · [试验结果与限制](runtime/RESULTS.md)
-
-## 当前可运行的模块
-
-| 方向 | 实现 | 可以核查的内容 |
+| 方向 | 已实现 | 值得复核的发现 |
 |---|---|---|
-| 原始传感器与导航 | [五类设备驱动](engineering/sensors/drivers) · [寄存器仿真](runtime/src/observe10.c) · [15 状态误差滤波器](engineering/sensors/frontend/nav15.c) | SPI、I²C、UBX、标定、协方差、延迟更新与断流 |
-| 控制律和分配 | [位置、速度、四元数姿态与角速率控制](runtime/src/control10.c) · [约束分配器](engineering/flight/allocator.c) | 指令限幅、抗积分饱和、六路推力、残差与饱和 |
-| 三主两备 | [多数判定与接管](runtime/src/triplex10.c) · [备份观测器和控制律](runtime/src/backup10.c) | 整组指令一致性、隔离观察、恢复和备份锁定 |
-| 监控和端点 | [分区功率、倾转与空地监控](runtime/src/guards10.c) · [六个虚拟端点](runtime/src/endpoint10.c) | 故障注入、许可、时效、回滚和模拟回读 |
-| 调度和启动 | [静态周期执行器](runtime/CYCLIC.md) · [APEX 接口契约](runtime/avionics/README.md) · [参数双槽](runtime/LOAD.md) | 5 ms 帧、100 ms 主周期、超期故障和配置恢复 |
-| 包线边界 | [C 六自由度模型](runtime/src/plant10.c) · [过渡退出检查](runtime/TRANSITION.md) | 缺少已验证气动数据时拒绝过渡。目前不涵盖动态倾转与着陆。 |
+| 商业 RTOS 接入 | [VxWorks 653 和 INTEGRITY-178 两套合成接口](runtime/avionics/README.zh-CN.md)，12 项 APEX 服务、双缓冲状态、代次、采样口、健康监控和双钟检查 | 92 + 93 个主机场景，另有 [110 组启动试验](docs/v011/portability/launch.csv)。提交前超时可以丢弃候选，提交后只能报告。尚缺供应商 SDK、BSP、真实调度与隔离证据。 |
+| 导航和控制 | [五类设备驱动](engineering/sensors/drivers)、[15 状态误差滤波](engineering/sensors/frontend/nav15.c)、[倾转控制律](runtime/src/tilt_law11.c)、[约束分配](runtime/src/tilt_alloc11.c)、[六自由度模型](runtime/src/tilt_plant11.c) | 三条主通道共用代码和仿真环境。倾转任务尚未具备[旧版双备悬停](runtime/README.md)的全程等效能力。 |
+| 共因与供电 | [高度与局部参考](runtime/src/pad11.c)、[832 组逻辑失联](docs/v011/data/outages.csv)、[1,860 套供电布线筛选](tools/common_power11.py) | 全部高度基准同漂时仍可无告警偏移约 1.032 m。五重心的单站失效静力分析显示，当前每站 7,000 N 的上限不足。 |
+| 时序与数值 | [7,720 组延迟注入和跨平台回放](docs/v011/Portability.zh-CN.md) | 默认系统数学库的两套构建有 25 帧选通不同。启用有界回放后，两套主机在本次比较中 49,224,461 帧逐字节一致。 |
 
-早期构型参考公开的六推进器机型资料。几何、动力学、传感器误差和功率均为合成假设。未获得任何机厂背书，不声称掌握其专有设计或具备同等性能。
+## 一起做可复核的开源载人飞控
 
-## 工程保证和版本沿革
+欢迎中国、美国及其他地区的开发者、试验工程师、适航人员和研究者用中文或英文提交 [Issue](https://github.com/xyfyf/OpenTriplexFCS/issues) 或 [Pull Request](https://github.com/xyfyf/OpenTriplexFCS/pulls)。你可以从一条反例、一组边界测试、一条需求的独立复核或双语文档改进开始。请附可复现命令、编译器和预期行为。只提交有权公开的合成数据和原创材料。[贡献说明](CONTRIBUTING.md) · [私密问题报告](SECURITY.md)
 
-- [当前程序](runtime/README.md)和[53 条需求追溯](runtime/TRACE.md)将研究假设、实现、测试和待补的机型证据逐项对照。
-- [中美欧适用性](assurance/Basis.zh-CN.md)、[实板及半实物计划](assurance/Bench.zh-CN.md)和[官方来源](assurance/sources.csv)。VxWorks 653、INTEGRITY-178 是待评估平台，仓库不含供应商 SDK 或板级支持包。
-- [V0.9 历史回归](engineering/README.zh-CN.md)、[离线查看器](Demo.zh-CN.html)和[台架档案检查](bench/README.zh-CN.md)。下载后在本地浏览器打开 HTML，其中 810 次试验属于旧控制器，不能算入本版。
-- [概念架构](docs/references/Architecture.zh-CN.md) · [商业硬件对标](docs/references/Commercial-FCC.zh-CN.md) · [中美欧芯片和算法调查](docs/references/Regional-Review.zh-CN.md)。引文编号在各报告内独立使用，量产处理器尚未选定。
+- [50 条补充追溯](docs/v011/trace.csv)关联 [53 条拟议需求](runtime/TRACE.md)。[12 项保证关口](assurance/gates.zh-CN.csv)均开放，[13 项实板与安装试验](assurance/hil_cases.zh-CN.csv)均未执行。
+- [中国、美国、欧洲的审定依据](assurance/Basis.zh-CN.md) · [实板与半实物试验计划](assurance/Bench.zh-CN.md) · [官方来源](assurance/sources.csv)。
+- [概念架构](docs/references/Architecture.zh-CN.md) · [商业飞控硬件对标](docs/references/Commercial-FCC.zh-CN.md) · [中美欧芯片与算法调查](docs/references/Regional-Review.zh-CN.md)。TMS570LC4357 和 QorIQ P3041 保留为候选。
+- [历史 v0.9 回归](engineering/README.zh-CN.md) · [历史查看器](Demo.zh-CN.html) · [台架档案检查](bench/README.zh-CN.md)。历史 810 次试验单独计数。
 
-## 许可和协作
-
-本项目原创代码与文档采用 [GNU GPL 第 3 版或任何后续版本](LICENSE)，不提供担保。允许依许可条款商业使用，分发受许可覆盖的作品须履行相应源码和许可义务。第三方依赖与引用材料保留各自许可。详见[第三方说明](NOTICE.md)及[私密问题报告](SECURITY.md)。
+原创代码与文档按 [GNU GPL 第 3 版或任何后续版本](LICENSE)发布，不提供担保。允许按许可商业使用，分发受覆盖作品须履行相应的源码和许可义务。第三方组件保留原许可。详见[许可与来源](NOTICE.md)。

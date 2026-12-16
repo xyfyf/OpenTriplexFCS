@@ -48,9 +48,15 @@ ctest --test-dir "$build" --output-on-failure
 |---|---|
 | `opentriplex` | Static library from all direct C sources in `engineering/flight`, `engineering/sensors/drivers`, `engineering/sensors/frontend` and `runtime/src`. 静态库收录这四个目录下的全部直属 C 源文件。 |
 | `triplex_sil` | Host executable from [cli.c](cli.c). The example commands request absolute north, east and down positions in meters, then heading in radians. [Trace fields](TRACE.md). 示例依次给出北、东、向下绝对位置（米）和航向角（弧度）。 |
+| `triplex_schedule` | [Staged cyclic hover example / 双缓冲周期悬停](CYCLIC.md) |
+| `triplex_tilt` | [Six-tilt experiment / 六倾转试验](../docs/v011/Review.md) · [中文评审](../docs/v011/Review.zh-CN.md) |
+| `triplex_common`, `triplex_pad`, `triplex_outages` | [Common-cause trials / 共因试验](../docs/v011/Reproduce.md) · [复现](../docs/v011/Reproduce.zh-CN.md) |
+| `host_*`, `layout_*`, `window_*`, `launch_*` | Both [synthetic APEX families](avionics/README.md) require default `BUILD_TESTING=ON`. / [两套合成分区接口](avionics/README.zh-CN.md)使用默认测试构建。 |
 | `test_*` | One executable and one CTest entry for each `runtime/tests/test_*.c`. Use `ctest --test-dir <build> -N` to list them. 每个匹配文件分别生成可执行程序并注册到 CTest，可用该命令列出测试。 |
 
-The simulator sends CSV to standard output and a summary to standard error. A successful `track` run has 3,000 data rows plus a header. A stop can leave a partial CSV. Check the exit code before interpreting a trace. Zero means the simulated horizon was reached, 2 indicates usage error, 3 a simulation stop and 4 an output failure.
+Optional `-DOPENTRIPLEX_REPLAY_MATH=ON` selects bounded host replay arithmetic for the tilt study. Keep a separate build and state which profile was used. Default OFF uses host libm. / 可选设置用于倾转计算复现，建议另建目录并记录配置。默认采用主机数学库。
+
+`triplex_sil` sends CSV to standard output and a summary to standard error. A successful `track` run has 3,000 data rows plus a header. A stop can leave a partial CSV. Check the exit code before interpreting a trace. Zero means the simulated horizon was reached, 2 indicates usage error, 3 a simulation stop and 4 an output failure.
 
 模拟器将 CSV 写入标准输出，摘要写入标准错误。正常完成的 `track` 结果含 3,000 行数据及一行表头。停止时文件可能不完整，应先核对退出码。0 表示完成仿真，2 表示参数错误，3 表示仿真停止，4 表示输出失败。
 

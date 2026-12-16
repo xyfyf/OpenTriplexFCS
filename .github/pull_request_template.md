@@ -1,17 +1,18 @@
-## Scope
+## Scope / 变更范围
 
-Which research question, assumption or defect does this change address?
+Which research question, assumption or defect does this change address?<br>
+这次改动处理了哪个研究问题、假设或缺陷？
 
-## Evidence
+## Evidence / 验证记录
 
-- State the revision, test environment, commands and observed results.
-- Identify affected hazards, gates and test IDs. Preserve adverse outcomes.
-- Explain changes to evidence, numerical tolerances, dependencies or assumptions.
-- For a new data set, describe its synthetic origin and reproducibility.
+- State the revision, host, compiler, arithmetic option, commands and results. / 说明版本、主机、编译器、数学路径、命令及结果。
+- Identify the first changed frame, affected requirements and test IDs. / 指出首个变化帧、关联需求及试验编号。
+- Explain changes to tolerances, dependencies, assumptions and retained failures. / 说明容差、依赖、假设和已知反例的变化。
+- For new data, describe its synthetic origin and how to reproduce it. / 新数据需说明合成来源和复现方法。
 
-## Review
+## Review / 复核
 
-- [ ] I checked the English and Chinese documentation and relative links.
-- [ ] I excluded personal, customer, supplier, measured and commercial records.
-- [ ] I documented any change to the stated simulation limits and known failure cases.
-- [ ] I did not interpret a repository check as a flight or airworthiness authorization.
+- [ ] I checked English and Chinese documentation and links. / 已核查中英文说明与链接。
+- [ ] I excluded personal data, supplier packages, private mappings, customer records and measurements. / 已排除个人信息、供应商包、私有映射、客户记录和实测资料。
+- [ ] I documented any changes to simulation limits and adverse cases. / 已说明模型边界及反例的变化。
+- [ ] I kept repository checks separate from flight and airworthiness authorization. / 已区分仓库验证与飞行、适航批准。

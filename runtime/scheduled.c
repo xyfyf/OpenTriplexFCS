@@ -4,7 +4,7 @@
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #endif
-#include "triplex10.h"
+#include "stage11.h"
 #include "cyclic10.h"
 #include <inttypes.h>
 #include <stdio.h>
@@ -16,6 +16,7 @@
 #endif
 typedef struct { uint64_t planned, baseline, virtual_us; bool profile; } Clock;
 static Clock clock_state;
+static S11Trial trial;
 static uint64_t now(void)
 {
 #ifdef _WIN32
@@ -40,19 +41,31 @@ static uint64_t read_time(void *context)
 }
 static int compute(unsigned k)
 {
-    int status=t10_tick(k);
+    const T10Run *live=s11_current(&trial);
+    T10Input u={.frame=k};
+    if(k>=40u)u.request=(C10Target){{.3,-.2,-.4},.04};
+    if(k>=80u&&k<100u)u.disturbance[0]=120.;
+    if(k==160u)u.sensor_fault[0]=O10_IMU_IO;
+    V11Pair w=v11_instruments(k,live->plant.body.p[2],live->plant.body.v[2]);
+    int status=s11_prepare(&trial,&u,&w)?0:1;
     clock_state.virtual_us+=1200;
     return status;
+}
+static int health(void)
+{
+    const T10Run *s=s11_pending(&trial);
+    return !s||!s->started||s->terminal||s->count!=s->sink.committed||
+           s->vertical.next!=s->count||s->last.endpoint_mask!=63u;
 }
 static int sample_health(unsigned k)
 {
     clock_state.virtual_us+=80;
-    return k%4u==3u?t10_report():1;
+    return k%4u==3u?health():1;
 }
 static int validate_major(unsigned k)
 {
     clock_state.virtual_us+=100;
-    return k%20u==19u?t10_report():1;
+    return k%20u==19u?health():1;
 }
 int main(int argc,char **argv)
 {
@@ -61,14 +74,15 @@ int main(int argc,char **argv)
     Cy10 s;
     cy10_reset(&s);
     if(!cy10_bind(&s,sample_health,validate_major))return 3;
-    t10_reset();
+    if(!s11_start(&trial,1,610))return 3;
     for(unsigned k=0;k<1000;k++){
         clock_state.planned=(uint64_t)k*5000u;
         clock_state.virtual_us=0;
         clock_state.baseline=clock_state.profile?now():0;
         if(clock_state.baseline==UINT64_MAX)return 4;
         unsigned reason=cy10_run(&s,k,clock_state.planned,read_time,&clock_state,compute);
-        if(reason){
+        if(reason||!s11_commit(&trial,1,k)){
+            s11_abort(&trial);
             fprintf(stderr,"STOP frame=%u reason=%u\n",k,reason);
             return 5;
         }
@@ -77,5 +91,8 @@ int main(int argc,char **argv)
            clock_state.profile?"host-unpaced":"virtual",s.next,s.major_count,s.service20_count,
            s.service100_count,(uint64_t)s.peak_us);
     if(s.next!=1000||s.major_count!=50||s.service20_count!=250||s.service100_count!=50)return 6;
-    return t10_report();
+    const T10Run *live=s11_current(&trial);
+    return !live||live->sink.committed!=1000u||live->backup_ticks!=0u||
+           live->peak_lanes_missing!=1u||live->plant.body.p[2]>-.1||
+           live->plant.body.p[2]<-1.;
 }

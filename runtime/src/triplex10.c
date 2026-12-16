@@ -37,6 +37,7 @@ bool t10_init(T10Run *s)
     for(unsigned j=0;j<2;j++)b10_reset(&s->backup[j],j);
     e10_reset(&s->sink);
     g10_reset(&s->guard);
+    v11_reset(&s->vertical);
     s->started=true;
     return true;
 }
@@ -47,7 +48,8 @@ static bool input_ok(const T10Input *in)
        !inside8(in->request.yaw,-6.283185307179586,6.283185307179586))return false;
     for(unsigned j=0;j<3;j++)
         if(!inside8(in->request.p[j],-5.,5.)||!inside8(in->disturbance[j],-10000,10000)||
-           in->sensor_fault[j]>O10_DP_STALE)return false;
+           !inside8(in->datum_shift[j],-3.,3.)||!inside8(in->extra_down_bias[j],-10.,10.)||
+           !inside8(in->extra_rate_bias[j],-2.,2.)||in->sensor_fault[j]>O10_DP_STALE)return false;
     return true;
 }
 /* Readback is an ideal synthetic measurement. Detect sustained shortfall
@@ -126,14 +128,29 @@ static unsigned choose(const Candidate c[3],unsigned valid,unsigned *votes)
     }
     return pick;
 }
-static bool read_primary(T10Run *s,const T10Input *in,unsigned id,double range,
-                         Candidate *c,T10Record *r)
+static bool read_primary(T10Run *s,const T10Input *in,unsigned id,Candidate *c)
+{
+    C10Estimate *e=&c->est;
+    O10Truth stimulus=s->plant.body;
+    const double *q=stimulus.q;
+    stimulus.p[2]+=in->datum_shift[0];
+    stimulus.v[2]+=in->datum_shift[1];
+    double a=in->datum_shift[2];
+    stimulus.specific_force[0]+=2.*a*(q[1]*q[3]-q[0]*q[2]);
+    stimulus.specific_force[1]+=2.*a*(q[2]*q[3]+q[0]*q[1]);
+    stimulus.specific_force[2]+=a*(1.-2.*(q[1]*q[1]+q[2]*q[2]));
+    if(!o10_step(&s->sensors[id],in->frame,&stimulus,in->sensor_fault[id],
+                 e->p,e->v,e->q,e->omega))return false;
+    if(in->position_bias_mask&(1u<<id))e->p[2]+=1.;
+    e->p[2]+=in->extra_down_bias[id];
+    e->v[2]+=in->extra_rate_bias[id];
+    return true;
+}
+static bool compute_primary(T10Run *s,const T10Input *in,unsigned id,double range,
+                            Candidate *c,T10Record *r)
 {
     const unsigned bit=1u<<id;
     C10Estimate *e=&c->est;
-    if(!o10_step(&s->sensors[id],in->frame,&s->plant.body,in->sensor_fault[id],
-                 e->p,e->v,e->q,e->omega))return false;
-    if(in->position_bias_mask&bit)e->p[2]+=1.;
     r->range_residual[id]=e->p[2]-range;
     if(!inside8(r->range_residual[id],-.38,.38))return false;
     double demand[4];
@@ -168,13 +185,38 @@ bool t10_power(const double thrust[6],double load[4])
     memcpy(load,total,sizeof total);
     return true;
 }
-unsigned t10_step(T10Run *s,const T10Input *in)
+static unsigned reject_vertical(T10Run *s,T10Record *r,unsigned reason)
+{
+    r->vertical_fault=reason;
+    return record(s,r,T11_VERTICAL);
+}
+static unsigned evaluate(T10Run *s,const T10Input *in,bool guarded,const V11Pair *pair,
+                         const Z11Input *pad,unsigned pad_mode)
 {
     if(!s||!s->started)return T10_BOOT;
     if(s->terminal)return s->terminal;
     T10Record r={.frame=s->allocator.next,.selected=5u};
     if(!in||!input_ok(in))return record(s,&r,T10_INPUT);
     if(in->frame!=r.frame)return record(s,&r,T10_SEQUENCE);
+    if(!r.frame)s->guarded=guarded;
+    if(guarded!=s->guarded)return reject_vertical(s,&r,V11_SEQUENCE);
+    if(guarded){
+        unsigned reason=v11_observe(&s->vertical,r.frame,pair);
+        r.independent_down=s->vertical.integral_m;
+        r.witness_residual=s->vertical.residual_m;
+        if(reason)return reject_vertical(s,&r,reason);
+    }
+    if(pad_mode||s->pad.initialized){
+        if(!r.frame&&!z11_reset(&s->pad,pad_mode))r.pad_fault=Z11_ORDER;
+        if(!s->pad.initialized||s->pad.mode!=pad_mode||!guarded||!pair||!pad)r.pad_fault=Z11_ORDER;
+        if(!r.pad_fault&&(in->request_transition||in->backup_faults!=3u||
+           fabs(in->request.p[2])>1.2||hypot(in->request.p[0],in->request.p[1])>1.5))
+            r.pad_fault=Z11_BOUNDS;
+        if(!r.pad_fault)r.pad_fault=z11_update(&s->pad,r.frame,pad,pair->local_down_m.value);
+        r.pad_conflict=s->pad.first_plus_one?1u:0u;
+        if(r.pad_fault)return record(s,&r,T11_PAD);
+        r.pad_lock=pad_mode==Z11_LOCK?1u:0u;
+    }
     /* The demo graph has no validated aerodynamic data. Stay in hover. */
     if(in->request_transition){
         r.transition_denied=tr10_permit_demo_transition()?2u:1u;
@@ -190,6 +232,75 @@ unsigned t10_step(T10Run *s,const T10Input *in)
     /* If the range path is suspect, two healthy dissimilar input encodings
      * can supply a cross-check. Their common synthetic source is a limitation. */
     bool absent=in->height_check_lost||!inside8(height,-20,20);
+    Candidate c[3]={0};
+    unsigned measured=0;
+    double raw[4]={0.,0.,0.,height},rates[3]={0};
+    for(unsigned j=0;j<3;j++)if(read_primary(s,in,j,&c[j])){
+        measured|=1u<<j;
+        raw[j]=c[j].est.p[2];
+        rates[j]=c[j].est.v[2];
+    }
+    unsigned inhibit=0;
+    if(guarded){
+        unsigned reason=v11_compare(&s->vertical,raw,rates,measured|(absent?0u:8u));
+        if(reason)return reject_vertical(s,&r,reason);
+        double accel[3]={0};
+        unsigned imu=0;
+        for(unsigned j=0;j<3;j++)if(o11_down_accel(s->sensors+j,accel+j))imu|=1u<<j;
+        reason=v11_motion(&s->vertical,accel,imu);
+        if(reason)return reject_vertical(s,&r,reason);
+        r.suspect_down=s->vertical.latched;
+        /* Exclude a backup command if either independent observer also
+         * disagrees with the monitored vertical reference. */
+        for(unsigned i=0;i<2;i++)if((r.backup_ok&(1u<<i))&&
+           !(fabs(s->backup[i].p[2]-r.independent_down)<=.10)){
+            r.backup_ok&=~(1u<<i);
+            b_ok=false;
+        }
+        if(s->vertical.lost&&(absent||(r.suspect_down&8u)||s->conditioned))
+            return reject_vertical(s,&r,V11_UNOBSERVABLE);
+        if(absent||(r.suspect_down&8u)){
+            height=pair->local_down_m.value;
+            r.height_substituted=1;
+            absent=false;
+        }
+        inhibit=r.suspect_down&7u;
+        unsigned trusted=measured&~inhibit;
+        /* If backup is unavailable and the original vote collapses, require
+         * an unaffected primary plus both witnesses before replacing ONLY
+         * down position. Retain the original velocities, attitudes and rates.
+         * Keep this dependence explicit and latched until fresh startup. */
+        if(!b_ok&&inhibit&&!(trusted&(trusted-1u)))s->conditioned=true;
+        if(s->conditioned){
+            if(!trusted||s->backup_latched)return reject_vertical(s,&r,V11_UNOBSERVABLE);
+            bool anchor=false;
+            for(unsigned j=0;j<3;j++)if((trusted&(1u<<j))&&
+               fabs(c[j].est.v[2]-s->vertical.last_rate)<.10&&
+               fabs(raw[j]-pair->local_down_m.value)<.10)anchor=true;
+            if(!anchor)return reject_vertical(s,&r,V11_UNOBSERVABLE);
+            r.conditioned_down=measured;
+            height=pair->local_down_m.value;
+            r.height_substituted=1;
+            for(unsigned j=0;j<3;j++){
+                if(!(fabs(c[j].est.v[2]-s->vertical.last_rate)<.10))
+                    measured&=~(1u<<j);
+                c[j].est.p[2]=height;
+            }
+            inhibit=0;
+        }
+    }
+    /* The locked trial chooses the local pair before launch. It never
+     * resolves which datum is correct from a discrepancy alone. The two
+     * backup estimators must be explicitly absent in this experiment. */
+    if(r.pad_lock){
+        height=s->pad.position;
+        r.height_substituted=1;
+        r.conditioned_down=measured;
+        for(unsigned j=0;j<3;j++)if(measured&(1u<<j)){
+            c[j].est.p[2]=height;
+            c[j].est.v[2]=s->pad.speed;
+        }
+    }
     if(b_ok && fabs(s->backup[0].p[2]-s->backup[1].p[2])<.10){
         double reference=.5*(s->backup[0].p[2]+s->backup[1].p[2]);
         if(absent||fabs(reference-height)>.25){
@@ -197,11 +308,10 @@ unsigned t10_step(T10Run *s,const T10Input *in)
             r.height_substituted=1;
         }
     } else if(absent)return record(s,&r,T10_METROLOGY);
-    Candidate c[3]={0};
     unsigned good_mask=0,waiting=s->quarantined;
     for(unsigned j=0;j<3;j++){
         unsigned bit=1u<<j;
-        if(!read_primary(s,in,j,height,&c[j],&r)){
+        if(!(measured&bit)||(inhibit&bit)||!compute_primary(s,in,j,height,&c[j],&r)){
             s->quarantined|=bit;
             s->good[j]=0;
             continue;
@@ -283,6 +393,21 @@ unsigned t10_step(T10Run *s,const T10Input *in)
     memcpy(r.delivered,delivered,sizeof delivered);
     memcpy(r.request,chosen->demand,sizeof r.request);
     return record(s,&r,T10_OK);
+}
+
+unsigned t10_step(T10Run *s,const T10Input *in)
+{
+    return evaluate(s,in,false,NULL,NULL,0);
+}
+unsigned t11_step(T10Run *s,const T10Input *in,const V11Pair *pair)
+{
+    return evaluate(s,in,true,pair,NULL,0);
+}
+unsigned t11_pad_step(T10Run *s,const T10Input *in,const V11Pair *pair,
+                      const Z11Input *pad,unsigned mode)
+{
+    if(mode!=Z11_MONITOR&&mode!=Z11_LOCK)mode=3u;
+    return evaluate(s,in,true,pair,pad,mode);
 }
 
 /* Same closed-loop callback is linked into the static cyclic executive and

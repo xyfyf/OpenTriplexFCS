@@ -1,72 +1,108 @@
-# ARINC 653 APEX · 周期进程接入研究 / Periodic process integration study
+# VxWorks 653 and INTEGRITY-178 integration review
 
-**主机试验，目标适配未完成。** VxWorks 653 和 INTEGRITY-178 是两个待评估的商业候选。当前没有供应商 SDK、BSP、分区配置或目标机证据。本目录不提供供应商代码、设备访问、签字或放行。
+[简体中文](README.zh-CN.md) · [Reproduce the study](../../docs/v011/Reproduce.md) · [Results and adverse cases](../../docs/v011/Review.md) · [Legacy APEX10](APEX10.md)
 
-**Host experiment. Target integration remains open.** VxWorks 653 and INTEGRITY-178 are commercial candidates for evaluation. No vendor SDK, BSP, partition configuration or target evidence was supplied. This directory provides no vendor implementation, device access, sign-off or release authority.
+**Evidence level — host interface tests.** A common partition application runs against two intentionally different synthetic C bindings. These exercise APEX calls, sampling, state changes and error handling. Both layouts are project assumptions. No supplier headers, SDK build, commercial kernel, generated partition, physical I/O or demonstrated temporal or spatial isolation are present.
 
-[接入源文件 / Process](apex10.c) · [本地接口 / Local API](apex10.h) · [主机替身 / Host double](host/mock_apex.h) · [契约测试 / Tests](host/test_contract.c) · [运行脚本 / Runner](run.py) · [T10 回调 / Application](../src/triplex10.c)
+## Run the host matrix
 
-## 使用方法 / Reproduction
+Follow the [build guide](../CMAKE.md) from the repository root. These commands assume a 64-bit host, Python 3.12, GCC and a build at `../triplex-build`. Other options include `--cc clang` or `--zig /path/to/zig`. Omit `--build` to compile the two fixtures directly from source.
 
-从仓库根目录任选一条命令。默认先独立检查接口，再链接实际 T10 软件仿真。仅检查接口可加 `--contract-only`。用 `--temp-dir` 指定临时文件的现有父目录。无需联网或第三方内核。
-
-Run either command from the repository root. By default the isolated contract test runs first, followed by a separate executable linking the actual T10 simulation. Add `--contract-only` for the isolated test or `--temp-dir` to specify an existing parent for temporary files. No network or third-party kernel is required.
-
-```powershell
-python -B runtime/avionics/run.py --zig zig
-python -B runtime/avionics/run.py --cc clang
+```sh
+python3 -B runtime/avionics/run.py --cc gcc --build ../triplex-build
+python3 -B runtime/avionics/paired11.py ../triplex-build
+python3 -B runtime/avionics/capture11.py ../triplex-build --repeat 3 --out ../receipts
+python3 -B tools/windows11.py ../triplex-build
+python3 -B tools/stalls11.py ../triplex-build
+python3 -B tools/restarts11.py ../triplex-build
+python3 -B tools/launch11.py ../triplex-build
+python3 -B runtime/avionics/test_contracts11.py
+python3 -B runtime/avionics/test_project11.py
 ```
 
-主机回归使用严格 C11 编译选项。23 个独立场景覆盖时窗边界、跳帧、时间倒退、等待超时、建进程、启动及分区模式错误，以及回调和报告失败。另一个进程在同一 APEX 替身上链接真实 T10 回调，运行 400 帧和 399 次周期等待。测试的时钟值来自脚本，打印的 `scripted_peak_end_ns` 不可用作算力或实时性指标。
+`host_vxworks653 --cases` and `host_integrity178 --cases` list the trials. Compare `host_vxworks653 tilt_checked_pre` with `host_integrity178 tilt_checked_post`. Frames start at zero, so `committed=7608` ends at frame 7607. `PASS` means the test observed its expected behavior. A test can intentionally reproduce a missed detection, rejection or stopped calculation.
 
-The runner uses strict C11 warnings. The 23 isolated cases cover timing boundaries, a skipped release, clock rollback, wait timeout, creation, start and partition mode failures, and callback and report errors. A separate executable links the actual T10 callbacks to the same APEX double for 400 frames and 399 periodic waits. The clock values are scripted. The printed `scripted_peak_end_ns` cannot establish CPU performance or real-time behavior.
+## What differs between the two candidates
 
-## 标准接口和项目假设 / Standard services and local assumptions
+| Check | VxWorks 653 candidate | INTEGRITY-178 candidate |
+|---|---|---|
+| Selector and family ID | `P11_VXWORKS653`, 653 | `P11_INTEGRITY178`, 178 |
+| Synthetic tick and widths of process and port IDs | 1 ns, both 4 bytes | 1,000 ns, both 2 bytes |
+| Synthetic stack and priority | 65,536 × 1 B, 21 | 32,768 × 2 B, 37 |
+| Synthetic process attribute size, entry offset and name capacity | 72 B, 16 B, 32 B | 64 B, 48 B, 24 B |
+| First supplier review | Exact release, CPU and board support, APEX components, module schedule and configuration tools, BSP errata, available assurance data and rights | Product variant, active cores, APEX interface package and restricted services, MULTI version, resource configuration, recovery and life cycle data |
+| Host evidence | 92 scenarios | 93 scenarios including a first release not representable in whole microseconds |
 
-标准名称核对依据为 ARINC Specification 653 Part 1, *Avionics Application Software Standard Interface, Required Services* 的 Partition Management、Process Management 和 Time Management 服务。依据项目选定的受控修订和供应商 C 绑定逐项核对。以下服务名遵循 APEX 术语。所有 `t10_*` 函数、`T10_*` 构建宏和 `A10_*` 诊断均由本项目定义。
+The numbers describe the [host fixtures](host/fixture11.h) and [measured host layouts](../../docs/v011/data/layout.csv). **Do not copy them into a supplier configuration.** There is no assumption of API equivalence or support for either the TMS570LC4357 or P3041. Obtain a supported configuration for a specific product, CPU revision, board, core configuration, compiler, BSP and service package.
 
-The service names refer to Partition Management, Process Management and Time Management in ARINC Specification 653 Part 1, *Avionics Application Software Standard Interface, Required Services*. Check each declaration against the selected controlled revision and the supplier's C binding. Functions beginning with `t10_`, build macros beginning with `T10_` and `A10_` diagnostics are local project definitions.
+[Binding selection](binding11.h) rejects missing, conflicting or fixture-contaminated external declarations. Per fixture, the compiler must reject 13 parameter or member-range defects, 12 layout defects, 12 incorrect service declarations, one bad entry point and three invalid schedule constants, 41 rejections in total. [services11.h](services11.h) checks local function pointers for compatible C11 types. Use reviewed, named wrapper functions where the underlying declaration differs. [abi11.py](abi11.py) generates 32 C11 assertions over three structures and 13 fields, checking size, alignment, offset and member width. [review11.c](review11.c) additionally checks ID, name, message, timing, stack and storage assumptions. Compatible local signatures and layouts still need formal review of supplier declarations, calling conventions, enumerations, signedness, linkage, byte order and service behavior.
 
-| 服务 / Service | 接入行为 / Behavior |
+## Process and service contract
+
+[apex11.c](apex11.c) and [apex11.h](apex11.h) use ARINC 653 Part 1 service names. This table defines the local subset. Reconcile each declaration with the controlled standard revision and supplier binding.
+
+| Service | Project use |
 |---|---|
-| `CREATE_PROCESS`, `START` | 初始化阶段建立并启动一个周期进程，检查返回码。 / Create and start one periodic process during initialization. Check each return code. |
-| `SET_PARTITION_MODE` | 在专用试验分区申请 NORMAL。成功后不依赖初始化函数继续执行。 / Request NORMAL for a dedicated test partition. Success requires no further work by the initialization routine. |
-| `GET_TIME` | 取开始和结束时间，并与计划释放时刻比较。 / Compare start and finish times to the planned release. |
-| `PERIODIC_WAIT` | 两次回调之间等待一个周期，任何非 NO_ERROR 返回值均结束试验。 / Wait between callbacks. Any return code other than NO_ERROR ends the trial. |
-| `STOP_SELF` | 正常结束或出现运行期错误后停止本进程。真实平台异常管理和重启策略仍待定义。 / Stop this process after completion or runtime failure. Target health monitoring and restart policies remain open. |
+| `GET_PARTITION_STATUS` | Check cold or warm start, a 5 ms period and a duration from 3.5 to 5 ms. A reported duration cannot prove contiguous availability. |
+| `CREATE_SAMPLING_PORT`, `GET_SAMPLING_PORT_STATUS` | `T11_SIL_IN` is the destination and `T11_SIL_REVIEW` the source. Check names, distinct valid IDs, direction, 48 bytes and a 2 ms refresh period. |
+| `CREATE_PROCESS`, `START`, `SET_PARTITION_MODE` | Start a single `T11_SIL` periodic process, request HARD and a 3.5 ms budget, then enter NORMAL. Initialization cannot rely on returning after a successful mode change. |
+| `GET_TIME`, `READ_SAMPLING_MESSAGE` | Check local clock, validity, actual length, integrity, version, profile, epoch, frame and sample age. |
+| `WRITE_SAMPLING_MESSAGE` | A `PREPARED` diagnostic grants no control authority or confirmation of a commit. |
+| `PERIODIC_WAIT` | Wait once between frames. No catch-up loop. |
+| `RAISE_APPLICATION_ERROR`, `STOP_SELF` | On the first runtime fault preserve the reason, discard any pending image, attempt one eight-byte project event and stop. The caller handles initialization failures. |
 
-本地入口 `t10_apex_install(first_release_ns, frames)` 仅允许在一个进程映像中初始化一次。初始化时调用 `t10_reset()`。周期进程依次调用 `t10_tick(k)`，最后一帧调用 `t10_report()`，并将报告耗时计入最后的结束检查。只在停止后读取 `t10_apex_review()`，没有实现并发读保护。主机替身让 STOP_SELF 返回以检查结果。实机上的进程退出、冷启动和热启动须按平台定义重新评估。
+Install `P11Plan` only once per fresh process image for 1 to 40,000 frames. Derive `release_ns` from the module schedule on the same epoch as the process clock. Require `epoch` strictly greater than `previous_epoch`. A single owner retains the context throughout the run. Read `p11_review()` after termination. There is no concurrent writer protection or airborne re-admission logic. Process termination alone gives no aircraft recovery strategy.
 
-The project entry point `t10_apex_install(first_release_ns, frames)` permits one initialization per process image. Initialization calls `t10_reset()`. The periodic process calls `t10_tick(k)` in sequence and `t10_report()` on the last frame, including the report in the final completion check. Read `t10_apex_review()` only after the process has stopped. It has no concurrent reader synchronization. The host double returns from STOP_SELF for test inspection. Confirm process exit, cold start and warm start behavior separately on the selected platform.
+[Wire format](../src/link11.c) uses 48 bytes in big-endian order. Bytes 0–3 hold `OTF1` and 4–7 hold a 16-bit version and a 16-bit type. Offsets 8, 12 and 16 hold a 32-bit epoch, frame and profile. Offset 20 holds a 64-bit timestamp in ns. Offset 28 holds four signed 32-bit fields. Offset 44 holds the CRC-32C of the preceding 44 bytes. CRC cannot authenticate a producer. The hover input supplies NED millimetres and milliradians of yaw. The [tilt callback](mission_port11.c) selects internally generated stimuli with profile IDs 611–622 and requires four zero fields. It returns the vote mask, phase, air flags and limit flags only.
 
-| 项目试验条件 / Local test condition | 数值 / Value |
-|---|---|
-| 周期 / Period | 5,000,000 ns |
-| 第 k 帧计划时刻 / Planned release of frame k | first_release_ns + k × 5,000,000 ns |
-| 开始偏移 / Start offset | [0, 500,000) ns |
-| 结束偏移 / Finish offset | [0, 3,500,000) ns |
-| 每次运行 / Run length | 1–100,000 frames |
+## Checked startup from the schedule
 
-计划首帧必须从分区表取得，时基与 GET_TIME 一致。代码假设有符号 64 位纳秒。主机替身仅按脚本推进时间，没有上下文切换、抢占、跨分区竞争或预算强制。结束检查在回调后执行，无法撤销已经推进的仿真。超时后停止试验也不能代替飞机的安全响应。
+The [startup implementation](launch11.c) and [caller types](launch11.h) connect scheduling, generation reservation and clock checks to one application. `p11_launch` uses a `P11Images` union to select hover profile 610 or tilt profiles 611 through 622 with 1 to 27,600 frames. Supply a major frame origin, initial slot, independently specified scheduled release, installation identity, current counter, two slots, counter callback and witness clock. Keep contexts alive under a single owner.
 
-The first release must be derived from the partition schedule on the GET_TIME time base. The source assumes signed 64-bit nanoseconds. The double advances scripted time without context switches, preemption, interpartition contention or budget enforcement. Completion checks occur after the callback and cannot undo a simulated step. Stopping a trial after an overrun establishes no safe aircraft response.
+1. Private object compilation takes major frame, phase and clock error from the `P11-C1` schedule. Declared error must fit within the assumed 10 µs single-clock reserve. The [configuration checks](test_contracts11.py) reject 43 defects per fixture. Startup validates parameters, slot, tick alignment and the full mission time horizon. It checks `major origin + phase + slot × 5 ms` against the caller's first release. A rejection here leaves the journal untouched.
+2. Reserve a generation for the owner and profile. A reservation or readback failure precludes APEX installation. Once advanced, the counter must stay advanced even if entry into NORMAL fails. Re-entry on the same image returns `P11_BOOT_REPEAT` and preserves the first result.
+3. Install exclusively through `p11_install_checked`. A transition to NORMAL can dispatch the process before the initializer returns or prevent its return. `p11_boot_review` can still be `BUSY`. Inspect `p11_review` after termination for the runtime outcome. `STARTED` can coexist with failure on the first frame due to late dispatch, invalid witness identity or an old input.
 
-## 构建隔离 / Build isolation
+An [independent script](../../tools/launch11.py) checks [110 startup observations](../../docs/v011/portability/launch.csv) against a 100 ms major frame with twenty 4 ms windows and 0.5 ms phase. Each fixture has 55 trials, including all 20 valid slots and the adjacent invalid index, cold and warm starts, complete tilt, replay, simulated power interruption and port and mode errors. `boot` follows `P11BootCode`. The sentinel 4294967295 in `reserve` means no reservation attempt. `epoch` is a successfully reserved generation. `counter` is the separately observed value. `advances` counts attempts, `starts` counts APEX START calls, and `committed` counts accepted frames. Read these separately.
 
-- 只有主机入口定义 `T10_APEX_HOST_TEST`。主机头文件的类型布局、枚举和栈大小仅用于单元测试。负向编译检查覆盖无平台映射、同时启用两套绑定、将模拟头误作平台头三个情况。
-- Only the host runner defines `T10_APEX_HOST_TEST`. Layouts, enumerations and stack size in the mock header are test fixtures. Negative compilation cases cover a missing platform mapping, mixed bindings and substitution of the mock header as a target binding.
-- 可选目标源需要项目审查后的映射头 `T10_APEX_BINDING`，引入获许可的 APEX 声明并定义项目的 `T10_BINDING_REVIEWED`、`T10_TIME_IS_NS`、`T10_PRIORITY` 和 `T10_STACK_SIZE`。仓库未提供这个映射。宏只能阻止部分误构建，不能代替审查或授权。
-- Target compilation would require a reviewed project header selected by `T10_APEX_BINDING`, bringing in the licensed APEX declarations and defining the local `T10_BINDING_REVIEWED`, `T10_TIME_IS_NS`, `T10_PRIORITY` and `T10_STACK_SIZE` settings. No such mapping is supplied. These checks prevent some build mistakes and grant no review or authorization.
-- `--target vxworks653` 和 `--target integrity178` 都明确拒绝构建并返回 2。目标编译、链接、分区生成及安装由后续受控工程承担。主机脚本不回退到任何供应商内核。
-- Both `--target vxworks653` and `--target integrity178` explicitly refuse the build with exit code 2. Target compilation, linking, partition generation and installation require a separate controlled integration project. The host runner has no fallback to a supplier kernel.
+Run `launch_vxworks653 mission` and `launch_integrity178 mission` for the full startup-to-tilt sequence. `set_mode` retains generation 2 without a commit. `power_cut` loses acknowledgment after advance, leaving counter 2 with an unsuccessful reservation. The bank is held in host memory. Physical persistence, clock provenance, partition loading and arbitrary power interruptions remain unverified. Count startup cases separately from the [restart matrix](../../docs/v011/data/restarts.csv).
 
-## 供应商证据请求 / Evidence to request from each supplier
+## Time and state changes
 
-| 候选 / Candidate | 必须索取并核实 / Obtain and verify |
-|---|---|
-| Wind River VxWorks 653 | 精确产品和 APEX 组件版本、选定处理器与板卡的受支持组合、BSP 及模块配置工具、APEX 声明和偏离清单、分区表生成与审查流程、该配置适用的审定支持资料及使用权。 / Exact product and APEX component versions, supported CPU and board combinations, BSP and module configuration tools, APEX declarations and deviations, partition schedule generation and review procedures, and rights to use configuration-specific assurance data. |
-| Green Hills Software INTEGRITY-178 | 精确产品变型、目标处理器及核心激活方案、选配的 ARINC 653 接口包与版本、服务覆盖和限制、分区资源与内存映射配置、异常恢复机制、目标工具链和生命周期资料可获得范围。 / Exact product variant, target processor and enabled cores, selected ARINC 653 interface package and version, service coverage and limitations, partition resources and memory mapping, error recovery behavior, target toolchain and available life cycle data. |
+The [hover](../src/stage11.c) and tilt applications copy the full current image into the other buffer before evaluating a frame. Only a successful check permits a change of active index. A rejected frame, failed write or pre-commit overrun leaves the current image unchanged. Host allocations for the two complete images plus bookkeeping are 51,704 B for hover and 26,800 B for tilt. They exclude stack, other globals and kernel objects. Using the larger number for a preliminary sizing check assumes only one application is instantiated.
 
-两家均应提供受控版本标识、勘误和变更通知、时钟精度、释放偏差及执行上界、干扰和异常路径实测、栈和内存保护、DMA 权限、健康监控表、时间超限后处理、独立复核权限及长期支持期限。须在装机配置上另证 5 ms 截止期、时间与空间隔离。参见 [SW-10 追溯](../TRACE.md)。
+- Local due time is `release_ns + frame × 5,000,000` ns. Start within 0–250 µs inclusive. Complete the read and computation before 3,200 µs. Pass the final local check after the diagnostic write before 3,500 µs. Age at read is 0–2,000 µs. These limits are experimental.
+- `p11_install_checked` also reads a second clock at release, receipt, computation, before commit and after commit. Require expected source, frame, checkpoint and strictly increasing time. Assume 10 µs uncertainty per clock, at most 20 µs difference and a 100 µs tail reserve. Start within 10–240 µs, read and compute before 3,190 µs, accept age 20–1,980 µs and inspect before 3,390 and 3,490 µs around the state switch. Missing second clock input is rejected.
+- `tilt_checked_pre` issues 7,609 diagnostics but commits only 7,608 frames. `tilt_checked_post` detects a late switch after 7,609 commits and can only report it. Independent enforcement, receiver behavior and authority remain open.
+- The [window matrix](../../docs/v011/data/windows.csv) contains 1,182 two-frame trials. Each fixture and mode gets 180 timing combinations plus 17 input defects. In the 180-point grids the local clock alone misses 104 violations. The separate clock misses zero, blocks 168 and flags two after commit. Shared clock errors still hide 36. Some rejections are conservative. The four bits of `breach` denote release, age, computation and final commit. These conclusions depend on the injected grid and simulated time bases.
 
-For both candidates, request controlled configuration identifiers, errata and change notices, clock precision, release jitter and execution bounds, measurements under contention and exceptions, stack and memory protection, DMA permissions, health monitoring tables, overrun responses, independent review rights and support duration. Demonstrate the 5 ms deadline and temporal and spatial partitioning separately on the installed configuration. See the [SW-10 review](../TRACE.md).
+## Restart, streamed state and elapsed time
+
+[epoch11.c](epoch11.c) implements `e11_reserve` for an offline restart experiment. Each 24-byte slot includes a format, owner, profile, epoch, complement and CRC-32. Validate the current slot, write and read back its alternate, request an atomic change from the external simulated monotonic counter and check again. Populate the plan only after success. With a one-generation rollback and an already complete next record, `E11_SKIPPED` consumes the ambiguous generation without starting the trial. A corrupted current slot never causes fallback to an older slot. There is no persistence driver. `p11_install` does not reserve an epoch automatically.
+
+[528 cross-process trials](../../docs/v011/data/restarts.csv) include 24 interrupted writes and 192 one-bit corruptions of the current slot per fixture. `shared-rollback` admits an old message after both stores and the time origin roll back together. In `same-domain` a second producer can reproduce a logical identity. Independent installation identity, monotonic storage, power-interruption tests and re-admission rules are still needed.
+
+[Partition receipts](../../docs/v011/data/partitions.csv) record 333,279 commits per family. There are 91 comparable normalized cases. The last signed tick in `overflow_ticks` is a representable late timestamp at 1 ns and a conversion overflow at 1,000 ns. Check the two status codes separately. `last_prepare` uses different last representable ticks. `inexact` only applies to the microsecond fixture. FNV-1a covers committed diagnostic bytes only.
+
+[Paired checks](paired11.py) compare 19 partition scenarios with 12 direct invocations and cover 332,429 committed tilt frames per fixture. `--states` streams binary stdout for the test harness. Capture it through the script. Each record is 392 bytes with eight big-endian 32-bit integers for frame, phase, votes, selection, air flags, supply loss, limits and failed stations. There are 45 big-endian binary64 fields for position, velocity, quaternion, angular velocity, 16 actual effector values and 16 requests. The compact [SHA-256 records](../../docs/v011/data/paired.csv) follow exact byte comparisons. All three paths share dynamics and controls and can reproduce the same algorithmic defect.
+
+[Host times](../../docs/v011/data/elapsed.csv) come from an OS monotonic clock around the first `GET_TIME` of each frame through entry to `PERIODIC_WAIT` or `STOP_SELF`. Some test instrumentation is included. Actual partition preemption is absent. Run `--timing` separately from `--states`. Observations depend on host load and cannot establish target WCET, stack bounds or scheduling margin.
+
+The initial and [repeat](../../docs/v011/portability/repeat.csv) captures each cover 60 timed missions. The second recorded 722 callbacks at or above 3.5 ms with a maximum of 48.2413 ms. The [timing comparison](../../docs/v011/Portability.md) retains single-clock rounding, delay during commit and shared clock counterexamples. A separate two-frame hover program injects hypothetical pauses in 7,720 additional cases. Host callback time never drives an actual APEX clock.
+
+## After licensed materials become available
+
+1. Run `python3 -B runtime/avionics/intake11.py --out ../private-p11` for two disabled templates in a new external directory. `contracts11.py --examples` produces separate synthetic examples. Keep project inputs distinct.
+2. Maintain a private `P11-1` manifest per family. Record SDK, BSP, board, processor, compiler version, review ID and a SHA-256 digest for seven distinct inputs named `compiler`, `mapping`, `sdk_record`, `bsp_record`, `module_schedule`, `hm_table` and `memory_map`. Hashes identify bytes without establishing authenticity or license rights.
+3. Replace the disabled placeholder in `p11_project.h` with a reviewed mapping. Define APEX types, services, family, time and stack units, priority, HM code, reserved invalid process and port IDs and `P11_MAPPING_REVIEWED`. Document any service conversions and error mapping in the private adapter. Keep synthetic headers out of the supplier configuration.
+4. [P11-I1](intake11.py) records the controlled service references, APEX revision and field layouts. Record each member as `[offset, size]` in bytes, independently checked for the actual compiler options. BSP references cover CPU, startup, schedule, caches and DMA, time source, warm epochs, HM and isolation.
+5. [P11-C1](contracts11.py) checks coverage and non-overlap on the selected CPU, ports and arrival budgets, RX code, R constants, RW data and stack, DMA write restrictions and declared stack use. Cover application, deadline, memory, stack, hardware and initialization events in the HM table. Reconcile these review records with supplier-generated tables and the actual link map.
+6. Validate offline with the two commands below. Missing projects or unfilled placeholders should return 2. Validation alone never executes the compiler.
+
+```sh
+python3 -B runtime/avionics/run.py --target vxworks653 --project ../private-p11/vxworks653/p11-private.json
+python3 -B runtime/avionics/run.py --target integrity178 --project ../private-p11/integrity178/p11-private.json
+```
+
+7. After private review, explicitly append `--objects ../vx-objects` or `--objects ../gh-objects` respectively. This executes the specified local compiler. Supply only trusted inputs. The driver requires C11 and compatible `-I -D -c -o` arguments. Compile the generated layout check first, then each project source. Successful receipts are marked `OBJECTS_ONLY`. Transitive SDK headers and toolchain internals are unverified. Failed directories can contain intermediates. Choose a fresh directory for a retry.
+8. In the private project, baseline dependencies and demonstrate linking, loading, scheduling, isolation, resets, bus contention, thermal stress, stack bounds and HM actions. Map evidence to [H03, H08, H09, H11 and H13](../../assurance/hil_cases.csv). Substantiate the first release and `p11_install_checked` clock model. Resolve [GPL obligations](../../LICENSE) and proprietary distribution rights before any redistribution. Keep supplier packages, credentials, customer data and internal receipts out of the public repository.

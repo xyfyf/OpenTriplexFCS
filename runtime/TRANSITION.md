@@ -1,5 +1,7 @@
 # TR10 · 离散过渡退出路径检查 / Discrete transition exit screening
 
+This page covers the legacy T10 screen. The separate [v0.11 dynamic study](../docs/v011/Review.md) cannot grant a TR10 permit. / 本页仅针对原 T10 路径。[v0.11 动态倾转试验](../docs/v011/Review.zh-CN.md)不授予 TR10 许可。
+
 **SW-17 保持 OPEN。** 本模块只检查给定合成表的内部可达性。它不生成倾转指令，不求解飞行动力学，也不批准过渡。当前近悬停演示没有可信的气动表，`tr10_permit_demo_transition()` 对两节点候选图实际调用检查器，在首条边的气动数据完整性检查处触发 `TR10_UNKNOWN`，返回 false。前端保持悬停限制。
 
 **SW-17 remains OPEN.** This module checks reachability within supplied synthetic tables only. It generates no tilt commands, solves no flight dynamics and grants no permission to transition. The near-hover demo lacks a substantiated aerodynamic table. Its `tr10_permit_demo_transition()` calls the evaluator on a two-node candidate graph. The first edge fails the aerodynamic completeness check with `TR10_UNKNOWN`, returning false. The front end retains the hover restriction.

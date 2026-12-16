@@ -10,27 +10,92 @@ permissions:
   contents: read
 
 jobs:
-  host:
+  records:
+    name: Bilingual records and study evidence
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Verify bilingual documentation and archived evidence
+      - name: Verify historical evidence, adverse outcomes and review links
         run: |
           python3 -B verify.py
           python3 -B assurance/verify.py
           python3 -B bench/test_check.py
-      - name: Compile the host applications
+          python3 -B tools/evidence11.py
+          python3 -B tools/check_portability11.py
+          python3 -B tools/trace11.py
+          python3 -B tools/view11.py --check
+          python3 -B runtime/avionics/test_project11.py
+          python3 -B runtime/avionics/test_contracts11.py
+          test -z "$(git status --porcelain)"
+  host:
+    name: ${{ matrix.cc }} / ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cc: gcc
+            mode: Release
+          - cc: clang
+            mode: Release
+          - cc: gcc
+            mode: Sanitizers
+    env:
+      CC: ${{ matrix.cc }}
+      MODE: ${{ matrix.mode }}
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build C11 simulations with assertions
         run: |
-          cmake -S . -B "$RUNNER_TEMP/host" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release
+          config=Release
+          if [ "$MODE" = Sanitizers ]; then
+            config=Debug
+            export CFLAGS="-O1 -g -fsanitize=address,undefined,float-divide-by-zero -fno-omit-frame-pointer -fno-sanitize-recover=all"
+          fi
+          cmake -S . -B "$RUNNER_TEMP/host" -G Ninja -DCMAKE_BUILD_TYPE="$config"
           cmake --build "$RUNNER_TEMP/host" --parallel 3
-      - name: Exercise the controller and fault cases
+          ctest --test-dir "$RUNNER_TEMP/host" -j 2 --output-on-failure
+      - name: Compare both synthetic partition interfaces
         run: |
-          ctest --test-dir "$RUNNER_TEMP/host" --output-on-failure
-          python3 -B tools/check_api.py --cc clang
-          python3 -B tools/scenarios.py "$RUNNER_TEMP/host/triplex_sil"
-          python3 -B runtime/avionics/run.py --cc clang
-      - name: Ensure checks preserve the checkout
-        run: git diff --exit-code
+          b="$RUNNER_TEMP/host"
+          python3 -B runtime/avionics/run.py --cc "$CC" --build "$b"
+          python3 -B runtime/avionics/capture11.py "$b" --out "$RUNNER_TEMP/receipts"
+          python3 -B runtime/avionics/paired11.py "$b" --out "$RUNNER_TEMP/paired.csv"
+          python3 -B tools/windows11.py "$b" --jobs 2
+          python3 -B tools/restarts11.py "$b"
+          python3 -B tools/stalls11.py "$b" --jobs 2
+          python3 -B tools/launch11.py "$b"
+      - name: Run tilt and common-cause regressions
+        run: |
+          b="$RUNNER_TEMP/host"
+          python3 -B tools/check_api.py --cc "$CC"
+          python3 -B tools/scenarios.py "$b/triplex_sil"
+          python3 -B tools/tilt11.py "$b/triplex_tilt" --jobs 2
+          python3 -B tools/common11.py "$b/triplex_common" --full
+          python3 -B tools/pad11.py "$b/triplex_pad" --full --jobs 2
+          python3 -B tools/outages11.py "$b/triplex_outages"
+      - name: Compare strict replay on GCC and Clang across the 88 fixed cases
+        if: matrix.cc == 'gcc' && matrix.mode == 'Release'
+        run: |
+          for compiler in gcc clang; do
+            b="$RUNNER_TEMP/replay-$compiler"
+            cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$compiler" -DOPENTRIPLEX_REPLAY_MATH=ON
+            cmake --build "$b" --target triplex_tilt --parallel 3
+          done
+          python3 -B tools/portability11.py "$RUNNER_TEMP/replay-gcc/triplex_tilt" "$RUNNER_TEMP/replay-clang/triplex_tilt" --jobs 2 --strict --out "$RUNNER_TEMP/replay.csv"
+      - name: Recompute all 1,939 exploratory and regression cases on manual GCC runs
+        if: github.event_name == 'workflow_dispatch' && matrix.cc == 'gcc' && matrix.mode == 'Release'
+        run: |
+          python3 -B tools/study11.py "$RUNNER_TEMP/host" --out "$RUNNER_TEMP/study" --jobs 2 --repeat 1
+          python3 -B tools/evidence11.py --extract "$RUNNER_TEMP/study" --data "$RUNNER_TEMP/derived"
+          python3 -B tools/compare11.py "$RUNNER_TEMP/derived"
+      - name: Verify a clean checkout
+        run: test -z "$(git status --porcelain)"
