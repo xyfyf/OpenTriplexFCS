@@ -3,6 +3,7 @@
 <p align="center">
   <b>English</b> · <a href="README.zh-CN.md">简体中文</a> ｜
   <a href="docs/v012/Guide.md">Get started</a> ·
+  <a href="simulation/README.md">Simulation cases</a> ·
   <a href="docs/v012/Flow.svg">Control flow</a> ·
   <a href="hardware/README.md">Hardware</a> ·
   <a href="docs/v012/Results.md">Results</a> ·
@@ -13,7 +14,7 @@
 
 Why three lanes? When one controller produces a bad command, the other two may still agree on a useful one. When all three height references develop the same error, a vote can be unanimous and wrong. Replay both faults on the same route and investigate what the system can detect and what it misses.
 
-> **For offline simulation and engineering research only.** Target hardware and aircraft testing are outstanding. The project has no airworthiness, installation or crewed flight approval.
+> **Development and verification run in offline simulation.** Aircraft and installation evidence remains open. The project has no airworthiness, installation or crewed flight approval.
 
 ## Follow one command
 
@@ -30,6 +31,7 @@ Download the repository and open the [bilingual replay](docs/v012/Replay.html) l
 The reference aircraft has six tilting propulsors, a wing and four control surfaces. Watch it climb from hover, transfer lift to the wing, cruise, convert back, descend and hold a low hover. The simulation ends before touchdown.
 
 - **Explore the results** from [42 simulated bench scenarios](docs/v012/Results.md) and the [tilt and common-cause study](docs/v011/Review.md).
+- **Combine faults** with the [public scenario runner](simulation/README.md). Declare events and expectations in JSON and retain the frame-level trace.
 - **On Windows** follow the [PowerShell guide](docs/v012/Guide.md) or build the [offline tilt lab](tools/winlab11/README.md).
 - **On Linux** install Git, GCC, CMake 3.20+ and Ninja. No flight computer or commercial SDK is needed.
 

@@ -6,6 +6,8 @@ English and Chinese issues and pull requests are welcome. Use one language if th
 
 ## Good first changes / 从哪里开始
 
+- **Simulation / 仿真** — Add a [public scenario](simulation/README.md) with a fault timeline and frame-level checkpoints. / 增加[公共场景](simulation/README.zh-CN.md)，说明故障发生帧、预期和检查点。
+
 - **Navigation / 导航** — Add a delayed GNSS observation or another corrupted frame in [sensor tests](runtime/tests/test_observe10.c). Record timestamps and the expected recovery condition.
 - **Voting / 余度** — Extend [integrated tests](runtime/tests/test_triplex10.c) with one healthy lane diverging during re-entry. Check which source was selected and why.
 - **Safety review / 安全评审** — Pick one [open requirement](runtime/trace.csv) and identify a missing verification method, measurable boundary or independent observation. Preserve status until evidence has been independently reviewed.

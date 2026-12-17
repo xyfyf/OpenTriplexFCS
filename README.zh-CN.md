@@ -3,6 +3,7 @@
 <p align="center">
   <a href="README.md">English</a> · <b>简体中文</b> ｜
   <a href="docs/v012/Guide.zh-CN.md">快速开始</a> ·
+  <a href="simulation/README.zh-CN.md">仿真场景</a> ·
   <a href="docs/v012/Flow.zh-CN.svg">控制逻辑图</a> ·
   <a href="hardware/README.zh-CN.md">硬件设计</a> ·
   <a href="docs/v012/Results.zh-CN.md">验证结果</a> ·
@@ -13,7 +14,7 @@
 
 为什么需要三条通道？当一路指令异常时，另两路可能仍然给出一致的控制指令。如果三路的高度基准同时出现相同偏差，投票也可能选中错误结果。你可以在同一条仿真航线上重现这两类问题，检查系统在什么条件下能发现故障，什么时候会漏检。
 
-> **目前仅供离线仿真和工程研究。** 项目以适航标准为设计目标，尚未完成实板和实机验证，未获适航、商业装机或载人飞行批准。
+> **本项目在离线仿真环境中开发和验证。** 适航和实机装机证据保持开放。项目尚未取得适航、装机或载人飞行批准。
 
 ## 从一帧控制指令开始
 
@@ -30,6 +31,7 @@
 当前的主模型有六组可倾转推进器、机翼和四个舵面。运行一次标称任务，可以看到飞行器从悬停爬升，逐步把升力交给机翼，进入巡航，再回转、下降并保持低空悬停。仿真到此结束，尚未模拟接地。
 
 - **想先看结果**　阅读[42 个台架仿真工况](docs/v012/Results.zh-CN.md)和[倾转、共因失效研究记录](docs/v011/Review.zh-CN.md)。
+- **想组合故障**　用[公开场景入口](simulation/README.zh-CN.md)在 JSON 中声明事件和预期，运行后保存逐帧轨迹。
 - **使用 Windows**　按 [PowerShell 构建指南](docs/v012/Guide.zh-CN.md)编译，或构建[倾转离线实验室](tools/winlab11/README.zh-CN.md)。
 - **使用 Linux**　安装 Git、GCC、CMake 3.20+ 和 Ninja。运行以下命令，无需飞控板或商业系统开发包。
 

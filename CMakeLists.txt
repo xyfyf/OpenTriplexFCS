@@ -156,3 +156,5 @@ if(BUILD_TESTING)
 endif()
 
 add_subdirectory(hardware)
+add_executable(triplex_scenario simulation/scenario.c)
+target_link_libraries(triplex_scenario PRIVATE ot_bench)

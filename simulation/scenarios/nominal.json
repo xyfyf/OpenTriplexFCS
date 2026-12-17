@@ -1,0 +1,14 @@
+{
+  "schema": "opentriplex-scenario-1",
+  "id": "nominal",
+  "frames": 225,
+  "events": [],
+  "expect": {
+    "commits": 225,
+    "stage": "OK",
+    "flight": "OK",
+    "checkpoints": [
+      {"frame": 200, "equals": {"ready": 1023, "seen0": 7, "seen9": 7, "vote": 7}}
+    ]
+  }
+}

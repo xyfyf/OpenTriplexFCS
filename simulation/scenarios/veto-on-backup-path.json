@@ -1,0 +1,18 @@
+{
+  "schema": "opentriplex-scenario-1",
+  "id": "veto-on-backup-path",
+  "frames": 225,
+  "events": [
+    {"kind": "path-drop", "start": 199, "end": 202, "lanes": 7, "path": "a"},
+    {"kind": "monitor-veto", "start": 200, "end": 201, "lanes": 2}
+  ],
+  "expect": {
+    "commits": 225,
+    "stage": "OK",
+    "flight": "OK",
+    "checkpoints": [
+      {"frame": 199, "equals": {"vote": 7, "lost": 30}},
+      {"frame": 200, "equals": {"vote": 5, "permit_a": 5, "permit_b": 5, "seen9": 5, "ready": 1023, "lost": 20}}
+    ]
+  }
+}

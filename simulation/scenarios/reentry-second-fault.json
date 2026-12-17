@@ -1,0 +1,21 @@
+{
+  "schema": "opentriplex-scenario-1",
+  "id": "reentry-second-fault",
+  "frames": 240,
+  "events": [
+    {"kind": "imu-drop", "start": 200, "end": 201, "lanes": 2},
+    {"kind": "imu-drop", "start": 210, "end": 211, "lanes": 2}
+  ],
+  "expect": {
+    "commits": 240,
+    "stage": "OK",
+    "flight": "OK",
+    "checkpoints": [
+      {"frame": 199, "equals": {"vote": 7}},
+      {"frame": 200, "equals": {"vote": 5}},
+      {"frame": 220, "equals": {"vote": 5}},
+      {"frame": 229, "equals": {"vote": 5}},
+      {"frame": 230, "equals": {"vote": 7}}
+    ]
+  }
+}

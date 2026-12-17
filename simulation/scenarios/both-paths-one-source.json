@@ -1,0 +1,17 @@
+{
+  "schema": "opentriplex-scenario-1",
+  "id": "both-paths-one-source",
+  "frames": 225,
+  "events": [
+    {"kind": "path-drop", "start": 200, "end": 201, "lanes": 3, "path": "a"},
+    {"kind": "path-drop", "start": 200, "end": 201, "lanes": 3, "path": "b"}
+  ],
+  "expect": {
+    "commits": 200,
+    "stage": "NO_PAIR",
+    "flight": "DELIVERY",
+    "checkpoints": [
+      {"frame": 200, "equals": {"committed": 0, "no_pair": 1023, "ready": 0, "seen0": 4, "seen9": 4, "lost": 40}}
+    ]
+  }
+}

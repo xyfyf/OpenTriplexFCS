@@ -1,0 +1,18 @@
+{
+  "schema": "opentriplex-scenario-1",
+  "id": "combined-split",
+  "frames": 225,
+  "events": [
+    {"kind": "path-drop", "start": 198, "end": 208, "lanes": 7, "path": "a"},
+    {"kind": "receiver-cut", "start": 200, "end": 201, "lanes": 1, "path": "b", "receiver": 9}
+  ],
+  "expect": {
+    "commits": 200,
+    "stage": "SPLIT",
+    "flight": "DELIVERY",
+    "checkpoints": [
+      {"frame": 198, "equals": {"vote": 7, "lost": 30}},
+      {"frame": 200, "equals": {"committed": 0, "ready": 1023, "seen0": 7, "seen9": 6, "split": 512, "lost": 31}}
+    ]
+  }
+}

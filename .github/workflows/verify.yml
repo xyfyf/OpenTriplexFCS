@@ -74,6 +74,7 @@ jobs:
           python3 -B tools/winlab11/test_lab.py
           python3 -B runtime/avionics/test_project11.py
           python3 -B runtime/avionics/test_contracts11.py
+          python3 -B simulation/test_run.py
           test -z "$(git status --porcelain)"
   host:
     name: ${{ matrix.cc }} / ${{ matrix.mode }}
@@ -108,6 +109,8 @@ jobs:
           cmake -S . -B "$RUNNER_TEMP/host" -G Ninja -DCMAKE_BUILD_TYPE="$config"
           cmake --build "$RUNNER_TEMP/host" --parallel 3
           ctest --test-dir "$RUNNER_TEMP/host" -j 2 --output-on-failure
+      - name: Audit public multi-fault scenarios
+        run: python3 -B simulation/run.py --build "$RUNNER_TEMP/host" --out "$RUNNER_TEMP/scenarios"
       - name: Verify endpoint and partition behavior
         run: |
           python3 -B hardware/analysis/network.py --binary "$RUNNER_TEMP/host/triplex_wire"

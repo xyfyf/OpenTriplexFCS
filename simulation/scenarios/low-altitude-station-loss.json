@@ -1,0 +1,17 @@
+{
+  "schema": "opentriplex-scenario-1",
+  "id": "low-altitude-station-loss",
+  "frames": 1040,
+  "events": [
+    {"kind": "station-loss", "start": 1000, "end": 1040, "stations": 1}
+  ],
+  "expect": {
+    "commits": 1003,
+    "stage": "FLIGHT",
+    "flight": "NO_EXIT",
+    "checkpoints": [
+      {"frame": 999, "equals": {"committed": 1, "vote": 7}},
+      {"frame": 1003, "equals": {"committed": 0, "flight": "NO_EXIT"}}
+    ]
+  }
+}
