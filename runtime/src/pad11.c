@@ -111,7 +111,7 @@ unsigned z11_update(Z11Observer *s,unsigned k,const Z11Input *in,double primary)
         /* Both readings refer to the same earlier frame. Advance the
          * correction from capture to this frame, never to a future frame. */
         s->speed+=.16*innovation/.04;
-        s->position=s->predicted_m+.68*innovation+.005*Z11_DELAY*s->speed;
+        s->position=s->predicted_m+.68*innovation+.005*(double)Z11_DELAY*s->speed;
         s->pairs++;
     }
     if(!(fabs(s->position)<=2.&&fabs(s->speed)<=2.))return stop(s,Z11_BOUNDS);

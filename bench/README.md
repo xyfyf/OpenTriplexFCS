@@ -1,6 +1,6 @@
 # T6 V0.9 | Electric propulsion bench record checks
 
-[简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md) · [POSIX periodic messaging check](rtos/README.md)
 
 **Joint demonstration for test and commercial teams.** Before discussing whether a propulsion model represents a particular aircraft, check whether the manufacturer’s records cover the relevant temperatures, power conditions and winding configurations. This tool flags late data, missing conditions and repeated waveforms. It gives reviewers the original row number of the lowest thrust sample.
 
