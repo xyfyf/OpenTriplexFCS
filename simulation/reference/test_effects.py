@@ -61,13 +61,16 @@ class Effects(unittest.TestCase):
         ends = [[0, 0, 0, 3, 0, 0, 0, 0, 7, 1, 1, 1, 1,
                  self.hold[i] if i < 6 else 0., 0.] for i in range(10)]
         sample = {"frame": 0, "status": [5]*3, "height_source": [0]*3, "primary_down": [0.]*3,
+                  "inertial": [[0, 0.]]*3,
                   "nav_down": [[0., 0.]]*3, "wire": [""]*3, "allocation": [None]*3,
                   "command": self.hold, "plant": [1, 4, 0, *self.body], "end": ends, "pending": 0}
         raw = json.dumps(sample).encode("ascii") + b"\n"
         data = fx.report(case, BytesIO(raw))
         self.assertEqual((data["no_offers"], data["compared"]), (1, 0))
         self.assertTrue(all(v is None for v in data["peak_minima"].values()))
-        for damaged in (raw + raw, b"", raw[:40]):
+        no_evidence = dict(sample)
+        del no_evidence["inertial"]
+        for damaged in (raw + raw, b"", raw[:40], json.dumps(no_evidence).encode("ascii")):
             with self.assertRaises(ValueError):
                 fx.report(case, BytesIO(damaged))
 

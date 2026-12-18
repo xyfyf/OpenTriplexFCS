@@ -12,6 +12,14 @@ from audit import audit
 from profile13 import load, require
 
 HERE = Path(__file__).resolve().parent
+# The direct CLI starts in the distributed/ import directory. Do not leave a
+# new import search path behind for callers that embed the verifier.
+sys.path.insert(0, str(HERE.parent))
+try:
+    import records
+finally:
+    sys.path.pop(0)
+
 TOOLS = ("profile13.py", "execute.py", "ballot.py", "audit.py", "run.py")
 REFERENCE = HERE.parent / "reference"
 RECEIPT = "opentriplex-distributed-receipt-1"
@@ -82,9 +90,11 @@ def run(binary, base, raw, case, destination, replay):
     source, trace, report = (folder / s for s in ("scenario.json", "trace.jsonl", "receipt.json"))
     receipt = dict(base, id=name, scenario_sha256=digest(raw))
     if replay:
+        before = records.validate_case(folder)
         require(source.read_bytes() == raw, "scenario differs from selected input")
         result = review(folder, case, receipt, True)
         require(report.read_bytes() == encode(receipt), "receipt, simulation tools or binary mismatch")
+        require(before == records.validate_case(folder), "record changed during verification")
         return result
     folder.mkdir()
     source.write_bytes(raw)
@@ -123,7 +133,7 @@ def main():
     mode.add_argument("--verify", type=Path, help="recheck an existing run without launching the simulator")
     select = parser.add_mutually_exclusive_group()
     select.add_argument("--case", action="append", type=Path, help="repeat to select individual cases")
-    select.add_argument("--full", action="store_true", help="add both complete 138 s conversion missions")
+    select.add_argument("--full", action="store_true", help="add all three 138 s conversion missions")
     args = parser.parse_args()
     try:
         binary = args.build.resolve() / ("triplex_node.exe" if os.name == "nt" else "triplex_node")
@@ -139,8 +149,14 @@ def main():
         require(inputs and len({case["id"] for _, case in inputs}) == len(inputs), "missing or duplicate case")
         destination = args.verify or args.out
         if args.out:
+            require(not destination.resolve().is_relative_to(HERE.parents[1]),
+                    "keep generated records outside the repository")
             destination.mkdir(exist_ok=False, parents=True)
+        else:
+            ids = tuple(case["id"] for _, case in inputs)
+            before = records.validate_run(destination, ids)
         tools = {file: HERE / file for file in TOOLS}
+        tools["simulation/records.py"] = HERE.parent / "records.py"
         tools.update({f"reference/{f}": REFERENCE / f for f in ("check.py", "dynamics.py")})
         base = dict(schema=RECEIPT, layer="host-process-sil", engine_sha256=file_hash(binary),
                     tools_sha256={key: file_hash(path) for key, path in tools.items()})
@@ -166,6 +182,12 @@ def main():
     if not unmodified(binary, tools, base):
         print("Engine or verification scripts changed during the run", file=sys.stderr)
         return 1
+    if args.verify:
+        try:
+            require(before == records.validate_run(destination, ids), "record set changed")
+        except (OSError, ValueError):
+            print("Record set changed during verification", file=sys.stderr)
+            return 1
     return int(failures != 0)
 
 

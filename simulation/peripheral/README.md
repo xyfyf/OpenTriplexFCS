@@ -1,6 +1,6 @@
 # Virtual timer, DMA and watchdog
 
-[简体中文](README.zh-CN.md) · [Simulation overview](../README.md)
+[简体中文](README.zh-CN.md) · [IRQ, DMA and receiver feedback](IRQ.md) · [Simulation overview](../README.md)
 
 Run one freestanding C task on the big-endian Cortex-R5 instruction model in Unicorn.
 The task polls an invented memory-mapped device. A Python harness injects faults

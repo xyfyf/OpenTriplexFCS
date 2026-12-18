@@ -11,7 +11,9 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
+from simulation import records
 from simulation.viewer import build as viewer
+from simulation.viewer import contrast
 
 # Only these project scenarios have curated navigation and reading prompts.
 # Additional user cases continue to run in distributed/run.py independently.
@@ -33,6 +35,32 @@ SECTIONS = (
       ("common-bias", "三路共同偏差", "All lanes biased"),
       ("common-bias-reference", "启用高度参考", "Height reference enabled"),
       ("common-bias-tracker-lost", "高度参考先丢失", "Height reference lost first"))),
+    (("辅助参考漂移", "Drift in the reference sensors"),
+     ("辅助位置和垂速一起出错时，哪一帧错用了参考？",
+      "If both auxiliary measurements drift together, when does a lane select the wrong reference?"),
+     (("clean-inertial", "无故障对照", "Undisturbed control"),
+      ("reference-drift", "原位置检查", "Position check alone"),
+      ("reference-guarded", "增加垂速比较", "With rate comparison"),
+      ("reference-inertial", "增加惯性核对", "With inertial checks"))),
+    (("主估计漂移", "Drift in the primary estimate"),
+     ("第 219 帧检查替代来源。再看第 320 帧 P2 失去惯导样本会怎样。",
+      "Inspect the substitution at frame 219, then a missed P2 inertial sample at frame 320."),
+     (("primary-drift", "原位置检查", "Position check alone"),
+      ("primary-guarded", "仅按速差撤销参考", "Reference veto on rate disagreement"),
+      ("primary-inertial", "同时替代位置和垂速", "Substitute both position and rate"),
+      ("abrupt-then-gap-inertial", "切换后丢一次惯导样本", "Miss an IMU sample after switching"))),
+    (("相关误差与漏检", "Correlated errors and missed detection"),
+     ("比较两个时间窗的报警帧和末端高度。慢速偏差仍可能通过检查。",
+      "Compare alerts and final height across two time windows. Slow drift may escape detection."),
+     (("shared-inertial", "主辅同时突变", "Simultaneous primary and reference step"),
+      ("gradual-inertial", "同步渐变 · 100 ms", "Gradual drift · 100 ms"),
+      ("gradual-dual", "同步渐变 · 100 ms 和 1 s", "Gradual drift · 100 ms and 1 s"),
+      ("slow-inertial", "低速漂移漏检", "Undetected slow drift"))),
+    (("前后两次故障", "Successive faults"),
+     ("第 289 帧旧许可是否还在？对比第 629 帧和 15 秒时的高度。",
+      "Is the original permission still active at frame 289? Check frame 629 and height at 15 seconds."),
+     (("stepped-reference", "辅助参考分段漂移", "Stepped drift in the reference"),
+      ("successive-faults", "主故障恢复后辅助源漂移", "Reference drift after a primary fault"))),
     (("缺票后的恢复", "Recovery after a missed quorum"),
      ("检查 4 号站保持了几帧，比较重启和共同偏差的影响。",
       "Inspect holds at station 4. Compare a reboot with a shared bias."),
@@ -52,7 +80,8 @@ SECTIONS = (
      ("同一条 138 秒航线。对比前馈对爬升、倾转和下降的影响。",
       "Follow the same 138 s route. Compare climb, conversion and descent."),
      (("conversion", "标称任务", "Nominal mission"),
-      ("conversion-feedforward", "启用爬升前馈", "Climb feedforward enabled"))),
+      ("conversion-feedforward", "启用爬升前馈", "Climb feedforward enabled"),
+      ("conversion-monitor", "双窗监视无故障对照", "Nominal mission with both windows"))),
 )
 
 
@@ -91,6 +120,9 @@ def catalog(entries, full, language):
                  "of a run. Neither outcome establishes a safe landing.")
     language_link = tr('<a href="english.html" lang="en">English</a>',
                        '<a href="index.html" lang="zh-CN">简体中文</a>')
+    comparison = tr("同步对照两条轨迹", "Compare two runs in sync")
+    comparison_text = tr("九组高度与垂速实验。查看报警前后飞机实际高度有没有改变。",
+                         "Nine navigation comparisons. Check whether height changes after an alert.")
     units = tr(("个场景", "帧", "每帧"), ("cases", "frames", "per frame"))
     css = (HERE / "viewer" / "catalog.css").read_text(encoding="utf-8")
     return f"""<!doctype html>
@@ -106,6 +138,8 @@ def catalog(entries, full, language):
 <main><section><div><h1>{title}</h1><p>{info}</p></div>
 <aside><div><strong>{len(names)}</strong>{units[0]}</div><div><strong>{totals:,}</strong>{units[1]}</div>
 <div><strong>5 ms</strong>{units[2]}</div></aside></section><p class="note">{caution}</p>
+<a class="compare" href="compare.html#{language}"><strong>{comparison} →</strong>
+<span>{comparison_text}</span></a>
 <div class="grid">{''.join(blocks)}</div></main></body></html>
 """
 
@@ -113,17 +147,22 @@ def catalog(entries, full, language):
 def write_pages(run, output, full):
     output.mkdir(exist_ok=False)
     entries = {}
+    comparisons = {}
     for _, _, cases in selection(full):
         for name, _, _ in cases:
             folder = run / name
-            kind = "missions" if name in ("conversion", "conversion-feedforward") else "cases"
+            kind = "missions" if name.startswith("conversion") else "cases"
             raw = viewer.read(folder, "scenario.json", 131072)
             viewer.require(raw == (HERE / "distributed" / kind / (name + ".json")).read_bytes())
             data = viewer.extract(folder)
             viewer.require(data[0] == viewer.PUBLIC.index(name))
+            if name in contrast.CASES:
+                comparisons[name] = contrast.project(name, data)
             with (output / (name + ".html")).open("xb") as page:
                 page.write(viewer.render(data, "zh-CN").encode("utf-8"))
             entries[name] = viewer.TERMINALS[data[1]], len(data[2])
+    with (output / "compare.html").open("xb") as page:
+        page.write(contrast.render(comparisons).encode("utf-8"))
     for language, filename in (("en", "english.html"), ("zh-CN", "index.html")):
         with (output / filename).open("xb") as page:
             page.write(catalog(entries, full, language).encode("utf-8"))
@@ -137,8 +176,14 @@ def lab(output, build=None, zig=None, full=False, existing=None):
     output = output.resolve()
     if output.is_relative_to(ROOT) or output.exists():
         raise ValueError("use a new output directory outside the repository")
-    if existing and (not build or output.is_relative_to(existing.resolve())):
+    if existing and not build:
         raise ValueError("replay requires --build and a separate destination")
+    names = tuple(name for _, _, cases in selection(full) for name, _, _ in cases)
+    if existing:
+        # Inspect the original path before resolve() could hide links.
+        before = records.validate_run(existing, names)
+        if output.is_relative_to(existing.resolve()):
+            raise ValueError("keep reports outside the input directory")
     configure = build is None
     if not configure:
         build = build.resolve()
@@ -164,10 +209,22 @@ def lab(output, build=None, zig=None, full=False, existing=None):
     options = ["--full"] if full else []
     if not existing:
         command(*runner, "--out", run, *options)
+        before = records.validate_run(run, names)
     command(*runner, "--verify", run, *options)
+    if not existing:
+        # Only execute an engine already selected for a new simulation.
+        # Opening an existing run stays independent of executable code in it.
+        command(*python, HERE / "distributed" / "replay_lanes.py",
+                "--build", build, "--run", run, *options)
     command(*python, ROOT / "assurance" / "simulation" / "distributed.py", "--run", run, *options)
     command(*python, HERE / "reference" / "effects.py", "--review", run)
-    write_pages(run, output / "review", full)
+    # A failed check or a changed file must not leave an apparently
+    # complete review. This detects ordinary concurrent changes only.
+    viewer.require(before == records.validate_run(run, names))
+    pending = output / "pending-review"
+    write_pages(run, pending, full)
+    viewer.require(before == records.validate_run(run, names))
+    pending.rename(output / "review")
 
 
 def main():
@@ -177,7 +234,7 @@ def main():
     build.add_argument("--build", type=Path, help="reuse a CMake build containing triplex_node")
     build.add_argument("--zig", help="Zig executable for a fresh CMake build")
     parser.add_argument("--from-run", type=Path, help="verify existing data with --build and rebuild reports")
-    parser.add_argument("--full", action="store_true", help="include both complete conversions")
+    parser.add_argument("--full", action="store_true", help="include all three complete conversions")
     args = parser.parse_args()
     try:
         lab(args.out, args.build, args.zig, args.full, args.from_run)

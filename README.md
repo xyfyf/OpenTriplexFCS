@@ -22,13 +22,13 @@ At frame 200 of the [distributed simulation](simulation/distributed/README.md), 
 
 Run [this case](simulation/distributed/cases/station-split.json) locally. Inspect sources, votes, allocation residuals and aircraft response in the [offline viewer](simulation/viewer/README.md). [Recompute the moment from the assembled requests](simulation/reference/README.md) to see how much the choice matters.
 
-With Python 3.10+, CMake 3.20+, Ninja and a C11 compiler installed, run one command from the repository root. It builds the simulator, runs 17 cases and checks the results before writing a [bilingual lab](simulation/lab.py).
+With Python 3.10+, CMake 3.20+, Ninja and a C11 compiler installed, run one command from the repository root. It builds the simulator, runs 31 cases and checks the results before writing a [bilingual lab](simulation/lab.py).
 
 ```sh
 python3 -B simulation/lab.py --out ../triplex-lab
 ```
 
-Open `../triplex-lab/review/english.html`. Add `--full` for two 138 s missions. On Windows use `py -3` in place of `python3` and add `--zig zig` for a Zig installation on the command path. Choose a fresh output directory for each run.
+Open `../triplex-lab/review/english.html`. Select **Compare two runs in sync** to see nine pairs of navigation experiments. Add `--full` for three 138 s missions. On Windows use `py -3` in place of `python3` and add `--zig zig` for a Zig installation on the command path. Choose a fresh output directory for each run.
 
 ### Explore an existing bench replay
 
@@ -44,7 +44,8 @@ The reference aircraft has six tilting propulsors, a wing and four control surfa
 
 - **Explore the results** from [42 simulated bench scenarios](docs/v012/Results.md) and the [tilt and common-cause study](docs/v011/Review.md).
 - **Combine faults** with the [public scenario runner](simulation/README.md). Declare events and expectations in JSON and retain the frame-level trace.
-- **Study motion after a failure** with [nine post-refusal branches](simulation/continuation/README.md) and [paired feedforward trials at 13 loss times](simulation/sensitivity/README.md). None of those station-loss pairs maintain altitude.
+- **Investigate common drift** in the [height and vertical speed experiment](simulation/distributed/Height.md). At frame 282 the longer window detects an inconsistency. Both aircraft still follow the same path.
+- **Study motion after a failure** with [nine post-refusal branches](simulation/continuation/README.md) and [paired feedforward trials at 13 loss times](simulation/sensitivity/README.md). None of those station-loss pairs maintain altitude. Check the [remaining thrust and three-axis control reserve](simulation/authority/README.md) to see why a hover can become infeasible.
 - **On Windows** follow the [PowerShell guide](docs/v012/Guide.md) or build the [offline tilt lab](tools/winlab11/README.md).
 - **On Linux** install Git, GCC, CMake 3.20+, Ninja and Python 3.10+. No flight computer or commercial SDK is needed.
 
@@ -73,7 +74,7 @@ The nominal mission lasts 138 seconds. Compare `pitot_mps`, `tilt_deg` and `vote
 | Control and aircraft dynamics | The [control laws](runtime/src/tilt_law11.c) and [allocator](runtime/src/tilt_alloc11.c) command thrust, tilt and surface deflections. A [six-degree-of-freedom model](runtime/src/tilt_plant11.c) advances the aircraft and feeds the next sensor cycle. |
 | Computers and real-time software | The [computer architecture](docs/references/Architecture.md) examines power, clock, network and monitor independence. [VxWorks 653 and INTEGRITY-178 integration studies](runtime/avionics/README.md) test partition interfaces with host doubles. Neither commercial kernel has run. |
 | Bench hardware | [Four KiCad schematics, a sensor adapter PCB and parts lists](hardware/README.md) accompany the [supervision logic](hardware/logic/guard12.v) and [C model](hardware/logic/guard12.c). Electrical performance and channel independence still require hardware tests. |
-| Virtual processor | Check [startup, timer and watchdog behavior](simulation/peripheral/README.md) on a big-endian Cortex-R5 instruction model. Inspect [synthetic IRQ and DMA races](simulation/peripheral/IRQ.md) that let samples expire before publication. |
+| Virtual processor | Check [startup, timer and watchdog behavior](simulation/peripheral/README.md) on a big-endian Cortex-R5 instruction model. Inspect [synthetic IRQ and DMA races](simulation/peripheral/IRQ.md) that let samples expire before publication. Compare receiver readback with the actual outcome. |
 | Hazard analysis | The [scenario review](assurance/simulation/README.md) connects seven hazard hypotheses to requirements, counterexamples and open gates. Reproducing an expected failure can pass regression. |
 | System safety and verification | [Common-cause experiments](docs/v011/Review.md), [requirements traceability](runtime/TRACE.md) and the [hardware-in-the-loop test plan](assurance/Bench.md) connect failure hypotheses to evidence and open questions. |
 

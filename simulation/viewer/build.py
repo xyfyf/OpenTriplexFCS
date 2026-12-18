@@ -13,16 +13,24 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 if __package__:
+    from .. import records
     from ..distributed.profile13 import load, unique
 else:
-    sys.path.insert(0, str(HERE.parent / "distributed"))
-    from profile13 import load, unique
+    sys.path[:0] = [str(HERE.parent / "distributed"), str(HERE.parent)]
+    try:
+        import records
+        from profile13 import load, unique
+    finally:
+        del sys.path[:2]
 
 TERMINALS = ("HORIZON", "GROUND", "NUMERIC")
 EVENTS = ("different_view", "different_source", "off_vector", "held", "limits", "tracking_alert")
 DIAGNOSTICS = ("allocation_limited", "thrust_bound")
 RESIDUALS = ("peak_force_residual_n", "peak_moment_residual_nm")
 EXTRA = DIAGNOSTICS + RESIDUALS
+INERTIAL = ("primary_step", "doppler_step", "pair_used")
+VERTICAL = ("primary_step", "doppler_step", "reference", "pair_used", "unavailable", "measured",
+            "raw_error_m", "peak_down_error_m", "height_error_m")
 ANGLES = ("roll_rad", "pitch_rad", "tilt_rad")
 REAL = ("height_error_m", "height_m", "down_mps", *ANGLES, "peak_down_error_m", "raw_error_m")
 FIXED = ("frame", "sent", "paused", "reboot", "inhibited", "applied", *EVENTS,
@@ -33,7 +41,10 @@ PUBLIC = ("station-split", "isolated-view", "gap-strict", "gap-revalidate", "gap
           "gap-small-common-error", "receiver-drift", "sender-drift", "loss-during-climb",
           "conversion", "conversion-feedforward", "common-bias", "common-bias-reference",
           "common-bias-tracker-lost", "single-bias", "in-flight-copy", "late-task", "pause-reboot",
-          "loss-feedforward")
+          "loss-feedforward", "clean-inertial", "reference-drift", "reference-guarded",
+          "reference-inertial", "primary-drift", "primary-guarded", "primary-inertial",
+          "abrupt-then-gap-inertial", "shared-inertial", "gradual-inertial", "gradual-dual",
+          "slow-inertial", "conversion-monitor", "stepped-reference", "successive-faults")
 
 
 def require(condition):
@@ -42,6 +53,7 @@ def require(condition):
 
 
 def read(folder, name, limit):
+    records.validate_case(folder, (name,))
     with (folder / name).open("rb") as stream:
         data = stream.read(limit + 1)
     require(0 < len(data) <= limit)
@@ -108,6 +120,16 @@ def project(row, previous):
         else:
             require(force <= 150 and moment <= 150)
         display.extend((limited, bound, force, moment))
+    if "primary_step" in row:
+        m = row["measured"]
+        require(not (row["sent"] & ~m or row["reference"] & row["unavailable"]))
+        for key in (*INERTIAL, "reference"):
+            require(not row[key] & ~m)
+        require(not (row["pair_used"] & ~row["reference"] or
+                     row["doppler_step"] & ~row["unavailable"]))
+        for key, samples in (("raw_error_m", m), ("peak_down_error_m", row["sent"])):
+            require(row[key] >= 0. and (samples or row[key] == 0))
+        display.extend(row[key] for key in VERTICAL)
     return display
 
 
@@ -115,12 +137,18 @@ def summary(raw, case, observed):
     reader = csv.reader(io.StringIO(raw.decode("ascii"), newline=""), strict=True)
     fields = next(reader, [])
     columns = set(fields)
-    require(len(columns) == len(fields) and FIELDS <= columns <= FIELDS | {"measured"} | set(EXTRA))
+    require(len(columns) == len(fields) and
+            FIELDS <= columns <= FIELDS | {"measured"} | set(EXTRA) | set(INERTIAL))
     diagnostics = set(EXTRA) <= columns
     require(diagnostics or not columns.intersection(EXTRA))
+    vertical = set(INERTIAL) <= columns and "measured" in columns and diagnostics
+    require(vertical or not columns.intersection(INERTIAL))
     for section in ("first", "frames"):
         require(all((key in observed[section]) == diagnostics for key in DIAGNOSTICS))
+        require(all((key in observed[section]) == vertical for key in INERTIAL))
     events = EVENTS + DIAGNOSTICS if diagnostics else EVENTS
+    if vertical:
+        events += VERTICAL[:5]
     attempts = case["expect"]["attempts"]
     checkpoints = {c["frame"]: c["check"] for c in case["expect"]["checkpoints"]}
     frames = []
@@ -134,6 +162,9 @@ def summary(raw, case, observed):
         row = {key: (finite(value) if key in REAL or key in RESIDUALS else number(value))
                for key, value in zip(fields, values)}
         require(row["frame"] == k)
+        if vertical:
+            require(case["inertial_guard"] or not any(row[key] for key in INERTIAL))
+            require(case["height_check"] or not (row["reference"] or row["unavailable"]))
         for key, expected in checkpoints.pop(k, {}).items():
             if isinstance(expected, list):
                 require(expected[0] <= row[key] <= expected[1])
@@ -162,10 +193,24 @@ def summary(raw, case, observed):
     return frames
 
 
+def public_title(name, scenario):
+    # A custom run can choose a public ID. Only the reviewed scenario bytes
+    # qualify for a curated title, even with a self-consistent local receipt.
+    if name in PUBLIC:
+        group = "missions" if name.startswith("conversion") else "cases"
+        source = HERE.parent / "distributed" / group / (name + ".json")
+        if scenario == source.read_bytes():
+            return PUBLIC.index(name)
+    return -1
+
+
 def extract(folder):
+    files = ("scenario.json", "summary.csv", "receipt.json")
+    before = records.validate_case(folder, files)
     scenario = read(folder, "scenario.json", 131072)
     raw = read(folder, "summary.csv", 32 * 1024 * 1024)
     receipt = json.loads(read(folder, "receipt.json", 131072).decode("utf-8"), object_pairs_hook=unique)
+    require(before == records.validate_case(folder, files))
     require(receipt["schema"] == "opentriplex-distributed-receipt-1" and
             receipt["layer"] == "host-process-sil" and receipt["passed"] is True)
     require(receipt["scenario_sha256"] == hashlib.sha256(scenario).hexdigest() and
@@ -180,7 +225,7 @@ def extract(folder):
             case["expect"]["attempts"] == observed["attempts"] == reference["attempts"])
     require(type(reference["compared"]) is int and
             reference["compared"] == observed["attempts"] - int(observed["status"] == "NUMERIC"))
-    title = PUBLIC.index(case["id"]) if case["id"] in PUBLIC else -1
+    title = public_title(case["id"], scenario)
     return [title, TERMINALS.index(observed["status"]), summary(raw, case, observed)]
 
 

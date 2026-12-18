@@ -1,0 +1,23 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "shared-inertial",
+  "frames": 1000,
+  "height_check": true,
+  "rate_guard": true,
+  "inertial_guard": true,
+  "dual_window": true,
+  "events": [
+    {"kind": "primary-drift", "start": 200, "end": 1000, "lanes": 7, "mmps": 80},
+    {"kind": "tracker-drift", "start": 200, "end": 1000, "lanes": 7, "mmps": 80},
+    {"kind": "doppler-bias", "start": 200, "end": 1000, "lanes": 7, "mmps": 80}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 1000,
+    "checkpoints": [
+      {"frame": 199, "check": {"votes0": 7, "reference": 0, "unavailable": 0}},
+      {"frame": 202, "check": {"reference": 0, "unavailable": 7, "primary_step": 7, "doppler_step": 7}},
+      {"frame": 999, "check": {"reference": 0, "unavailable": 7, "height_m": [2.004,2.006], "votes0": 7}}
+    ]
+  }
+}

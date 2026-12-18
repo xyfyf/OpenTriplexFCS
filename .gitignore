@@ -138,6 +138,7 @@ triplex_scenario
 **/stderr.txt
 **/trace.csv
 **/trace.jsonl
+**/certificates.json
 !runtime/trace.csv
 !docs/v011/trace.csv
 bench_vxworks653

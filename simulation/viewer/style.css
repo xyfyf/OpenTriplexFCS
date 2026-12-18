@@ -62,6 +62,16 @@ h1{font-weight:700;font-size:clamp(24px,2vw,31px);letter-spacing:-.4px;line-heig
 #diagnostics .flagged p,#diagnostics .flagged button{color:var(--accent);font-weight:650}
 #diagnostics canvas{height:11px}
 #guide{font-size:12px;color:var(--muted)}
+.vertical{margin-bottom:16px}
+.vertical .section-head{padding-top:10px;padding-bottom:9px}
+#sources,.errors{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;padding:10px 18px}
+#sources button{padding:5px 8px;text-align:left;font-size:12px;line-height:1.45}
+#sources button.active{background:#fff3e5;border-color:#edbe96;color:var(--warn)}
+#sources span{display:block;font:600 13px/1.5 var(--mono)}
+#sources small{color:var(--muted);display:block;font-size:11px}
+.errors{grid-template-columns:repeat(3,1fr);font-size:13px;padding-top:0}
+.errors b{color:var(--teal);font:600 14px var(--mono);white-space:nowrap}
+.vertical p{font-size:12px;color:var(--muted);padding:0 18px 11px}
 .workspace{display:grid;grid-template-columns:minmax(540px,1.35fr) minmax(350px,1fr);gap:16px}
 .matrix,.charts{overflow:hidden}
 .section-head,figcaption,.axis{justify-content:space-between;gap:10px}
@@ -102,6 +112,10 @@ canvas{display:block;width:100%;height:79px;cursor:crosshair;touch-action:pan-y}
   #diagnostics>div{padding:6px 8px}
 }
 @media(max-width:790px){
+  #sources{grid-template-columns:repeat(2,minmax(0,1fr));padding:10px 12px}
+  .errors{grid-template-columns:1fr;padding:0 12px 8px}
+  .errors>span{display:flex;justify-content:space-between;align-items:center}
+  .vertical p{padding:0 12px 11px}
   #diagnostics{grid-template-columns:1fr;gap:6px}
   #diagnostics>div{padding:5px 10px}
   #diagnostics p{margin:1px 0}

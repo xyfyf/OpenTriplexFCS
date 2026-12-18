@@ -1,6 +1,6 @@
 # 虚拟定时器、DMA 与看门狗
 
-[English](README.md) · [仿真入口](../README.zh-CN.md)
+[English](README.md) · [IRQ、DMA 与接收端回读](IRQ.zh-CN.md) · [仿真入口](../README.zh-CN.md)
 
 在 Unicorn 的 Cortex-R5 大端指令模型中执行一个独立的 C 任务。任务轮询自定义的内存映射外设。
 Python 测试程序注入故障，检查任务是否发布 DMA 传入的样本值。全部场景共用同一个 ELF 镜像。

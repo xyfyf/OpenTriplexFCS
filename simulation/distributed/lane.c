@@ -66,25 +66,22 @@ static bool observe(D13Lane *lane, const D13Sample *sample, F11Sense *sense)
                                  nav->p, nav->v, nav->q, nav->omega);
     nav->p[0] += lane->local_n;
     nav->p[2] += sample->down_bias_m;
+    nav->v[2] += sample->down_rate_bias_mps;
     lane->primary_down = measured ? nav->p[2] : 0.;
     lane->height_source = D13_PRIMARY;
+    lane->quality = 0;
+    lane->accel = 0.;
     if (sample->flags & D13_CHECK_HEIGHT) {
         /* Two synthetic reference channels. A common tracker and rate
          * source remain a dependency. No reference may validate itself
          * after an in-flight reboot with an unknown integral origin. */
-        V11Pair pair = v11_instruments(tick, local.p[2], local.v[2]);
+        V11Pair pair = v11_instruments(tick, local.p[2] + sample->tracker_bias_m,
+                                      local.v[2] + sample->doppler_bias_mps);
         if (sample->flags & D13_NO_TRACKER) pair.local_down_m.valid = false;
-        double down[4] = {lane->primary_down}, rate[3] = {nav->v[2]};
-        if (lane->generation != 1 || v11_observe(&lane->vertical, tick, &pair) ||
-            v11_compare(&lane->vertical, down, rate, measured ? 1u : 0u)) {
-            lane->height_source = D13_UNAVAILABLE;
-        } else if (measured && (lane->vertical.latched & 1u) &&
-                   fabs(nav->v[2] - lane->vertical.last_rate) <= .10) {
-            nav->p[2] = pair.local_down_m.value;
-            lane->height_source = D13_REFERENCE;
-        } else if (lane->vertical.latched & 1u) {
-            lane->height_source = D13_UNAVAILABLE;
-        }
+        if (measured && (sample->flags & D13_INERTIAL_GUARD) &&
+            o11_down_accel(a, &lane->accel)) lane->quality = D13_ACCEL_VALID;
+        unsigned options = sample->flags & (D13_RATE_GUARD | D13_DUAL_WINDOW);
+        d13_height(lane, options, tick, measured, &pair, nav);
     }
     if (!measured) return false;
     sense->feedback = sample->stimulus.actual;
@@ -115,9 +112,15 @@ static bool observe(D13Lane *lane, const D13Sample *sample, F11Sense *sense)
 unsigned d13_tick(D13Lane *lane, const D13Sample *sample, N12Packet out[2])
 {
     if (!lane || !sample || !out || !lane->generation || lane->index >= N12_LANES ||
-        sample->frame >= M11_FRAMES || lane->next != sample->frame || sample->flags > 63u ||
-        ((sample->flags & D13_NO_TRACKER) && !(sample->flags & D13_CHECK_HEIGHT)) ||
+        sample->frame >= M11_FRAMES || lane->next != sample->frame || sample->flags > 511u ||
+        ((sample->flags & D13_DUAL_WINDOW) && !(sample->flags & D13_INERTIAL_GUARD)) ||
+        ((sample->flags & D13_INERTIAL_GUARD) && !(sample->flags & D13_RATE_GUARD)) ||
+        (!(sample->flags & D13_CHECK_HEIGHT) &&
+         ((sample->flags & (D13_NO_TRACKER | D13_RATE_GUARD)) ||
+          sample->tracker_bias_m != 0. || sample->doppler_bias_mps != 0.)) ||
         !valid(sample->pressure_pa, 0., 20000.) || !valid(sample->down_bias_m, -10., 10.) ||
+        !valid(sample->tracker_bias_m, -10., 10.) ||
+        !valid(sample->down_rate_bias_mps, -1., 1.) || !valid(sample->doppler_bias_mps, -1., 1.) ||
         !f11_bounds(&sample->stimulus.actual)) return D13_INVALID;
     F11Target target;
     if (!reference(lane, lane->next, &target)) return D13_INVALID;

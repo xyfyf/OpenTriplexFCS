@@ -146,6 +146,32 @@ class DistributedReview(unittest.TestCase):
         self.edit_frame(205, lambda item: item["nav_down"][0].__setitem__(0, 123.456))
         self.reject("height injection")
 
+    def test_inconsistent_inertial_evidence(self):
+        for name, frame, value in (("gradual-dual", 282, [13, 0.]), ("clean-inertial", 0, [0, 0.]),
+                                   ("shared-inertial", 205, [8, math.inf]),
+                                   ("primary-drift", 340, [8, 0.])):
+            self.load(name)
+            self.edit_frame(frame, lambda item: item["inertial"].__setitem__(0, value))
+            with self.subTest(name=name):
+                self.reject("inertial flags")
+
+    def test_reference_rate_as_reported(self):
+        def change(item):
+            raw = bytearray(base64.b64decode(item["wire"][1]))
+            for offset in (20 + 40, 292 + 40):
+                struct.pack_into(">d", raw, offset, .4)
+            item["wire"][1] = base64.b64encode(raw).decode()
+
+        self.load("primary-inertial")
+        self.edit_frame(223, change)
+        self.reject("vertical offer")
+
+    def test_disagreement_is_not_recovery(self):
+        records = deepcopy(self.results)
+        records["gradual-dual"]["trajectory"] = "0" * 64
+        with self.assertRaisesRegex(review.ReviewError, "drift blind spots"):
+            review.compare(records, self.options.full)
+
     def test_motion_limits_and_body_axes(self):
         plant = [0.] * 39
         plant[9] = 1.
@@ -214,6 +240,12 @@ class DistributedReview(unittest.TestCase):
             ("station-split", "frames", "off_vector", 0),
             ("gap-reboot", "frames", "revalidated", 1),
             ("common-bias-tracker-lost", "final", "height_m", 0.),
+            ("reference-drift", "frames", "reference", 0),
+            ("primary-inertial", "frames", "pair_used", 780),
+            ("gradual-dual", "frames", "unavailable", 0),
+            ("successive-faults", "frames", "pair_used", 71),
+            ("stepped-reference", "first", "unavailable", 630),
+            ("abrupt-then-gap-inertial", "final", "votes7", 7),
             ("receiver-drift", "first", "held", 212),
             ("loss-during-climb", "frames", "limits", 1),
             ("loss-feedforward", "first", "allocation_limited", None),

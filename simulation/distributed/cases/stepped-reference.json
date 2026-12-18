@@ -1,0 +1,34 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "stepped-reference",
+  "frames": 3000,
+  "height_check": true,
+  "rate_guard": true,
+  "inertial_guard": true,
+  "dual_window": true,
+  "events": [
+      {"kind": "tracker-drift", "start": 400, "end": 3000, "lanes": 7, "mmps": 39},
+      {"kind": "doppler-bias", "start": 400, "end": 3000, "lanes": 7, "mmps": 39},
+      {"kind": "tracker-drift", "start": 610, "end": 3000, "lanes": 7, "mmps": 39},
+      {"kind": "doppler-bias", "start": 610, "end": 3000, "lanes": 7, "mmps": 39},
+      {"kind": "tracker-drift", "start": 820, "end": 3000, "lanes": 7, "mmps": 39},
+      {"kind": "doppler-bias", "start": 820, "end": 3000, "lanes": 7, "mmps": 39},
+      {"kind": "tracker-drift", "start": 1030, "end": 3000, "lanes": 7, "mmps": 39},
+      {"kind": "doppler-bias", "start": 1030, "end": 3000, "lanes": 7, "mmps": 39},
+      {"kind": "tracker-drift", "start": 1240, "end": 3000, "lanes": 7, "mmps": 39},
+      {"kind": "doppler-bias", "start": 1240, "end": 3000, "lanes": 7, "mmps": 39}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 3000,
+    "checkpoints": [
+      {"frame": 199, "check": {"votes0": 7, "reference": 0, "unavailable": 0}},
+      {"frame": 219, "check": {"primary_step": 0, "pair_used": 0}},
+      {"frame": 288, "check": {"pair_used": 0, "unavailable": 0}},
+      {"frame": 289, "check": {"reference": 0, "pair_used": 0, "unavailable": 0}},
+      {"frame": 628, "check": {"doppler_step": 0, "pair_used": 0, "unavailable": 0}},
+      {"frame": 629, "check": {"doppler_step": 0, "pair_used": 0, "unavailable": 7}},
+      {"frame": 2999, "check": {"votes0": 7, "reference": 0, "unavailable": 7, "height_m": [12.106,12.109], "peak_down_error_m": [0,0.005]}}
+    ]
+  }
+}

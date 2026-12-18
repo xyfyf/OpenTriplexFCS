@@ -19,6 +19,11 @@ from audit import Observer
 from ballot import decode
 from profile13 import LANES, load, unique, require
 sys.path.pop(0)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+try:
+    from records import validate_case
+finally:
+    sys.path.pop(0)
 
 
 def step(start, request, failed):
@@ -76,6 +81,8 @@ def report(case, records):
 
 
 def review(folder):
+    files = ("scenario.json", "receipt.json", "trace.jsonl")
+    before = validate_case(folder, files)
     with (folder / "scenario.json").open("rb") as source:
         raw = source.read(131073)
     case = load(raw)
@@ -96,6 +103,7 @@ def review(folder):
     require((result["frames"], result["off_vector"], result["different_source"]) ==
             (fact["attempts"], fact["frames"]["off_vector"], fact["frames"]["different_source"]),
             "receipt count mismatch")
+    require(before == validate_case(folder, files), "record changed during review")
     return result
 
 

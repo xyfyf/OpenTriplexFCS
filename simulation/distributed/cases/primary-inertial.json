@@ -1,0 +1,24 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "primary-inertial",
+  "frames": 1000,
+  "height_check": true,
+  "rate_guard": true,
+  "inertial_guard": true,
+  "dual_window": true,
+  "events": [
+    {"kind": "primary-drift", "start": 200, "end": 1000, "lanes": 7, "mmps": 80}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 1000,
+    "checkpoints": [
+      {"frame": 199, "check": {"votes0": 7, "reference": 0, "unavailable": 0}},
+      {"frame": 201, "check": {"primary_step": 0}},
+      {"frame": 202, "check": {"primary_step": 7, "doppler_step": 0}},
+      {"frame": 218, "check": {"pair_used": 0}},
+      {"frame": 219, "check": {"reference": 7, "unavailable": 0, "pair_used": 7}},
+      {"frame": 999, "check": {"reference": 7, "unavailable": 0, "pair_used": 7, "height_m": [1.672,1.674]}}
+    ]
+  }
+}

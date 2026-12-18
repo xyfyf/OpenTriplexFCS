@@ -20,11 +20,13 @@ class Port(IntEnum):
     UNMASK_AT = 32
     CONSUME_AT = 36
     AT_SERVICE_ONLY = 40
+    SINK_REPORT = 44
 
 
 REQUEST = 23
 DEADLINE = 320
 MAX_AGE = 96
+MAX_READS = 8
 
 
 class ReplayError(ValueError):
@@ -50,6 +52,21 @@ class Faults:
     origin: int = 0
 
 
+@dataclass(frozen=True)
+class ReadbackFaults(Faults):
+    sink_guard: bool = True
+    report_delay: int | None = 0
+    report_override: int | None = None
+
+    def __post_init__(self):
+        check(self.sink_guard is True, "readback requires gated sink")
+        check(self.report_delay is None or
+              (type(self.report_delay) is int and self.report_delay >= 0), "invalid report delay")
+        check(self.report_override is None or
+              (type(self.report_override) is int and 0 <= self.report_override <= MASK
+               and self.report_delay is not None), "invalid report override")
+
+
 class InterruptDevice:
     def __init__(self, faults, buffer):
         self.faults = faults
@@ -60,6 +77,7 @@ class InterruptDevice:
         self.entries, self.acks, self.returns = [], [], []
         self.service = self.last_timer = self.first_unmasked = None
         self.cancelled = self.write_attempt = self.published = self.result = None
+        self.report_reads = []
 
     @property
     def timer(self):
@@ -94,6 +112,21 @@ class InterruptDevice:
 
     def read(self, offset, size):
         check(size == 4 and self.result is None, "invalid IRQ read")
+        if offset == Port.SINK_REPORT:
+            f = self.faults
+            check(isinstance(f, ReadbackFaults) and self.write_attempt is not None
+                  and not self.active and self.tick > self.write_attempt, "invalid report read")
+            if self.report_reads:
+                last = self.report_reads[-1]
+                check(len(self.report_reads) < MAX_READS and last["word"] == 0
+                      and last["tick"] < self.tick, "extra report read")
+            word = 0
+            if f.report_delay is not None and self.tick - self.write_attempt >= f.report_delay:
+                word = (f.sample_id << 16) | (1 if self.published is not None else 2)
+                if f.report_override is not None:
+                    word = f.report_override
+            self.report_reads.append(dict(tick=self.tick, word=word))
+            return word
         if offset == Port.TIMER:
             if self.active:
                 check(self.service is None, "duplicate mailbox transfer")
@@ -145,6 +178,37 @@ class InterruptDevice:
             raise ValueError("invalid IRQ write register or sequence")
 
 
+def evaluate_report(d, rejected):
+    """Audit the observed MMIO trace independently of the receiver's response code."""
+    f = d.faults
+    if d.write_attempt is None:
+        check(not d.report_reads, "report without write")
+        return dict(report_reads=[], task_report="not-requested", report_disagrees=False)
+    check(1 <= len(d.report_reads) <= MAX_READS, "report read count")
+    due = None if f.report_delay is None else d.write_attempt + f.report_delay
+    expected = REQUEST * 65536 + 1 + int(rejected)
+    if f.report_override is not None:
+        expected = f.report_override
+    previous, word = d.write_attempt, 0
+    for item in d.report_reads:
+        check(type(item) is dict and type(item.get("tick")) is int
+              and type(item.get("word")) is int, "invalid report trace")
+        tick = item["tick"]
+        check(word == 0 and previous < tick < d.tick, "report order")
+        word = item["word"]
+        check(word == (expected if due is not None and tick >= due else 0), "incorrect report word")
+        previous = tick
+    check(word or len(d.report_reads) == MAX_READS, "premature report timeout")
+    request, status = divmod(word, 65536)
+    want = 7
+    if request == REQUEST and status in (1, 2):
+        want = 4 + status
+    check(type(d.result) is int and d.result == want, "task report mismatch")
+    report = {5: "accepted", 6: "rejected", 7: "unknown"}[want]
+    return dict(report_reads=d.report_reads, task_report=report,
+                report_disagrees=(want == 5 and rejected) or (want == 6 and not rejected))
+
+
 def evaluate(device):
     """Compare executed firmware with an independent decision and ordering oracle."""
     d, f = device, device.faults
@@ -187,8 +251,11 @@ def evaluate(device):
             want = 4
         else:
             want = 2 if (service_age if f.at_service_only else decision_age) > MAX_AGE else 1
-    check(d.result == want and (d.write_attempt is not None) == (want == 1)
-          and (d.cancelled is not None) == (want == 3), "decision or publication mismatch")
+    readback = isinstance(f, ReadbackFaults)
+    if not readback or want != 1:
+        check(d.result == want, "decision mismatch")
+    check((d.write_attempt is not None) == (want == 1) and
+          (d.cancelled is not None) == (want == 3), "decision or publication mismatch")
     if d.cancelled is not None:
         check(d.last_timer < d.cancelled <= d.tick and
               (not d.returns or d.returns[-1] < d.cancelled), "early cancellation")
@@ -198,6 +265,7 @@ def evaluate(device):
               "publication outside completed transaction")
         rejected = f.sink_guard and ((d.write_attempt - d.complete + f.old_by) & MASK) > MAX_AGE
     check(d.published == (None if rejected else d.write_attempt), "sink disposition")
+    report = evaluate_report(d, rejected) if readback else {}
     outcome = {1: "published", 2: "stale", 3: "timeout", 4: "wrong-transfer"}[want]
     return {
         "outcome": "sink-rejected" if rejected else outcome, "task_result": d.result,
@@ -209,4 +277,5 @@ def evaluate(device):
         "elapsed": elapsed, "age_at_service": service_age, "age_at_decision": decision_age,
         "age_at_publication": age(d.published),
         "expired_at_publication": d.published is not None and age(d.published) > MAX_AGE,
+        **report,
     }

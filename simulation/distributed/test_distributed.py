@@ -16,7 +16,7 @@ import unittest
 from audit import altitude, audit
 from ballot import crc32c, pick
 from execute import simulate
-from profile13 import SCHEMA, load
+from profile13 import SCHEMA, Stimulus, load
 import run
 
 HERE = Path(__file__).resolve().parent
@@ -42,6 +42,23 @@ def records(case):
 
 def stream(rows):
     return (json.dumps(x).encode() + b"\n" for x in rows)
+
+
+def drift(kind, start, end, rate):
+    return dict(kind=kind, lanes=7, start=start, end=end, mmps=rate)
+
+
+def reference_ramps(end, *starts):
+    return [drift(kind, start, end, 39) for start in starts
+            for kind in ("tracker-drift", "doppler-bias")]
+
+
+def sequence(frames, events, points):
+    case = validated(dict(example(), frames=frames, events=events, rate_guard=True,
+                          inertial_guard=True, dual_window=True, expect=dict(
+                              status="HORIZON", attempts=frames,
+                              checkpoints=[dict(frame=k, check=p) for k, p in points.items()])))
+    return audit(case, stream(records(case)))
 
 
 class Format(unittest.TestCase):
@@ -85,6 +102,37 @@ class Format(unittest.TestCase):
         self.assertEqual(pick({(0, 2): 1., (1, 2): 2.}, 7), (5, 2, 2))
         self.assertEqual(pick({(0, 1): 3., (0, 2): 3., (1, 2): 1.}, 7), (7, 1, 3))
         self.assertEqual(pick({(0, 1): 1.}, 5), (0, 3, 0))
+
+    def test_height_mode_dependencies(self):
+        for changes in (dict(height_check=False, rate_guard=True), dict(inertial_guard=True),
+                        dict(dual_window=True, rate_guard=True), dict(rate_guard=1),
+                        dict(rate_guard=True, inertial_guard=1), dict(dual_window="false")):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                validated(dict(example(), **changes))
+        for kind in ("tracker-drop", "tracker-bias", "tracker-drift", "doppler-bias"):
+            event = dict(kind=kind, start=1, end=4, lanes=2)
+            if kind != "tracker-drop":
+                event["mm" if kind == "tracker-bias" else "mmps"] = 40
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                validated(dict(example(), events=[event], height_check=False))
+
+    def test_ramp_and_rate_envelopes(self):
+        p = dict(kind="primary-drift", lanes=2, start=10, end=20, mmps=1000)
+        tracker = dict(kind="tracker-drift", lanes=2, start=10, end=20, mmps=-1000)
+        speed = dict(tracker, kind="doppler-bias")
+        offset = dict(kind="tracker-bias", lanes=2, start=10, end=20, mm=-9955)
+        case = validated(dict(example(), events=[p, tracker, speed, offset]))
+        runner = Stimulus(case)
+        bias = [runner.frame(k)["bias"] for k in range(21)]
+        self.assertEqual(bias[10][1], (0., 1., -9.955, -1.))
+        self.assertEqual(bias[19][1], (.045, 1., -10., -1.))
+        self.assertEqual(bias[20], [(0.,)*4]*3)
+        self.assertTrue(all(rows[0] == rows[2] == (0.,)*4 for rows in bias))
+        for events in ([tracker, dict(offset, mm=-9956)], [speed, speed], [p, p],
+                       [dict(p, mmps=True)], [dict(p, mmps=-1001)],
+                       [p, dict(offset, kind="down-bias", mm=9956)]):
+            with self.subTest(events=events), self.assertRaises(ValueError):
+                validated(dict(example(), events=events))
 
 
 class Integration(unittest.TestCase):
@@ -180,6 +228,72 @@ class Integration(unittest.TestCase):
             dict(frame=21, check=dict(sent=7, revalidated=1023, held=0))]
         case = validated(case)
         audit(case, stream(records(case)))
+
+    def test_inertial_checks_and_silent_measurements(self):
+        sample = dict(kind="primary-drift", lanes=1, start=22, end=48, mmps=80)
+        case = validated(dict(example(), rate_guard=True, inertial_guard=True,
+                              events=[sample, dict(kind="monitor-veto", start=21, end=22, lanes=1)],
+                              expect=dict(status="HORIZON", attempts=48, checkpoints=[
+                                  dict(frame=24, check=dict(primary_step=1, pair_used=0, sent=6)),
+                                  dict(frame=41, check=dict(pair_used=1, reference=1, sent=6))])))
+        rows = records(case)
+        audit(case, stream(rows))
+        for value in ([12, 0.], [8, 35.], [False, 0.], [7, 0.], [8, float("nan")]):
+            altered = deepcopy(rows)
+            altered[24]["inertial"][0] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "frame 24"):
+                audit(case, stream(altered))
+
+    def test_old_long_window_cannot_renew_permission(self):
+        # The 1 s interval at 409 starts in the first primary fault.
+        # The short interval covers only the new reference drift.
+        events = [drift("primary-drift", 200, 250, 120), *reference_ramps(1000, 100, 390)]
+        result = sequence(1000, events, {
+            219: dict(pair_used=7), 288: dict(pair_used=7), 289: dict(pair_used=0),
+            409: dict(primary_step=7, doppler_step=0, pair_used=0, unavailable=7),
+            999: dict(votes0=7, unavailable=7, peak_down_error_m=[0, .005])})
+        self.assertEqual(result["frames"]["pair_used"], 70)
+        self.assertLess(result["peak_down_error_m"], .04)
+
+    def test_overlapping_faults_reverse_the_disagreement(self):
+        # The two sources never agree long enough to end the substitution.
+        # A reversal is observable even though the auxiliary jumps are small.
+        events = [drift("primary-drift", 200, 650, 80), *reference_ramps(1400, 350, 560, 770)]
+        result = sequence(1400, events, {
+            219: dict(pair_used=7), 668: dict(pair_used=7, peak_down_error_m=[.08, .09]),
+            669: dict(pair_used=0, unavailable=7), 1399: dict(unavailable=7, votes0=7)})
+        self.assertEqual(result["frames"]["doppler_step"], 0)
+        self.assertEqual(result["frames"]["pair_used"], 450)
+
+    def test_reversal_can_also_discard_a_healthy_reference(self):
+        # A second primary fault starts after 19 or 20 qualifying samples.
+        # The first run loses a healthy reference. Keep the adverse outcome.
+        first = drift("primary-drift", 200, 250, 80)
+        early = sequence(560, [first, drift("primary-drift", 289, 360, -80)], {
+            289: dict(pair_used=7), 307: dict(pair_used=7), 308: dict(unavailable=7),
+            559: dict(pair_used=0, unavailable=7)})
+        late = sequence(560, [first, drift("primary-drift", 290, 360, -80)], {
+            288: dict(pair_used=7), 289: dict(pair_used=0), 308: dict(pair_used=0),
+            309: dict(pair_used=7), 559: dict(unavailable=0)})
+        self.assertEqual(early["first"]["unavailable"], 308)
+        self.assertIsNone(late["first"]["unavailable"])
+
+    def test_long_fault_position_latch_and_new_permission(self):
+        events = [drift("primary-drift", 200, 640, 80), drift("primary-drift", 915, 1050, -80),
+                  dict(kind="down-bias", start=880, end=890, lanes=7, mm=200)]
+        result = sequence(1050, events, {
+            858: dict(pair_used=7), 859: dict(pair_used=0, reference=0, unavailable=0),
+            880: dict(unavailable=7, reference=0, peak_down_error_m=[.19, .21]),
+            933: dict(pair_used=0), 934: dict(pair_used=7)})
+        self.assertGreater(result["peak_down_error_m"], .20)
+
+    def test_tracker_bias_and_common_step(self):
+        case = example()
+        case["events"].append(dict(kind="tracker-bias", start=25, end=48, lanes=7, mm=500))
+        case["expect"]["checkpoints"] = [dict(frame=25, check=dict(
+            reference=0, unavailable=7, peak_down_error_m=[.48, .52], votes0=7))]
+        case = validated(case)
+        self.assertEqual(audit(case, stream(records(case)))["frames"]["unavailable"], 23)
 
     def test_record_mutations(self):
         case = self.case

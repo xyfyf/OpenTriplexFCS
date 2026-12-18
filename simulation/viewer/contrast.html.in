@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="opentriplex-output" content="local-comparison">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-@CSSHASH@'; script-src 'sha256-@JSHASH@'; connect-src 'none'">
+<title>OpenTriplexFCS</title>
+<style>@CSS@</style></head>
+<body>
+<header><div>
+  <strong><svg viewBox="0 0 34 30" aria-hidden="true"><path d="M2 25 16 3l15 22M9 25l7-11 8 11M2 25h29"/></svg>OpenTriplexFCS</strong>
+  <a id="home"></a>
+  <button id="lang" type="button"></button>
+</div></header>
+<main>
+  <div class="intro"><div><p id="kicker"></p><h1 id="heading"></h1></div>
+    <label><span id="experiment"></span><select id="pair"></select></label></div>
+  <p id="lesson"></p>
+  <section class="controls">
+    <button id="previous" type="button">−</button>
+    <label for="frame" id="frameLabel"></label>
+    <input id="frame" type="number" min="0" max="999" step="1">
+    <button id="next" type="button">+</button>
+    <input id="seek" type="range" min="0" max="999" step="1">
+    <output id="timing"></output>
+    <button id="focus" type="button"></button>
+  </section>
+  <div id="panels"></div>
+  <section class="plots">
+    <div class="headline"><h2 id="plotTitle"></h2><strong id="difference"></strong></div>
+    <div id="figures"></div>
+    <p id="interpret"></p>
+  </section>
+  <footer id="scope"></footer>
+</main>
+<noscript>请在本地启用 JavaScript。 Enable JavaScript for this offline review.</noscript>
+<script>@JS@</script>
+</body></html>

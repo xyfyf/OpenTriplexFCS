@@ -1,0 +1,82 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+:root{color-scheme:light;--ink:#10303e;--muted:#4c6571;--teal:#006f67;--line:#d2e0e4;--mono:Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#f2f6f7;font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{width:min(1160px,94%);margin:auto}
+header{background:var(--ink);color:#fff}
+header>div,header strong,.controls,.intro,.headline,article>div,figcaption{display:flex;align-items:center;gap:12px}
+header>div{min-height:58px}
+header strong{margin-right:auto;font-size:18px}
+header a,header button{font-size:14px;color:white}
+header a{color:#97eddd}
+header button{border-color:#537484;background:#284d5c}
+svg{width:28px;stroke:#64e3c1;stroke-linejoin:round;stroke-width:2.5;fill:none}
+h1,h2,p,figure,dl,dd{margin:0}
+h1{font-size:clamp(23px,2.1vw,31px);line-height:1.25}
+h2{font-size:18px}
+button,select,input{font:inherit;padding:5px 9px;border:1px solid #bdced6;background:#fff;border-radius:6px;color:inherit}
+button,select,[type=range],canvas{cursor:pointer}
+button:hover:not(:disabled),a:hover{color:#006457;background:#e7f9f6}
+button:disabled{color:#8da3aa;cursor:default}
+:focus-visible{outline:3px solid #4786e1;outline-offset:2px}
+.intro,.headline,article>div,figcaption{justify-content:space-between}
+.intro{margin:22px 0 13px;align-items:flex-end}
+#experiment,#kicker{font-size:13px;color:var(--muted);display:block;margin-bottom:4px}
+#kicker{color:var(--teal);font-weight:600}
+select{font-weight:600;width:min(350px,38vw);padding:7px}
+#lesson{padding:11px 15px;border-left:3px solid #007b75;background:#e0f2ef;font-size:14px;color:#19484e}
+.controls{margin:15px 0;gap:8px;flex-wrap:wrap}
+.controls button:not(#focus){width:34px;font-weight:600}
+#frame{width:84px;font:600 16px var(--mono);text-align:center}
+#seek{flex:1;accent-color:var(--teal);min-width:115px;padding:1px 0;margin:0 9px}
+#timing{font:600 15px var(--mono);margin-right:8px}
+#focus{font-size:13px;color:var(--teal);font-weight:600}
+#panels,#figures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+article,.plots{border:1px solid var(--line);border-radius:11px;background:white;min-width:0;overflow:hidden}
+article{border-top:4px solid var(--series)}
+article:first-child,figcaption b:first-of-type{--series:#006d67}
+article:last-child,figcaption b:last-of-type{--series:#9a430e}
+figcaption b{color:var(--series);font-family:var(--mono)}
+article>div,.headline{padding:12px 17px;border-bottom:1px solid var(--line);flex-wrap:wrap;gap:6px}
+article h2,article a{color:var(--series)}
+article a{font-size:13px;text-decoration:underline;text-underline-offset:3px}
+dl{display:grid;grid-template-columns:1fr auto;gap:5px 12px;font-size:14px;padding:11px 17px}
+dt{color:var(--muted)}
+dd{font:600 14px/1.6 var(--mono);text-align:right;align-self:center}
+dd.flag{background:#fff0df;color:#873f0b;border-radius:4px;padding:0 6px}
+.plots{margin-top:16px}
+.headline strong{font-size:14px;color:var(--teal);text-wrap:balance}
+#figures{padding:12px 16px 8px;gap:21px}
+figcaption{font-size:13px;font-weight:600;flex-wrap:wrap;gap:3px 10px}
+figcaption span{margin-right:auto}
+canvas{display:block;width:100%;height:165px;touch-action:pan-y}
+#interpret,footer{font-size:13px;color:var(--muted)}
+#interpret{padding:0 17px 13px}
+footer{padding:12px 1px 24px}
+@media(max-width:830px){
+  .intro{display:block;margin:16px 0 11px}
+  #experiment{margin-top:10px}
+  select{width:100%;font-size:14px}
+  #figures{grid-template-columns:1fr;gap:9px}
+  dd,dl{font-size:13px}
+  .controls{font-size:13px}
+  #seek{order:3;flex-basis:100%;margin:5px 0 0}
+  #timing{margin-left:auto}
+}
+@media(max-width:630px){
+  #panels{grid-template-columns:1fr;gap:10px}
+  header>div,header strong{gap:7px}
+  header strong{font-size:15px}
+  header a,header button{font-size:12px}
+  header button{padding:4px 6px}
+  svg{width:22px}
+  h2{font-size:16px}
+  .controls{gap:5px}
+  #frame{width:66px}
+  #focus{padding:5px}
+  #timing{font-size:13px;margin-right:0}
+  dl{gap:3px 8px;padding:7px 12px}
+  article>div,.headline{padding:9px 12px}
+  #lesson{font-size:13px}
+  #figures{padding:10px 12px}
+}

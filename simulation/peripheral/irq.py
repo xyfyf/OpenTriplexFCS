@@ -10,21 +10,23 @@ import subprocess
 import sys
 import tempfile
 
-from irq_model import DEADLINE, MAX_AGE, REQUEST, Faults, InterruptDevice, ReplayError, check, evaluate
+from irq_model import (DEADLINE, MAX_AGE, MAX_READS, REQUEST, Faults, InterruptDevice,
+                       ReadbackFaults, ReplayError, check, evaluate)
 from model import BASE, MASK
 from replay import FLAGS as POLL_FLAGS, HERE, RAM, REGION, ROM, digest, image, swap
 
 
 FLAGS = ["irq.c" if x == "startup.c" else x for x in POLL_FLAGS]
+READBACK_FLAGS = [*FLAGS, "-DSINK_READBACK=1"]
 SOURCES = ("irq.c", "virtual.ld", "irq_model.py", "irq.py", "replay.py", "model.py")
 IRQ, SVC, I_BIT = 0x12, 0x13, 0x80
 CAP = 2048
 
 
-def build(zig, folder):
+def build(zig, folder, flags=FLAGS):
     for name in ("irq.c", "virtual.ld"):
         shutil.copyfile(HERE / name, folder / name)
-    subprocess.run([zig, *FLAGS], cwd=folder, capture_output=True, check=True, timeout=120)
+    subprocess.run([zig, *flags], cwd=folder, capture_output=True, check=True, timeout=120)
     elf = folder / "task.elf"
     program = image(elf)
     code, sample = program
@@ -46,6 +48,7 @@ def boot(program, faults):
     cpu.mem_write(RAM, b"\xa5" * REGION)
     device = InterruptDevice(faults, sample)
     saved = None
+    read_failure = None
     registers = [getattr(arm, f"UC_ARM_REG_R{i}") for i in range(13)]
     registers.extend([arm.UC_ARM_REG_SP, arm.UC_ARM_REG_LR])
 
@@ -74,7 +77,15 @@ def boot(program, faults):
             core.emu_stop()
 
     def read(core, offset, size, context):
-        return swap(device.read(offset, size))
+        # Even after emu_stop, the native MMIO callback requires an integer.
+        # Propagating an exception here makes ctypes print host diagnostics.
+        nonlocal read_failure
+        try:
+            return swap(device.read(offset, size))
+        except Exception as error:
+            read_failure = error if isinstance(error, ReplayError) else ReplayError("IRQ read failed")
+            core.emu_stop()
+            return 0
 
     def write(core, offset, size, word, context):
         device.write(offset, size, swap(word))
@@ -86,6 +97,8 @@ def boot(program, faults):
     entry = ROM
     while device.result is None and device.tick < CAP:
         cpu.emu_start(entry, 0, count=CAP - device.tick)
+        if read_failure is not None:
+            raise read_failure
         if device.result is not None:
             break
         check(saved is not None and device.tick < CAP, "IRQ instruction cap")
@@ -169,14 +182,63 @@ def campaign(program):
     return records
 
 
+def readback_campaign(program):
+    records = []
+
+    def run(name, outcome, report, *, adverse=False, **options):
+        faults = ReadbackFaults(**options)
+        row = evaluate(boot(program, faults))
+        check(row["outcome"] == outcome and row["task_report"] == report and
+              row["report_disagrees"] == adverse and not row["expired_at_publication"],
+              name + " result")
+        records.append(dict(case=name, stimulus=asdict(faults), **row))
+        return row
+
+    plain = run("readback", "published", "accepted")
+    offset = MAX_AGE - plain["age_at_write"]
+    limit = run("write-limit", "published", "accepted", old_by=offset)
+    over = run("write-over", "sink-rejected", "rejected", old_by=offset + 1)
+    check(limit["age_at_write"] == MAX_AGE and over["age_at_write"] == MAX_AGE + 1,
+          "readback sink boundary")
+    run("decision-limit", "sink-rejected", "rejected", old_by=MAX_AGE - plain["age_at_decision"])
+    run("delayed-consumer", "sink-rejected", "rejected", consume_at=180, at_service_only=True)
+    run("timer-wrap", "sink-rejected", "rejected",
+        origin=MASK - over["dma_complete"], old_by=offset + 1)
+    run("stale", "stale", "not-requested", consume_at=180)
+    run("wrong-request", "wrong-transfer", "not-requested", sample_id=REQUEST - 1)
+    run("no-dma", "timeout", "not-requested", delay=None)
+
+    # Place the transition precisely on the last MMIO read, then one tick later.
+    absent = run("lost-accept", "published", "unknown", report_delay=None)
+    run("lost-reject", "sink-rejected", "unknown", report_delay=None, old_by=offset + 1)
+    budget = absent["report_reads"][-1]["tick"] - absent["write_attempt"]
+    for name, outcome, report, adjustment, delay in (
+            ("last-accept", "published", "accepted", 0, budget),
+            ("last-reject", "sink-rejected", "rejected", offset + 1, budget),
+            ("too-late", "published", "unknown", 0, budget + 1)):
+        row = run(name, outcome, report, old_by=adjustment, report_delay=delay)
+        check(len(row["report_reads"]) == MAX_READS and
+              row["report_reads"][-1]["tick"] == row["write_attempt"] + budget, "last read race")
+
+    # A nonzero stale or malformed response is terminal. A coherent lying
+    # response is deliberately indistinguishable to this ARM consumer.
+    run("old-success", "sink-rejected", "unknown", old_by=offset + 1,
+        report_override=((REQUEST - 1) << 16) | 1)
+    run("bad-status", "published", "unknown", report_override=(REQUEST << 16) | 0x101)
+    run("forged-success", "sink-rejected", "accepted", old_by=offset + 1,
+        report_override=(REQUEST << 16) | 1, adverse=True)
+    return records
+
+
 class Options(argparse.ArgumentParser):
     def error(self, message):
-        self.exit(2, "Use irq.py [--zig EXECUTABLE] [--out NEW_DIRECTORY]\n")
+        self.exit(2, "Use irq.py [--zig EXECUTABLE] [--readback] [--out NEW_DIRECTORY]\n")
 
 
 def main():
     parser = Options(prog="irq.py", description=__doc__)
     parser.add_argument("--zig", default="zig", help="Zig executable")
+    parser.add_argument("--readback", action="store_true", help="build the sink readback variant")
     parser.add_argument("--out", type=Path, help="new directory outside the checkout")
     options = parser.parse_args()
     try:
@@ -195,22 +257,28 @@ def main():
         hashes = {f: digest(HERE / f) for f in SOURCES}
         check(not Path(tempfile.gettempdir()).resolve().is_relative_to(HERE.parents[1]),
               "select a temporary directory outside this checkout")
+        flags = READBACK_FLAGS if options.readback else FLAGS
+        schema = ("opentriplex-synthetic-irq-readback-1" if options.readback
+                  else "opentriplex-synthetic-irq-1")
         with tempfile.TemporaryDirectory(prefix="synthetic-irq-") as temporary:
-            program, elf_hash = build(zig, Path(temporary))
-            records = campaign(program)
+            program, elf_hash = build(zig, Path(temporary), flags)
+            records = readback_campaign(program) if options.readback else campaign(program)
         check(all(digest(HERE / f) == value for f, value in hashes.items()), "sources changed during replay")
         if options.out:
-            receipt = dict(schema="opentriplex-synthetic-irq-1", layer="synthetic-instruction",
+            receipt = dict(schema=schema, layer="synthetic-instruction",
                            zig=version, unicorn=unicorn.__version__, pyelftools=elftools.__version__,
-                           flags=FLAGS, source_sha256=hashes, elf_sha256=elf_hash, records=records)
+                           flags=flags, source_sha256=hashes, elf_sha256=elf_hash, records=records)
             options.out.mkdir(parents=True, exist_ok=False)
             with (options.out / "receipt.json").open("x", encoding="utf-8", newline="\n") as out:
                 json.dump(receipt, out, indent=2, allow_nan=False)
                 out.write("\n")
         for row in records:
-            label = "ADVERSE" if row["expired_at_publication"] else "PASS"
+            label = "ADVERSE" if row["expired_at_publication"] or row.get("report_disagrees") else "PASS"
+            extra = ()
+            if options.readback:
+                extra = ("report", row["task_report"], "reads", len(row["report_reads"]))
             print(label, row["case"], row["outcome"], "IRQs", len(row["irq_enter"]),
-                  "ages", row["age_at_service"], row["age_at_decision"], row["age_at_write"])
+                  "ages", row["age_at_service"], row["age_at_decision"], row["age_at_write"], *extra)
         return 0
     except ImportError:
         print("IRQ replay requires Unicorn 2.1.4 and pyelftools 0.33.", file=sys.stderr)

@@ -1,0 +1,25 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "abrupt-then-gap-inertial",
+  "frames": 1000,
+  "height_check": true,
+  "rate_guard": true,
+  "inertial_guard": true,
+  "dual_window": true,
+  "events": [
+    {"kind": "primary-drift", "start": 200, "end": 1000, "lanes": 7, "mmps": 80},
+    {"kind": "imu-drop", "start": 320, "end": 321, "lanes": 2}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 1000,
+    "checkpoints": [
+      {"frame": 199, "check": {"votes0": 7, "reference": 0, "unavailable": 0}},
+      {"frame": 219, "check": {"reference": 7, "unavailable": 0, "pair_used": 7}},
+      {"frame": 320, "check": {"measured": 5, "reference": 5, "pair_used": 5, "unavailable": 2, "votes0": 5}},
+      {"frame": 340, "check": {"pair_used": 5, "unavailable": 2, "votes0": 7}},
+      {"frame": 691, "check": {"seen0": 7, "eligible0": 7, "votes0": 5, "blocked0": 2, "blocked9": 2}},
+      {"frame": 999, "check": {"reference": 5, "unavailable": 2, "eligible0": 5, "votes0": 5, "blocked9": 2}}
+    ]
+  }
+}

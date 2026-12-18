@@ -38,6 +38,16 @@
     </nav>
     <p id="guide"></p>
   </section>
+  <section class="panel vertical" id="vertical" hidden>
+    <div class="section-head"><h2 data-t="vertical"></h2><span data-t="reading"></span></div>
+    <div id="sources"></div>
+    <div class="errors">
+      <span><span data-t="rawError"></span> <b id="rawError"></b></span>
+      <span><span data-t="sentError"></span> <b id="sentError"></b></span>
+      <span><span data-t="pathError"></span> <b id="pathError"></b></span>
+    </div>
+    <p data-t="interpretation"></p>
+  </section>
   <div class="workspace">
     <section class="panel matrix">
       <div class="section-head"><h2 data-t="receivers"></h2><span id="applied"></span></div>

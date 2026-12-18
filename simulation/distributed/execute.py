@@ -12,12 +12,12 @@ from profile13 import ENDS, LANES, PERIOD, RELEASE, Stimulus, load, require
 
 HELLO = struct.Struct("=3I")
 PLANT = struct.Struct("=3I36d")
-LANE = struct.Struct("=3I11d272s272s")
+LANE = struct.Struct("=4I12d272s272s")
 END = struct.Struct("=13I2d")
 ACT = struct.Struct("=2I16d")
-SAMPLE = struct.Struct("=2Id")
+SAMPLE = struct.Struct("=2I4d")
 NODES = ("lane", "end", "plant")
-ABI = 0xD3020000
+ABI = 0xD3040000
 
 
 class Worker:
@@ -111,10 +111,13 @@ def simulate(binary, case):
                     # truth-based aircraft limits, other lanes or endpoint state.
                     flags = stim["flags"][i] | (8 if case.get("height_check") else 0)
                     flags |= 32 if case.get("climb_feedforward") else 0
-                    starts[i].send(SAMPLE.pack(k, flags, stim["bias"][i])
+                    flags |= 64 if case.get("rate_guard") else 0
+                    flags |= 128 if case.get("inertial_guard") else 0
+                    flags |= 256 if case.get("dual_window") else 0
+                    starts[i].send(SAMPLE.pack(k, flags, *stim["bias"][i])
                                    + state[HELLO.size:HELLO.size + 33 * 8])
             sent, statuses, sources, raw, filters = [], [], [], [], []
-            allocation = []
+            allocation, inertial = [], []
             for i in LANES:
                 if stim["paused"] & (1 << i):
                     statuses.append(5)
@@ -122,9 +125,12 @@ def simulate(binary, case):
                     raw.append(0.)
                     filters.append([0., 0.])
                     allocation.append(None)
+                    inertial.append([0, 0.])
                     sent.append(())
                 else:
-                    code, source, limited, down, p, v, *effort, a, b = LANE.unpack(starts[i].read(LANE))
+                    code, source, limited, quality, down, p, v, accel, *effort, a, b = LANE.unpack(
+                        starts[i].read(LANE))
+                    inertial.append([quality, accel])
                     allocation.append([limited, *effort] if code == 0 else None)
                     statuses.append(code)
                     sources.append(source)
@@ -145,7 +151,8 @@ def simulate(binary, case):
             yield {"frame": k, "status": statuses,
                    "height_source": sources, "primary_down": raw, "nav_down": filters,
                    "wire": [base64.b64encode(b"".join(pair)).decode("ascii") for pair in sent],
-                   "allocation": allocation, "end": replies, "command": command, "plant": result,
+                   "allocation": allocation, "inertial": inertial,
+                   "end": replies, "command": command, "plant": result,
                    "pending": sum(map(len, pending))}
             if result[1] != 1:
                 break

@@ -71,7 +71,7 @@ def path_rules(path, raw):
         yield "credential-file"
     if name.endswith(".log") and ARCHIVES.get(path) != sha256(raw).hexdigest():
         yield "raw-log"
-    if name in {"receipt.json", "stderr.txt", "trace.jsonl"} or (
+    if name in {"receipt.json", "stderr.txt", "trace.jsonl", "certificates.json"} or (
             name == "trace.csv" and (path not in REGISTERS or not raw.startswith(REGISTERS[path]))):
         yield "run-output"
 
@@ -97,6 +97,7 @@ COMPARISON = {"onset_frame", "onset_s", "delta_down_mps", "delta_crossing_s"} | 
     for metric in ("attempts", "crossing_s", "down_mps", "limits_frames",
                    "allocation_limited_frames", "thrust_bound_frames")}
 LAB_MARK = '<meta name="opentriplex-output" content="local-lab">'
+COMPARISON_MARK = '<meta name="opentriplex-output" content="local-comparison">'
 VIEWER_DATA = re.compile(r"const \[caseIndex, result, rows\] = JSON\.parse\('\[-?\d+,[012],\[\[")
 
 
@@ -105,6 +106,11 @@ def generated(body):
     # receipt. The viewer embeds a potentially large series deeper in its HTML.
     prefix = body[:131072].lstrip()
     if prefix.startswith("{"):
+        # Reserve certificates put the schema after the exact allocations.
+        # Search for the fixed markers without decoding an unbounded object.
+        if ('"opentriplex-static-reserve-1"' in body and '"cases"' in prefix
+                and '"thrust_N"' in prefix and '"inputs"' in body):
+            return "static-reserve"
         try:
             first, _ = json.JSONDecoder().raw_decode(prefix)
         except (ValueError, RecursionError):
@@ -115,23 +121,35 @@ def generated(body):
                 "command", "plant", "pending"} <= first.keys():
             return "distributed-trace"
         schema = first.get("schema")
+        if schema == "opentriplex-feedback-shadow-1" and "cases" in first:
+            return "feedback-study"
+        if (schema == "opentriplex-distributed-receipt-1" and first.get("layer") == "host-process-sil"
+                and {"scenario_sha256", "summary_sha256", "observed", "motion_reference", "passed"}
+                <= first.keys()):
+            return "simulation-receipt"
         if ({"engine_sha256", "scenario_sha256", "passed"} <= first.keys() and
                 ((schema == "opentriplex-distributed-receipt-1" and first.get("layer") == "host-process-sil")
                  or (first.get("trace_schema") == "opentriplex-receiver-trace-1"
                      and first.get("layer") == "host-sil"))):
             return "simulation-receipt"
-        if (schema in ("opentriplex-virtual-mmio-1", "opentriplex-synthetic-irq-1") and
+        if (schema in ("opentriplex-virtual-mmio-1", "opentriplex-synthetic-irq-1",
+                       "opentriplex-synthetic-irq-readback-1") and
                 first.get("layer") == "synthetic-instruction" and
                 {"source_sha256", "elf_sha256", "records"} <= first.keys()):
             return "simulation-receipt"
     elif prefix.lower().startswith(("<!doctype html", "<html")):
         if LAB_MARK in prefix:
             return "local-lab"
+        if COMPARISON_MARK in prefix and 'const cases = [[[' in body:
+            return "local-comparison"
         if ('data-t="viewer"' in prefix and "<title>OpenTriplexFCS</title>" in prefix
                 and VIEWER_DATA.search(body)):
             return "local-viewer"
     else:
         header = prefix[:4096].partition("\n")[0].rstrip("\r")
+        if (header == "rating_N,total,trim,axis,box"
+                or header.startswith("cg,x_m,y_m,lost,max_trim_N,max_axis_N,max_box_N,trim_rating_N,")):
+            return "static-reserve"
         if "off_vector" in header or "delta_crossing_s" in header:
             try:
                 fields = set(next(csv.reader([header], strict=True)))

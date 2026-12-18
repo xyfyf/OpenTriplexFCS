@@ -26,6 +26,7 @@ jobs:
           zig="$PYTHONPATH/ziglang/zig"
           python3 -B simulation/peripheral/replay.py --zig "$zig" --out "$RUNNER_TEMP/polling"
           python3 -B simulation/peripheral/irq.py --zig "$zig" --out "$RUNNER_TEMP/irq"
+          python3 -B simulation/peripheral/irq.py --zig "$zig" --readback --out "$RUNNER_TEMP/irq-readback"
           test -z "$(git status --porcelain)"
   circuits:
     name: Digital supervision and passive circuit checks
@@ -92,11 +93,16 @@ jobs:
           python3 -B runtime/avionics/test_project11.py
           python3 -B runtime/avionics/test_contracts11.py
           python3 -B simulation/test_run.py
+          python3 -B simulation/test_records.py
           python3 -B simulation/test_lab.py
           python3 -B tools/publication/check.py --tree HEAD
           python3 -B tools/publication/test_check.py
           python3 -B simulation/peripheral/test_model.py
           python3 -B simulation/peripheral/test_irq.py
+          python3 -B simulation/authority/run.py --out "$RUNNER_TEMP/reserve"
+          python3 -B simulation/authority/authority_check.py "$RUNNER_TEMP/reserve"
+          python3 -B -m unittest discover -s simulation/authority -v
+          python3 -B -m unittest discover -s simulation/feedback -v
           python3 -B -m unittest discover -s simulation/sensitivity -v
           python3 -B -m unittest discover -s simulation/reference -v
           python3 -B -m unittest discover -s simulation/viewer -v
@@ -151,10 +157,12 @@ jobs:
           flags=()
           if [ "$MODE" = Release ] && [ "$CC" = gcc ]; then flags+=(--full); fi
           python3 -B simulation/distributed/test_distributed.py --build "$b"
+          python3 -B simulation/distributed/test_replay_lanes.py --build "$b"
           python3 -B simulation/lab.py --build "$b" --out "$s" "${flags[@]}"
           python3 -B assurance/simulation/test_distributed.py --run "$s/records" "${flags[@]}"
+          python3 -B simulation/feedback/run.py --run "$s/records"
           python3 -B simulation/viewer/build.py "$s/records/loss-feedforward" --out "$RUNNER_TEMP/loss.html" --lang en
-          test -s "$s/review/index.html" && test -s "$s/review/english.html"
+          test -s "$s/review/index.html" && test -s "$s/review/english.html" && test -s "$s/review/compare.html"
       - name: Retain favorable and adverse station-loss onset comparisons
         if: matrix.cc == 'gcc' && matrix.mode == 'Release'
         run: |

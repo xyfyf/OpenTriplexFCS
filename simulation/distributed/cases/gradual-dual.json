@@ -1,0 +1,46 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "gradual-dual",
+  "frames": 1000,
+  "height_check": true,
+  "rate_guard": true,
+  "inertial_guard": true,
+  "dual_window": true,
+  "events": [
+    {"kind": "primary-drift", "start": 200, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "tracker-drift", "start": 200, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "doppler-bias", "start": 200, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "primary-drift", "start": 220, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "tracker-drift", "start": 220, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "doppler-bias", "start": 220, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "primary-drift", "start": 240, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "tracker-drift", "start": 240, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "doppler-bias", "start": 240, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "primary-drift", "start": 260, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "tracker-drift", "start": 260, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "doppler-bias", "start": 260, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "primary-drift", "start": 280, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "tracker-drift", "start": 280, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "doppler-bias", "start": 280, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "primary-drift", "start": 300, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "tracker-drift", "start": 300, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "doppler-bias", "start": 300, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "primary-drift", "start": 320, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "tracker-drift", "start": 320, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "doppler-bias", "start": 320, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "primary-drift", "start": 340, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "tracker-drift", "start": 340, "end": 1000, "lanes": 7, "mmps": 10},
+    {"kind": "doppler-bias", "start": 340, "end": 1000, "lanes": 7, "mmps": 10}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 1000,
+    "checkpoints": [
+      {"frame": 199, "check": {"votes0": 7, "reference": 0, "unavailable": 0}},
+      {"frame": 281, "check": {"unavailable": 0}},
+      {"frame": 282, "check": {"reference": 0, "unavailable": 7, "doppler_step": 7, "primary_step": 3}},
+      {"frame": 302, "check": {"reference": 0, "unavailable": 7, "doppler_step": 7, "primary_step": 7}},
+      {"frame": 999, "check": {"reference": 0, "unavailable": 7, "height_m": [1.975,1.976], "votes0": 7}}
+    ]
+  }
+}

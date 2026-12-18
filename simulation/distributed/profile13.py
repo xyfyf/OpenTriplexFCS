@@ -8,7 +8,9 @@ SCHEMA = "opentriplex-distributed-1"
 PERIOD, RELEASE = 5000, 3200
 LANES, ENDS = range(3), range(10)
 SIZES = {"imu-drop": "lanes", "monitor-veto": "lanes", "task-late": "lanes",
-         "tracker-drop": "lanes",
+         "tracker-drop": "lanes", "tracker-bias": "lanes mm",
+         "primary-drift": "lanes mmps", "tracker-drift": "lanes mmps",
+         "doppler-bias": "lanes mmps",
          "lane-pause": "lanes", "restart": "lanes", "station-loss": "stations",
          "path-drop": "lanes path", "receiver-cut": "lanes path receiver",
          "delay": "lanes path receiver extra_us", "down-bias": "lanes mm",
@@ -16,7 +18,8 @@ SIZES = {"imu-drop": "lanes", "monitor-veto": "lanes", "task-late": "lanes",
 FIXED = ("frame", "sent", "paused", "reboot", "inhibited", "applied", "held", "different_view",
          "different_source", "off_vector", "rejected", "late", "pending", "limits",
          "revalidated", "reference", "unavailable", "measured", "tracking_alert",
-         "allocation_limited", "thrust_bound", "peak_force_residual_n", "peak_moment_residual_nm",
+         "allocation_limited", "thrust_bound", "primary_step", "doppler_step", "pair_used",
+         "peak_force_residual_n", "peak_moment_residual_nm",
          "height_error_m", "height_m",
          "down_mps", "roll_rad", "pitch_rad", "tilt_rad", "peak_down_error_m", "raw_error_m")
 FIELDS = FIXED + tuple(f"{prefix}{i}" for prefix in ("seen", "eligible", "votes", "winner",
@@ -41,6 +44,31 @@ def check_int(value, low, high):
 
 def exact(obj, fields):
     require(type(obj) is dict and set(obj) == set(fields), "missing or unexpected field")
+
+
+def vertical_errors(signals, k):
+    """Return primary and auxiliary offset pairs in NED metres and m/s.
+    Work in integers until conversion. One frame at 1 mm/s spans 1/200 mm.
+    A ramp starts at zero and the entire error is removed at its end."""
+    p, v, z, w = 0, 0, 0, 0
+    for e in signals:
+        kind = e["kind"]
+        if kind == "down-bias":
+            p += 200 * e["mm"]
+        elif kind == "primary-drift":
+            p += (k - e["start"]) * e["mmps"]
+            v += e["mmps"]
+        elif kind == "tracker-bias":
+            z += 200 * e["mm"]
+        elif kind == "tracker-drift":
+            z += (k - e["start"]) * e["mmps"]
+        elif kind == "doppler-bias":
+            w += e["mmps"]
+    for distance in (p, z):
+        check_int(distance, -2000000, 2000000)
+    for rate in (v, w):
+        check_int(rate, -1000, 1000)
+    return p / 200000, v / 1000, z / 200000, w / 1000
 
 
 def validate_timeline(events, n):
@@ -70,7 +98,10 @@ def validate_timeline(events, n):
         for i in LANES:
             bit = 1 << i
             signals = [e for e in active if e.get("lanes", 0) & bit]
-            check_int(sum(e.get("mm", 0) for e in signals), -10000, 10000)
+            # Each offset is affine between event boundaries. Check both
+            # ends, including frames beyond an expected early termination.
+            vertical_errors(signals, start)
+            vertical_errors(signals, stop - 1)
             if (restart | (paused & ~waiting)) & bit:
                 tx[i] = 0
             if not waiting & bit:
@@ -85,12 +116,21 @@ def load(data):
     require(type(case) is dict, "expected JSON object")
     case.setdefault("gap_policy", "strict")
     case.setdefault("height_check", False)
+    case.setdefault("rate_guard", False)
+    case.setdefault("inertial_guard", False)
+    case.setdefault("dual_window", False)
     case.setdefault("climb_feedforward", False)
     exact(case, ("schema", "id", "frames", "events", "expect", "gap_policy",
-                 "height_check", "climb_feedforward"))
+                 "height_check", "climb_feedforward", "rate_guard", "inertial_guard", "dual_window"))
     require(type(case["climb_feedforward"]) is bool, "unknown climb profile")
     require(case["gap_policy"] in ("strict", "one-frame") and
             type(case["height_check"]) is bool, "unknown revalidation or height policy")
+    require(type(case["rate_guard"]) is bool and (not case["rate_guard"] or case["height_check"]),
+            "rate guard requires height checking")
+    require(type(case["inertial_guard"]) is bool and (not case["inertial_guard"] or case["rate_guard"]),
+            "inertial guard requires the rate guard")
+    require(type(case["dual_window"]) is bool and (not case["dual_window"] or case["inertial_guard"]),
+            "dual windows require the inertial guard")
     require(case["schema"] == SCHEMA, "unknown schema")
     name = case["id"]
     require(isinstance(name, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", name)
@@ -103,7 +143,8 @@ def load(data):
         require(isinstance(event, dict) and type(event.get("kind")) is str and
                 event["kind"] in SIZES, "unknown event kind")
         kind = event["kind"]
-        require(kind != "tracker-drop" or case["height_check"], "tracker not enabled")
+        if kind in ("tracker-drop", "tracker-bias", "tracker-drift", "doppler-bias"):
+            require(case["height_check"], "auxiliary reference not enabled")
         exact(event, ["kind", "start", "end", *SIZES[kind].split()])
         check_int(event["start"], 0, n - 1)
         check_int(event["end"], event["start"] + 1, n)
@@ -113,7 +154,7 @@ def load(data):
             require(event["path"] in ("a", "b"), "invalid path")
         for field, low, high in (("lanes", 1, 7), ("receiver", 0, 9), ("stations", 1, 63),
                                  ("extra_us", 1, 10000), ("mm", -10000, 10000),
-                                 ("ppm", -10000, 10000)):
+                                 ("ppm", -10000, 10000), ("mmps", -1000, 1000)):
             if field in event:
                 check_int(event[field], low, high)
     validate_timeline(events, n)
@@ -176,9 +217,7 @@ class Stimulus:
             flags.append(sum(1 << shift for shift, kind in enumerate(
                 ("imu-drop", "monitor-veto", "task-late")) if mask(kind) & bit)
                 | (16 if mask("tracker-drop") & bit else 0))
-            mm = sum(e["mm"] for e in active if e["kind"] == "down-bias" and e["lanes"] & bit)
-            check_int(mm, -10000, 10000)
-            bias.append(mm / 1000)
+            bias.append(vertical_errors((e for e in active if e.get("lanes", 0) & bit), k))
             tx.append(self.tx_ns[i] // 1000)
             if not paused & bit:
                 self.tx_ns[i] += 5 * sum(e["ppm"] for e in active

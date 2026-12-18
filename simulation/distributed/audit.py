@@ -3,6 +3,7 @@
 import csv
 import json
 import math
+from collections import deque
 from functools import reduce
 from operator import or_
 
@@ -11,7 +12,7 @@ from profile13 import ENDS, FIELDS, LANES, REAL, check_int, exact, require, uniq
 
 STATUS = {1: "RUNNING", 2: "GROUND", 3: "NUMERIC", 4: "HORIZON"}
 KEYS = ("frame", "status", "height_source", "primary_down", "nav_down", "wire",
-        "allocation", "end", "command", "plant", "pending")
+        "allocation", "inertial", "end", "command", "plant", "pending")
 
 
 def shape(values, n):
@@ -190,15 +191,143 @@ def plant_check(k, state, frames, previous):
     return STATUS[code]
 
 
+def vertical_instruments(k, active, down, speed, p, v):
+    """Reconstruct corruption and independent encoder quantization from
+    event starts and the last completed plant interval, outside the C code."""
+    def ticks(kind):
+        return sum((k - e["start"]) * e["mmps"] for e in active if e["kind"] == kind)
+
+    def total(kind, field):
+        return sum(e[field] for e in active if e["kind"] == kind)
+
+    def encode(value, scale):
+        return math.copysign(math.floor(abs(value) * scale + .5) / scale, value)
+
+    primary = p + (total("down-bias", "mm") * 200 + ticks("primary-drift")) / 200000
+    velocity = v + total("primary-drift", "mmps") / 1000
+    displacement = total("tracker-bias", "mm") * 200 + ticks("tracker-drift")
+    tracker = encode(down + displacement / 200000, 500)
+    doppler = encode(speed + total("doppler-bias", "mmps") / 1000, 10000)
+    return primary, velocity, tracker, doppler
+
+
+class VerticalCheck:
+    """One lane's reference eligibility and latched estimate divergence."""
+    def __init__(self, dual=False):
+        self.integral = self.last_rate = 0.
+        self.position_since = self.rate_since = None
+        self.unavailable = self.divergent = False
+        self.history = deque(maxlen=201 if dual else 21)
+        self.failures = {span: deque(maxlen=3) for span in ((20, 200) if dual else (20,))}
+        self.decision = None
+        self.agreement_since = None
+        self.reversal_since = self.direction = None
+        self.expired = False
+        self.veto = False
+        self.expected = 0
+
+    def increments(self, p, d, acceleration):
+        """Check chronological endpoint differences against accumulated
+        trapezoids rather than recomputing the circular buffer sums in C."""
+        if acceleration is None:
+            self.history.clear()
+            for errors in self.failures.values():
+                errors.clear()
+            return 0, 0
+        integrated = 0.
+        if self.history:
+            last = self.history[-1]
+            integrated = last[3] + (last[2] + acceleration) * .0025
+        self.history.append((p, d, acceleration, integrated))
+        detected = recent = 0
+        for span, errors in self.failures.items():
+            if len(self.history) <= span:
+                continue
+            origin = self.history[-1-span]
+            difference = integrated - origin[3]
+            errors.append(mask(i for i, speed in enumerate((p, d))
+                               if abs(speed - origin[i] - difference) > .045))
+            if len(errors) == 3:
+                detected |= errors[0] & errors[1] & errors[2]
+                if span == 20:
+                    recent = errors[0] & errors[1] & errors[2]
+        return detected, recent
+
+    def select(self, k, lost, measured, guard, position, velocity, tracker, doppler, accel):
+        self.expected = 8 if accel is not None else 0
+        if self.unavailable or lost:
+            self.unavailable = True
+            return 2
+        if k:
+            self.integral += .0025 * (doppler + self.last_rate)
+        if (abs(tracker) > 250. or abs(doppler) > 15. or
+                (k and abs(doppler - self.last_rate) > .03 + 35. * .005) or
+                abs(tracker - self.integral) > .085):
+            self.unavailable = True
+            return 2
+        self.last_rate = doppler
+        velocity_error = abs(velocity - doppler)
+        error = abs(position - self.integral)
+        if measured and error > .06:
+            if self.position_since is None:
+                self.position_since = k
+            diverging = error > .15 or k - self.position_since >= 9
+        else:
+            self.position_since = None
+            diverging = False
+        self.divergent |= diverging
+        if guard:
+            evidence, recent = self.increments(velocity, doppler, accel)
+            self.expected |= evidence
+            if evidence & 2 or (self.decision == 1 and accel is None):
+                self.veto = True
+            if self.decision is None:
+                if measured and velocity_error > .05:
+                    if self.rate_since is None:
+                        self.rate_since = k
+                    if k - self.rate_since >= 19:
+                        self.decision = recent
+                        self.direction = math.copysign(1., velocity - doppler)
+                        self.veto |= recent != 1
+                else:
+                    self.rate_since = None
+            if self.veto:
+                return 2
+            if self.decision == 1:
+                if measured and self.direction * (velocity - doppler) < -.05:
+                    if self.reversal_since is None:
+                        self.reversal_since = k
+                    if k - self.reversal_since >= 19:
+                        self.veto = True
+                        return 2
+                else:
+                    self.reversal_since = None
+                if (measured and not evidence and velocity_error <= .05 and
+                        max(error, abs(position - tracker)) <= .06):
+                    if self.agreement_since is None:
+                        self.agreement_since = k
+                else:
+                    self.agreement_since = None
+                if self.agreement_since is None or k - self.agreement_since < 19:
+                    self.expected |= 4
+                    return 1
+                self.expired = True
+                self.agreement_since = self.rate_since = self.decision = None
+            if self.expired:
+                return 2 if diverging else 0
+        if self.divergent:
+            return 1 if measured and velocity_error <= .10 else 2
+        return 0
+
+
 class Observer:
     def __init__(self, case):
         self.network = Network(case["events"])
         self.ends = [Witness(i, case.get("gap_policy") == "one-frame") for i in ENDS]
         self.height_check = case.get("height_check", False)
-        self.reference_lost = 0
-        self.integral = self.last_rate = 0.
-        self.since = [None] * 3
-        self.divergence = 0
+        self.rate_guard = case.get("rate_guard", False)
+        self.inertial_guard = case.get("inertial_guard", False)
+        self.checks = [VerticalCheck(case.get("dual_window", False)) for _ in LANES]
         self.prior = None
         self.frames = case["frames"]
         self.status = "RUNNING"
@@ -208,58 +337,39 @@ class Observer:
         shape(sources, 3)
         shape(raw, 3)
         shape(nav, 3)
+        shape(item["inertial"], 3)
         finite(raw)
         down = self.prior[5] if self.prior else 0.
         speed = self.prior[8] if self.prior else 0.
-        reference = math.copysign(math.floor(abs(down) * 500. + .5) / 500., down)
-        rate = math.copysign(math.floor(abs(speed) * 10000. + .5) / 10000., speed)
-        if k:
-            self.integral += .0025 * (rate + self.last_rate)
-        if (abs(reference) > 250. or abs(rate) > 15. or
-                (k and abs(rate - self.last_rate) > .03 + 35. * .005) or
-                abs(reference - self.integral) > .085):
-            self.reference_lost = 7
-        self.last_rate = rate
-        offsets = [0, 0, 0]
-        for event in self.network.events:
-            if not event["start"] <= k < event["end"]:
-                continue
-            if event["kind"] == "tracker-drop":
-                self.reference_lost |= event["lanes"]
-            if event["kind"] == "down-bias":
-                for i in LANES:
-                    if event["lanes"] & (1 << i):
-                        offsets[i] += event["mm"]
-        self.reference_lost |= reset
+        active = [e for e in self.network.events if e["start"] <= k < e["end"]]
         measured = mask(i for i in LANES if item["status"][i] in (0, 2, 3))
         for i in LANES:
             bit = 1 << i
             shape(nav[i], 2)
             finite(nav[i])
-            p, v = nav[i]
+            local = [e for e in active if e.get("lanes", 0) & bit]
+            primary, v, reference, rate = vertical_instruments(k, local, down, speed, *nav[i])
             if measured & bit:
-                require(raw[i] == p + offsets[i] / 1000., "primary altitude injection mismatch")
+                require(raw[i] == primary, "primary altitude injection mismatch")
             else:
-                require(p == v == raw[i] == 0., "invalid sample reported as measured")
+                require(nav[i][0] == nav[i][1] == raw[i] == 0., "invalid sample reported as measured")
             check_int(sources[i], 0, 2)
+            shape(item["inertial"][i], 2)
+            quality, accel = item["inertial"][i]
+            check_int(quality, 0, 15)
+            finite([accel])
+            require(((self.inertial_guard and (measured & bit) and abs(accel) < 35.)
+                     if quality & 8 else quality == accel == 0), "bad local acceleration")
             source = 0
             if self.height_check and item["status"][i] != 5:
-                error = abs(raw[i] - self.integral)
-                if measured & bit and error > .06:
-                    if self.since[i] is None:
-                        self.since[i] = k
-                    if error > .15 or k - self.since[i] >= 9:
-                        self.divergence |= bit
-                else:
-                    self.since[i] = None
-                if self.reference_lost & bit:
-                    source = 2
-                elif self.divergence & bit:
-                    source = 1 if measured & bit and abs(v - rate) <= .10 else 2
+                lost = (reset & bit) or any(e["kind"] == "tracker-drop" for e in local)
+                source = self.checks[i].select(k, lost, measured & bit, self.rate_guard,
+                                               raw[i], v, reference, rate, accel if quality & 8 else None)
+                require(quality == self.checks[i].expected, "inertial evidence mismatch")
             require(sources[i] == source, "height monitor disposition mismatch")
             if i in offers:
                 want = reference if source == 1 else raw[i]
-                require((offers[i][2], offers[i][5]) == (want, v),
+                require((offers[i][2], offers[i][5]) == (want, rate if quality & 4 else v),
                         "packet differs from chosen vertical instruments")
         return max((abs(raw[i] - down) for i in LANES if measured & (1 << i)), default=0.), measured
 
@@ -319,6 +429,9 @@ class Observer:
                     tilt_rad=sum(state[25:31])/6., peak_down_error_m=error, raw_error_m=raw_error,
                     measured=measured, height_error_m=height_error, tracking_alert=int(abs(height_error) > .2),
                     revalidated=mask(i for i in ENDS if self.ends[i].revalidated),
+                    primary_step=mask(i for i in LANES if item["inertial"][i][0] & 1),
+                    doppler_step=mask(i for i in LANES if item["inertial"][i][0] & 2),
+                    pair_used=mask(i for i in LANES if item["inertial"][i][0] & 4),
                     reference=mask(i for i in LANES if item["height_source"][i] == 1),
                     unavailable=mask(i for i in LANES if item["height_source"][i] == 2))
 
@@ -329,7 +442,8 @@ def audit(case, stream, output=None):
     witness = Observer(case)
     counts = dict.fromkeys(("held", "different_view", "different_source", "off_vector", "limits",
                             "revalidated", "reference", "unavailable", "tracking_alert",
-                            "allocation_limited", "thrust_bound"), 0)
+                            "allocation_limited", "thrust_bound", "primary_step", "doppler_step",
+                            "pair_used"), 0)
     first = dict.fromkeys(counts)
     longest = attempts = late = 0
     peak = height_error = step_change = 0.

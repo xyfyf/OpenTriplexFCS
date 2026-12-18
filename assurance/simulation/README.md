@@ -20,18 +20,21 @@ python -B assurance/simulation/cutsets.py
 
 The read-only [checker](verify.py) runs independently of the scenario runner and never executes the arguments in a receipt. Expect **2,093 commits in 2,096 attempted frames**. The three refusals must remain visible. A pass means that the host results were reproduced. All 53 requirements and 12 gates stay `OPEN`. All 13 physical trials stay `NOT_RUN`. This analysis assigns no failure probabilities, severities, assurance levels, compliance findings or release authority.
 
-## Nineteen comparisons with local decisions
+## 34 comparisons with local decisions
 
 ```sh
 cmake --build ../ot-sim --target triplex_node
 python -B simulation/distributed/run.py --build ../ot-sim --out ../ot-local --full
 python -B simulation/distributed/run.py --build ../ot-sim --verify ../ot-local --full
+python -B simulation/distributed/replay_lanes.py --build ../ot-sim --run ../ot-local --full
+python -B simulation/feedback/run.py --run ../ot-local
+python -B simulation/authority/run.py
 python -B assurance/simulation/distributed.py --run ../ot-local --full
 python -B assurance/simulation/test_distributed.py --run ../ot-local --full
 python -B simulation/reference/effects.py --review ../ot-local
 ```
 
-Omit every `--full` for the 17 short cases. The [review catalog](distributed.csv) lists input hashes, hazard IDs, terminal outcomes and frame counts. New cases can first run in [distributed simulation](../../simulation/distributed/README.md) before separate review for inclusion. The [independent checker](distributed.py) inspects raw traces, 101 summary columns, tool hashes, receipts and contrasts across 63,798 frames. It requires a consistent engine hash within the batch. Run `--verify` above to check the actual binary, CRC, clocks, allocation arithmetic and integration. See [mutation and boundary tests](test_distributed.py).
+Omit every `--full` for the 31 short cases. The [review catalog](distributed.csv) lists input hashes, hazard IDs, terminal outcomes and frame counts. New cases can first run in [distributed simulation](../../simulation/distributed/README.md) before separate review for inclusion. The [independent checker](distributed.py) inspects raw traces, 104 summary columns, tool hashes, receipts and contrasts across 109,398 frames. It requires a consistent engine hash within the batch. Run `--verify` above to check the actual binary, CRC, clocks, allocation arithmetic and integration. [Lane replay](../../simulation/distributed/replay_lanes.py) executes only the original trusted local build to compare silent lanes, raw estimates and wire bytes. It shares the C code and cannot establish algorithm correctness. See [mutation and boundary tests](test_distributed.py).
 
 | Hazard | Observation | Remaining question |
 |---|---|---|
@@ -40,6 +43,12 @@ Omit every `--full` for the 17 short cases. The [review catalog](distributed.csv
 | F03 Navigation | A 0.5 m common bias can win all votes. Reference aiding reduces the effect. Losing the tracker first restores the erroneous climb. | Independence of estimate, reference and truth, detection and recovery when the aids are wrong too. |
 | F04 Delivery | [One-step moment comparisons](../../simulation/reference/README.md) show a peak difference near 5.165 N·m for divergent station selection. A 600-frame local hold reaches 120.795 N·m of one-step difference. | No hold expiry is defined. Fast recovery cannot diagnose the missed quorum. See also [post-refusal motion](../../simulation/continuation/README.md). |
 | F05 Dependencies | Receiver drift and common tracker loss illustrate reliance on shared services. | These are synthetic proxies. Power, wiring and physical isolation remain open. |
+
+Three further checks separate the observations that drive a design decision.
+
+- **F01 and F02**. The [static reserve study](../../simulation/authority/README.md) has an example where all six signed single-axis demands are feasible at 2,000 kg and one combined demand falls short by 34.996429 N. The [readback study](../../simulation/feedback/README.md) shows how pairing an old measurement with the newest local proposal produces false station alarms. Aligned timestamps help only if their timing is trustworthy. The offline detector has no control authority.
+- **F03 and F05**. In the [vertical drift cases](../../simulation/distributed/Height.md), a one-second window detects a mismatch while all 16 requested values and 36 plant values remain identical to the short-window run. Check a missed slow drift, a healthy reference rejected by the rate rule and a second fault after a previous substitution expires. A lower peak trajectory error can coexist with a worse estimate.
+- **F04**. After a missed IMU sample at frame 320, P2 rejoins the vote at frame 340 without the auxiliary source. At frame 691 all ten receivers exclude it again. Re-entry cannot establish lasting agreement.
 
 F06 configuration and F07 crew response have no new closed-loop evidence. The [interrupt expiry experiment](../../simulation/peripheral/IRQ.md) runs separately. A task requesting a write, the sink accepting it and the actuator responding are three distinct observations. Evidence for one does not establish the others.
 

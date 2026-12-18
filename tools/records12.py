@@ -32,8 +32,10 @@ def links(path):
 def documents():
     for name in ("README", "hardware/README", "docs/v012/Guide", "docs/v012/Results",
                  "docs/v012/Assurance", "docs/references/Simulation-Ecosystem",
-                 "simulation/README", "simulation/continuation/README", "simulation/distributed/README",
-                 "simulation/reference/README", "simulation/sensitivity/README", "simulation/viewer/README",
+                 "simulation/README", "simulation/authority/README", "simulation/continuation/README",
+                 "simulation/distributed/README", "simulation/distributed/Height",
+                 "simulation/feedback/README", "simulation/reference/README", "simulation/sensitivity/README",
+                 "simulation/viewer/README",
                  "simulation/peripheral/README", "simulation/peripheral/IRQ", "assurance/simulation/README",
                  "tools/publication/README"):
         first, second = (links(ROOT / (name + suffix)) for suffix in (".md", ".zh-CN.md"))

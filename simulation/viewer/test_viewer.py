@@ -5,6 +5,7 @@ import csv
 from hashlib import sha256
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -59,6 +60,8 @@ class Viewer(unittest.TestCase):
         writer.writerows(self.rows)
         summary = output.getvalue().encode("ascii")
         events = build.EVENTS + tuple(k for k in build.DIAGNOSTICS if k in self.fields)
+        if set(build.INERTIAL) <= set(self.fields):
+            events += build.VERTICAL[:5]
         first = dict.fromkeys(events)
         counts = dict.fromkeys(events, 0)
         for k, item in enumerate(self.rows):
@@ -99,7 +102,7 @@ class Viewer(unittest.TestCase):
             {"frame": 2, "check": {"allocation_limited": 5, "peak_force_residual_n": [150., 152.]}})
         receipt = self.save()
         title, _, frames = build.extract(self.folder)
-        self.assertEqual(build.PUBLIC[title], "loss-feedforward")
+        self.assertEqual(title, -1)  # four synthetic frames, not the public climb
         self.assertEqual(receipt["observed"]["first"]["thrust_bound"], 1)
         self.assertEqual(receipt["observed"]["frames"]["allocation_limited"], 2)
         self.assertEqual(frames[0][7], 17)
@@ -131,6 +134,32 @@ class Viewer(unittest.TestCase):
             (self.folder / "receipt.json").write_bytes(dump(receipt))
             with self.subTest(key=key, section=section), self.assertRaises(ValueError):
                 build.extract(self.folder)
+
+    def test_vertical_projection_and_rehashed_errors(self):
+        self.diagnostic_rows()
+        self.case.update(height_check=True, rate_guard=True, inertial_guard=True, dual_window=True)
+        self.fields.extend(build.INERTIAL)
+        for item in self.rows:
+            item.update(dict.fromkeys(build.INERTIAL, 0))
+        self.rows[1].update(primary_step=3, doppler_step=7, unavailable=7,
+                            raw_error_m=.04, peak_down_error_m=.06)
+        self.rows[2].update(reference=7, pair_used=5)
+        self.save()
+        data = build.extract(self.folder)
+        self.assertEqual(data[2][1][24:], [3, 7, 0, 0, 7, 7, .04, .06, 0.])
+        self.assertEqual(data[2][2][26:28], [7, 5])
+        for change in (dict(measured=6), dict(reference=1), dict(doppler_step=8),
+                       dict(primary_step=8), dict(pair_used=1), dict(peak_down_error_m=-.1)):
+            original = self.rows[1].copy()
+            self.rows[1].update(change)
+            self.save()
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                build.extract(self.folder)
+            self.rows[1] = original
+        self.case.update(inertial_guard=False, dual_window=False)
+        self.save()
+        with self.assertRaises(ValueError):
+            build.extract(self.folder)
 
     def test_impossible_diagnostic_masks_and_residuals(self):
         self.diagnostic_rows()
@@ -264,6 +293,33 @@ class Viewer(unittest.TestCase):
         (self.folder / "receipt.json").write_bytes(b'{"passed":true,' + report[1:])
         with self.assertRaises(ValueError):
             build.extract(self.folder)
+
+    def test_only_public_scenarios_receive_curated_titles(self):
+        for name in ("clean-inertial", "conversion-monitor"):
+            group = "missions" if name.startswith("conversion") else "cases"
+            source = (build.HERE.parent / "distributed" / group / (name + ".json")).read_bytes()
+            self.assertEqual(build.public_title(name, source), build.PUBLIC.index(name))
+            self.assertEqual(build.public_title(name, source + b" "), -1)
+        self.case.update(id="clean-inertial",
+                         events=[dict(kind="lane-pause", lanes=1, start=2, end=3)])
+        self.save()
+        self.assertEqual(build.extract(self.folder)[0], -1)
+
+    @unittest.skipIf(os.name == "nt", "POSIX links")
+    def test_redirected_summary_or_result_folder(self):
+        self.save()
+        link = self.root / "other"
+        link.symlink_to(self.folder, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "unsafe record path"):
+            build.extract(link)
+        summary = self.folder / "summary.csv"
+        moved = self.root / "outside.csv"
+        summary.rename(moved)
+        summary.symlink_to(moved)
+        with self.assertRaisesRegex(ValueError, "unsafe record path"):
+            build.extract(self.folder)
+        with self.assertRaisesRegex(ValueError, "unsafe record path"):
+            build.read(self.folder, "summary.csv", 32768)
 
     def test_offline_page(self):
         self.save()

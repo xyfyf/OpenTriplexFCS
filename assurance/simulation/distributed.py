@@ -16,32 +16,41 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1] / "simulation/distributed"
+sys.path.insert(0, str(SOURCE.parent))
+try:
+    from records import validate_run
+finally:
+    sys.path.pop(0)
 TOOLS = ("profile13.py", "execute.py", "ballot.py", "audit.py", "run.py",
-         "reference/check.py", "reference/dynamics.py")
-MISSIONS = {"conversion", "conversion-feedforward"}
+         "reference/check.py", "reference/dynamics.py", "simulation/records.py")
+MISSIONS = {"conversion", "conversion-feedforward", "conversion-monitor"}
+REFERENCE_DRIFT = {"reference-drift", "reference-guarded", "reference-inertial",
+                   "slow-inertial", "shared-inertial", "gradual-inertial", "gradual-dual",
+                   "stepped-reference", "successive-faults"}
 # F05 is a dependency question. Shared references and clock effects are proxies,
 # with no installation, power, wiring or physical isolation evidence.
 LINKS = {
     "F01": {"loss-during-climb", "loss-feedforward"},
     "F02": MISSIONS | {"loss-feedforward"},
-    "F03": {"common-bias", "common-bias-reference", "common-bias-tracker-lost",
-            "single-bias", "gap-small-common-error"},
-    "F04": {"gap-strict", "gap-revalidate", "gap-reboot", "gap-small-common-error",
+    "F03": REFERENCE_DRIFT | {"common-bias", "common-bias-reference", "common-bias-tracker-lost",
+            "single-bias", "gap-small-common-error", "clean-inertial", "primary-drift",
+            "primary-guarded", "primary-inertial", "abrupt-then-gap-inertial", "conversion-monitor"},
+    "F04": {"gap-strict", "gap-revalidate", "gap-reboot", "gap-small-common-error", "abrupt-then-gap-inertial",
             "in-flight-copy", "late-task", "pause-reboot", "isolated-view", "station-split",
             "receiver-drift", "sender-drift"},
-    "F05": {"common-bias-tracker-lost", "receiver-drift", "sender-drift"},
+    "F05": REFERENCE_DRIFT | {"common-bias-tracker-lost", "receiver-drift", "sender-drift"},
 }
 NODES = range(10)
 CHANNELS = ("seen", "eligible", "votes", "winner", "blocked", "holds", "new_boot")
 FIXED = ("frame sent paused reboot inhibited applied held different_view different_source "
          "off_vector rejected late pending limits revalidated reference unavailable measured "
-         "tracking_alert allocation_limited thrust_bound").split()
+         "tracking_alert allocation_limited thrust_bound primary_step doppler_step pair_used").split()
 REAL = ("peak_force_residual_n peak_moment_residual_nm height_error_m height_m down_mps "
         "roll_rad pitch_rad tilt_rad peak_down_error_m raw_error_m").split()
 HEADER = FIXED + REAL + [f"{key}{n}" for key in CHANNELS for n in NODES]
 COUNT = ("held", "different_view", "different_source", "off_vector", "limits",
          "revalidated", "reference", "unavailable", "tracking_alert", "allocation_limited",
-         "thrust_bound")
+         "thrust_bound", "primary_step", "doppler_step", "pair_used")
 
 
 class ReviewError(ValueError):
@@ -84,8 +93,13 @@ def catalog(full):
 
 
 def tool_hashes():
-    return {name: digest(((SOURCE.parent if "/" in name else SOURCE) / name).read_bytes())
-            for name in TOOLS}
+    def location(name):
+        if name.startswith("simulation/"):
+            return SOURCE.parents[1] / name
+        if name.startswith("reference/"):
+            return SOURCE.parent / name
+        return SOURCE / name
+    return {name: digest(location(name).read_bytes()) for name in TOOLS}
 
 
 def inputs(row, scenario, receipt, summary, tools):
@@ -203,7 +217,7 @@ def frame_data(item, k, case, prior, holds):
     code = 2 if plant[5] >= .75 else 4 if k + 1 == case["frames"] else 1
     require(plant[1] == code, "ground crossing or horizon")
     offers = {}
-    require(len(item["wire"]) == len(item["status"]) == len(item["height_source"]) ==
+    require(len(item["inertial"]) == len(item["wire"]) == len(item["status"]) == len(item["height_source"]) ==
             len(item["primary_down"]) == len(item["nav_down"]) == 3, "lane count")
     require(finite(item["primary_down"]), "primary height sample")
     for i, wire in enumerate(item["wire"]):
@@ -212,10 +226,25 @@ def frame_data(item, k, case, prior, holds):
                 and bool(wire) == (status == 0), "sender status")
         nav = item["nav_down"][i]
         require(len(nav) == 2 and finite(nav), "vertical sample")
-        if status in (0, 2, 3):
-            offset = sum(e["mm"] for e in case["events"] if e["kind"] == "down-bias"
-                         and e["start"] <= k < e["end"] and e["lanes"] & (1 << i))
-            require(item["primary_down"][i] == nav[0] + offset / 1000., "height injection")
+        measured = status in (0, 2, 3)
+        source = item["height_source"][i]
+        require(type(source) is int and source in (0, 1, 2) and
+                (case.get("height_check") or source == 0) and (source != 1 or measured),
+                "height source")
+        sample = item["inertial"][i]
+        require(isinstance(sample, list) and len(sample) == 2, "inertial sample")
+        quality, acceleration = sample
+        require(type(quality) is int and 0 <= quality < 16 and finite([acceleration]) and
+                (bool(quality & 8) == bool(measured and case.get("inertial_guard"))) and
+                (abs(acceleration) < 35. if quality & 8 else quality == acceleration == 0) and
+                (not (quality & 4) or (source == 1 and not quality & 2)) and
+                (not (quality & 2) or source == 2), "inertial flags")
+        events = [e for e in case["events"] if e["start"] <= k < e["end"]
+                  and e.get("lanes", 0) & (1 << i)]
+        if measured:
+            offset = sum(200 * e["mm"] for e in events if e["kind"] == "down-bias")
+            offset += sum((k - e["start"]) * e["mmps"] for e in events if e["kind"] == "primary-drift")
+            require(item["primary_down"][i] == nav[0] + offset / 200000., "height injection")
         else:
             require(nav[0] == nav[1] == item["primary_down"][i] == 0., "missing vertical sample")
         if wire:
@@ -224,6 +253,20 @@ def frame_data(item, k, case, prior, holds):
             require(len(raw) == 544 and raw[20:268] == raw[292:540], "proposal copies")
             offers[i] = struct.unpack_from(">31d", raw, 20)
             require(finite(offers[i]), "non-finite proposal")
+            expected_z = item["primary_down"][i]
+            expected_v = nav[1] + sum(e["mmps"] for e in events if e["kind"] == "primary-drift") / 1000.
+            if source == 1:
+                def quantized(x, scale):
+                    return math.copysign(math.floor(abs(x) * scale + .5) / scale, x)
+                z = prior["plant"][5] if prior else 0.
+                dz = sum(200 * e["mm"] for e in events if e["kind"] == "tracker-bias")
+                dz += sum(e["mmps"] * (k - e["start"]) for e in events if e["kind"] == "tracker-drift")
+                expected_z = quantized(z + dz / 200000., 500)
+                if quality & 4:
+                    speed = prior["plant"][8] if prior else 0.
+                    drift = sum(e["mmps"] for e in events if e["kind"] == "doppler-bias")
+                    expected_v = quantized(speed + drift / 1000., 10000)
+            require((offers[i][2], offers[i][5]) == (expected_z, expected_v), "vertical offer")
     sent = sum(1 << i for i in offers)
     applied = flags(end[2] for end in ends)
     old = prior["command"] if prior else ()
@@ -267,6 +310,9 @@ def frame_data(item, k, case, prior, holds):
         rejected=sum(e[4] for e in ends), late=sum(e[6] for e in ends),
         pending=item["pending"], limits=limits, revalidated=revalidated,
         reference=flags(s == 1 for s in item["height_source"]),
+        primary_step=flags(e[0] & 1 for e in item["inertial"]),
+        doppler_step=flags(e[0] & 2 for e in item["inertial"]),
+        pair_used=flags(e[0] & 4 for e in item["inertial"]),
         unavailable=flags(s == 2 for s in item["height_source"]), measured=measured,
         tracking_alert=int(abs(error) > .2), height_error_m=error, height_m=-plant[5],
         down_mps=plant[8], roll_rad=plant[36], pitch_rad=plant[37], tilt_rad=sum(plant[25:31]) / 6,
@@ -281,6 +327,7 @@ def measure(case, summary, stream, receipt):
     require(next(reader, []) == HEADER, "summary schema")
     points = {p["frame"]: p["check"] for p in case["expect"]["checkpoints"]}
     trace_hash = sha256()
+    motion_hash = sha256()
     counts, first = dict.fromkeys(COUNT, 0), dict.fromkeys(COUNT)
     peaks = dict.fromkeys(("initial_climb", "conversion", "descent"))
     holds = [0] * 10
@@ -297,6 +344,7 @@ def measure(case, summary, stream, receipt):
         trace_hash.update(raw)
         item = parse(raw)
         values = frame_data(item, k, case, prior, holds)
+        motion_hash.update(struct.pack(">52d", *item["command"], *item["plant"][3:]))
         for key, text in zip(HEADER, cells):
             if key in REAL:
                 value = float(text)
@@ -323,7 +371,7 @@ def measure(case, summary, stream, receipt):
         prior = item
         if k > 200 and return_frame is None and all(values[f"votes{n}"] == 7 for n in NODES):
             return_frame = k
-        if k in (200, 201, 399, 1044):
+        if k in (200, 201, 202, 219, 282, 288, 289, 302, 320, 340, 399, 629, 691, 1044):
             samples[k] = values
     require(not points and next(reader, None) is None and not stream.read(1), "extra or missing evidence")
     require(trace_hash.hexdigest() == receipt["trace_sha256"], "trace hash")
@@ -335,7 +383,8 @@ def measure(case, summary, stream, receipt):
                     height_peaks_m=peaks, max_thrust_step_n=thrust_step)
     require(json.dumps(receipt["observed"], sort_keys=True, allow_nan=False) ==
             json.dumps(observed, sort_keys=True, allow_nan=False), "receipt observations")
-    return dict(observed, samples=samples, final=values, return_frame=return_frame)
+    return dict(observed, samples=samples, final=values, return_frame=return_frame,
+                trajectory=motion_hash.hexdigest())
 
 
 def compare(results, full):
@@ -373,6 +422,51 @@ def compare(results, full):
             counts("common-bias-reference", reference=200, unavailable=0) and
             counts("common-bias-tracker-lost", reference=0, unavailable=201),
             "F03/F05 shared altitude bias and unavailable reference")
+    def same_path(a, b):
+        return results[a]["trajectory"] == results[b]["trajectory"]
+
+    # Compare the actual command and the entire integrated state every
+    # frame. A monitor indication need not change the delivered trajectory.
+    require(counts("clean-inertial", reference=0, unavailable=0, primary_step=0, doppler_step=0)
+            and counts("reference-drift", reference=643, unavailable=0)
+            and results["reference-drift"]["peak_down_error_m"] > .31
+            and climb("reference-drift") < climb("clean-inertial")
+            and counts("reference-guarded", reference=0, unavailable=781)
+            and counts("reference-inertial", reference=0, unavailable=798, doppler_step=198)
+            and same_path("reference-inertial", "clean-inertial")
+            and same_path("reference-guarded", "clean-inertial"), "F03 faulty reference")
+    require(counts("primary-drift", reference=644, pair_used=0)
+            and counts("primary-guarded", unavailable=781, reference=0)
+            and counts("primary-inertial", primary_step=198, pair_used=781, unavailable=0)
+            and results["primary-inertial"]["peak_down_error_m"] < .035
+            and results["primary-guarded"]["peak_down_error_m"] > .32
+            and climb("primary-inertial") > climb("primary-guarded")
+            and at("abrupt-then-gap-inertial", 320)["pair_used"] == 5
+            and at("abrupt-then-gap-inertial", 340)["votes0"] == 7
+            and at("abrupt-then-gap-inertial", 340)["unavailable"] == 2
+            and all(at("abrupt-then-gap-inertial", 691)[f"blocked{n}"] == 2 and
+                    results["abrupt-then-gap-inertial"]["final"][f"votes{n}"] == 5 for n in NODES),
+            "F03/F04 wrong isolation or lost witness")
+    require(counts("stepped-reference", pair_used=0, reference=0, doppler_step=0)
+            and counts("successive-faults", pair_used=70, reference=70, doppler_step=0)
+            and at("successive-faults", 288)["pair_used"] == 7
+            and at("successive-faults", 289)["pair_used"] == 0
+            and all(results[name]["first"]["unavailable"] == 629
+                    and at(name, 629)["unavailable"] == 7
+                    and results[name]["peak_down_error_m"] < .035
+                    for name in ("stepped-reference", "successive-faults"))
+            and abs(last("stepped-reference") - last("successive-faults")) < .001,
+            "F03/F05 stale permission after primary recovery")
+    require(counts("shared-inertial", unavailable=798, primary_step=198, doppler_step=198)
+            and same_path("shared-inertial", "primary-guarded")
+            and counts("gradual-inertial", unavailable=0, primary_step=0, doppler_step=0)
+            and counts("gradual-dual", unavailable=718, primary_step=178, doppler_step=178)
+            and at("gradual-dual", 282)["primary_step"] == 3
+            and at("gradual-dual", 302)["primary_step"] == 7
+            and results["gradual-dual"]["peak_down_error_m"] > .29
+            and same_path("gradual-inertial", "gradual-dual")
+            and counts("slow-inertial", unavailable=0, reference=502, primary_step=0, doppler_step=0)
+            and results["slow-inertial"]["peak_down_error_m"] > .15, "F03/F05 drift blind spots")
     require(results["sender-drift"]["late_copies"] == 390 and counts("sender-drift", held=0) and
             results["receiver-drift"]["late_copies"] == 174 and counts("receiver-drift", held=69) and
             results["receiver-drift"]["first"]["held"] == 211, "F04/F05 clock asymmetry")
@@ -400,6 +494,9 @@ def compare(results, full):
             "F01/F02 loss with feedforward")
     if full:
         plain, ff = results["conversion"], results["conversion-feedforward"]
+        require(same_path("conversion", "conversion-monitor") and
+                counts("conversion-monitor", reference=0, unavailable=0, pair_used=0,
+                       primary_step=0, doppler_step=0), "F03 nominal monitoring interference")
         require(counts("conversion", tracking_alert=1014, held=0, allocation_limited=0) and
                 counts("conversion-feedforward", tracking_alert=0, held=0, allocation_limited=0) and
                 min(plain["frames"]["thrust_bound"], ff["frames"]["thrust_bound"]) > 0 and
@@ -421,6 +518,7 @@ def assess(folder, row, tools):
 def review(run, full):
     rows = catalog(full)
     tools = tool_hashes()
+    snapshot = validate_run(run, rows)
     results, engines = {}, set()
     for name, row in rows.items():
         try:
@@ -433,6 +531,8 @@ def review(run, full):
             raise ReviewError(f"{name} evidence rejected") from error
         engines.add(engine)
     require(len(engines) == 1, "mixed engine receipts")
+    require(snapshot == validate_run(run, rows) and tool_hashes() == tools,
+            "review inputs changed")
     compare(results, full)
     return results
 
@@ -440,7 +540,7 @@ def review(run, full):
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", type=Path, required=True, help="distributed SIL output root")
-    parser.add_argument("--full", action="store_true", help="also check both conversion missions")
+    parser.add_argument("--full", action="store_true", help="also check all three conversion missions")
     return parser.parse_args()
 
 

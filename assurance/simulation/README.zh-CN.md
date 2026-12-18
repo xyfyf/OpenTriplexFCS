@@ -20,18 +20,21 @@ python -B assurance/simulation/cutsets.py
 
 [核对器](verify.py)只读输入，独立于场景运行脚本，不执行回执中的命令。六案共尝试 2,096 帧，提交 2,093 帧。预期的三次拒绝必须保留。检查通过仅表明复现了这些主机仿真结果。53 项需求、12 个关口仍为 `OPEN`，13 项实物试验仍为 `NOT_RUN`。这里不分配失效概率、严重度或设计保证等级，也不作符合性或放行判断。
 
-## 端点各自决定时的 19 个对照
+## 端点各自决定时的 34 个对照
 
 ```sh
 cmake --build ../ot-sim --target triplex_node
 python -B simulation/distributed/run.py --build ../ot-sim --out ../ot-local --full
 python -B simulation/distributed/run.py --build ../ot-sim --verify ../ot-local --full
+python -B simulation/distributed/replay_lanes.py --build ../ot-sim --run ../ot-local --full
+python -B simulation/feedback/run.py --run ../ot-local
+python -B simulation/authority/run.py
 python -B assurance/simulation/distributed.py --run ../ot-local --full
 python -B assurance/simulation/test_distributed.py --run ../ot-local --full
 python -B simulation/reference/effects.py --review ../ot-local
 ```
 
-省略全部 `--full` 可只查 17 个短例。[评审表](distributed.csv)列出本轮审查的输入哈希、危险标识、终止结果和帧数。新增实验可先在[分布式仿真](../../simulation/distributed/README.zh-CN.md)回归，再单独审查是否纳入表格。[独立核查器](distributed.py)检查 63,798 帧的原始轨迹、101 列摘要、工具哈希、回执和跨场景对照。它要求同批次引擎哈希一致。核对实际二进制、CRC、时钟、分配算术和积分仍需上面的 `--verify`。另有[篡改和边界测试](test_distributed.py)。
+省略全部 `--full` 可只查 31 个短例。[评审表](distributed.csv)列出本轮审查的输入哈希、危险标识、终止结果和帧数。新增实验可先在[分布式仿真](../../simulation/distributed/README.zh-CN.md)回归，再单独审查是否纳入表格。[独立核查器](distributed.py)检查 109,398 帧的原始轨迹、104 列摘要、工具哈希、回执和跨场景对照。它要求同批次引擎哈希一致。核对实际二进制、CRC、时钟、分配算术和积分仍需上面的 `--verify`。[通道重放](../../simulation/distributed/replay_lanes.py)只执行原始可信本地构建，核对未发包通道、原始估计和报文字节。它与被测程序共享 C 实现，不能证明算法正确。另有[篡改和边界测试](test_distributed.py)。
 
 | 危险 | 证据支持的判断 | 保留的问题 |
 |---|---|---|
@@ -40,6 +43,12 @@ python -B simulation/reference/effects.py --review ../ot-local
 | F03 导航 | 0.5 m 共同偏差可获全票。参考辅助能减小影响，跟踪参考先丢失时错误上升重现。 | 估计、参考与真值的独立性，错误参考同时存在时的检测和恢复。 |
 | F04 指令交付 | [一步力矩对照](../../simulation/reference/README.zh-CN.md)测到推进站选源分歧的峰值差约 5.165 N·m。单端保持 600 帧时，单步差可达 120.795 N·m。 | 保持期限未定义。快速恢复不能识别缺票原因。另见[拒绝后的运动](../../simulation/continuation/README.zh-CN.md)。 |
 | F05 依赖 | 接收时钟漂移、共同参考丢失展示了对共享服务的依赖。 | 这些是合成代理。电源、布线和物理隔离仍为开放项。 |
+
+以下三组检查分别核对影响设计决定的不同观测量。
+
+- **F01 和 F02**　[静力储备研究](../../simulation/authority/README.zh-CN.md)中，质量为 2,000 kg 时六种单轴正负需求均可实现，一种三轴组合需求却仍差 34.996429 N。[回读研究](../../simulation/feedback/README.zh-CN.md)显示，用旧测量配对最新本通道提案会误报健康推进站。按时标对齐的前提是采样时标可信。离线诊断没有控制权限。
+- **F03 和 F05**　[垂向漂移对照](../../simulation/distributed/Height.zh-CN.md)中，新增的 1 秒窗口发现不一致，16 个执行请求和 36 个机体量仍与短窗组逐帧相同。还要检查漏过的慢漂移、误拒健康参考，以及前次替代到期后发生的第二次故障。轨迹误差较小的试验，估计误差可能更大。
+- **F04**　第 320 帧 P2 漏读惯导，第 340 帧重新参投，辅助参考仍不可用。第 691 帧十个接收端又同时将它排除。重新参投不能证明后续持续一致。
 
 F06 构型维护与 F07 机组处置没有新增的闭环证据。[中断过期实验](../../simulation/peripheral/IRQ.zh-CN.md)独立于上述飞行任务。任务发出写请求、接收端接受、执行器实际响应是三个不同观察点。任何一项通过不能替代其他观察点的证据。
 

@@ -14,19 +14,24 @@ python3 -B simulation/lab.py --out ../triplex-lab
 
 Open `../triplex-lab/review/english.html` in a browser. Compare the divergent propulsion station and surface receiver at frame 200. Under “Loss during climb” click the diagnostic bands to compare the first near-bound request, allocation threshold and aircraft motion limits.
 
-- The default builds `triplex_node` and runs 17 short cases. Add `--full` for 19 cases. Choose a fresh output directory outside the checkout. Windows users can add `--zig zig` or specify the full path to `zig.exe`.
+- The default builds `triplex_node` and runs 31 short cases. Add `--full` for 34 cases including three 138 s conversions. Choose a fresh output directory outside the checkout. Windows users can add `--zig zig` or specify the full path to `zig.exe`.
 - Reuse a build with `--build ../ot-host`. Add `--from-run ../triplex-lab/records` to verify existing records and regenerate reports. Use the original build, the same `--full` selection and a new `--out` directory.
-- The lab verifies the run, checks the hazard cases and compares moments for four scenarios before writing the bilingual index and replay pages in `review`. Full run data under `records` takes about 308 MiB. Keep builds, records and replays local.
+- The lab audits the records, checks hazard cases and compares moments for four scenarios. New runs also [replay all three lanes](distributed/replay_lanes.py) with the selected engine. `--from-run` checks records without launching that engine. It rejects linked inputs and checks for file changes before publishing the local index. Full run data under `records` takes about 533 MiB. Keep builds, records and replays local.
+
+Open `review/compare.html` for nine synchronized comparisons. In the first pair, jump to frame 282 to see the effect of adding a second window. Compare the alert masks, the measurements used and the height actually flown.
 
 ## Pick a question
 
 | Question | Executable entry point | What to check |
 |---|---|---|
-| What reaches the aircraft when ten receivers vote locally? | [Distributed closed loop](distributed/README.md) | Reconstruct packets, votes, holds and allocation residuals in 17 short cases and two full missions |
+| What reaches the aircraft when ten receivers vote locally? | [Distributed closed loop](distributed/README.md) | Reconstruct packets, votes, holds and allocation residuals in 31 short cases and three full missions |
+| What happens if both height sources drift? | [Position, speed and inertial evidence](distributed/Height.md) | Compare detection, substitution and trajectory changes under the same faults |
+| Does hover leave any control reserve? | [Static control authority](authority/README.md) | Compare trim, one-axis and simultaneous three-axis moment demands after a station loss |
 | Where does the aircraft move after a refused frame? | [Post-refusal motion](continuation/README.md) | Compare three open-loop assumptions from three terminal prefixes |
 | Does failure timing change which policy performs better? | [Loss during climb](sensitivity/README.md) | Compare crossing times and down speeds at 13 onset frames |
+| Can delayed thrust feedback implicate a healthy station? | [Offline station diagnostics](feedback/README.md) | Compare fresh, delayed, frozen and incorrectly stamped measurements against local proposals |
 | Can the numerical results be checked independently? | [Dynamics cross-check](reference/README.md) | Check single steps and 100-step windows and quantify moment changes from local selection |
-| When can stale samples escape a check? | [Polling](peripheral/README.md) and [synthetic interrupts](peripheral/IRQ.md) | Separate task decisions from actual reception in 9 polling and 22 IRQ cases |
+| When can stale samples escape a check? | [Polling](peripheral/README.md) and [synthetic interrupts](peripheral/IRQ.md) | Separate task decisions from actual reception in 9 polling, 22 IRQ and 17 readback cases |
 | How does a frame relate to a hazard? | [Offline replay](viewer/README.md) and [system safety review](../assurance/simulation/README.md) | Locate the first affected receiver and review evidence and limits for each layer |
 
 The six cases below use the original centralized commit rule. Choose the first row above to let receivers continue through disagreement. The two runners have separate JSON formats, terminal conditions and receipts.

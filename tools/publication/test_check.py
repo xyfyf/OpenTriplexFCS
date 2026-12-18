@@ -31,12 +31,14 @@ class RuleTests(unittest.TestCase):
         columns = fixed.split() + [f"{kind}{i}" for kind in
                                    "seen eligible votes winner blocked holds new_boot".split() for i in range(10)]
         self.assertEqual(len(columns), 101)
+        with_inertial = columns + ["primary_step", "doppler_step", "pair_used"]
         comparison = ("onset_frame,onset_s,delta_down_mps,delta_crossing_s,baseline_attempts,"
                       "feedforward_attempts,baseline_crossing_s,feedforward_crossing_s,"
                       "baseline_down_mps,feedforward_down_mps,baseline_limits_frames,feedforward_limits_frames,"
                       "baseline_allocation_limited_frames,feedforward_allocation_limited_frames,"
                       "baseline_thrust_bound_frames,feedforward_thrust_bound_frames")
         for header, rule in ((",".join(columns), "distributed-summary"),
+                             (",".join(with_inertial), "distributed-summary"),
                              (comparison, "sensitivity-comparison")):
             data = (header + "\r\n").encode("utf-8-sig")
             self.assertIn((1, rule), list(check.inspect("example.data", data)))
@@ -52,9 +54,13 @@ class RuleTests(unittest.TestCase):
         receipt = dict(engine_sha256="0" * 64, scenario_sha256="1" * 64, passed=False)
         for payload in (
                 dict(receipt, schema="opentriplex-distributed-receipt-1", layer="host-process-sil"),
+                dict(schema="opentriplex-distributed-receipt-1", layer="host-process-sil", passed=True,
+                     scenario_sha256="1" * 64, summary_sha256="2" * 64, observed={}, motion_reference={}),
                 dict(receipt, trace_schema="opentriplex-receiver-trace-1", layer="host-sil"),
                 dict(schema="opentriplex-synthetic-irq-1", layer="synthetic-instruction",
                      elf_sha256="2" * 64, source_sha256={}, records=[]),
+                dict(schema="opentriplex-synthetic-irq-readback-1", layer="synthetic-instruction",
+                     elf_sha256="4" * 64, source_sha256={}, records=[]),
                 dict(schema="opentriplex-virtual-mmio-1", layer="synthetic-instruction",
                      elf_sha256="3" * 64, source_sha256={}, records=[])):
             body = json.dumps(payload, indent=2, sort_keys=True).encode("utf-16")
@@ -64,6 +70,18 @@ class RuleTests(unittest.TestCase):
                      {"schema": "opentriplex-distributed-receipt-1"}):
             self.assertEqual(list(check.inspect("example.json", json.dumps(safe).encode())), [])
 
+    def test_renamed_static_study(self):
+        large = dict(cases={"trim": {"thrust_N": [0] * 65000}}, inputs={},
+                     schema="opentriplex-static-reserve-1")
+        for data in (json.dumps(large).encode(), b"rating_N,total,trim,axis,box\n",
+                     b"cg,x_m,y_m,lost,max_trim_N,max_axis_N,max_box_N,trim_rating_N,other\n"):
+            self.assertIn((1, "static-reserve"), list(check.inspect("local.dat", data)))
+        self.assertIn((0, "run-output"), list(check.inspect("outputs/certificates.json", b"{}")))
+
+    def test_renamed_feedback_study(self):
+        trial = dict(schema="opentriplex-feedback-shadow-1", cases={"gap-strict": {}})
+        self.assertIn((1, "feedback-study"), list(check.inspect("result.data", json.dumps(trial).encode())))
+
     def test_rendered_html_but_not_source_templates(self):
         head = '<!doctype html>\n<html><head><title>OpenTriplexFCS</title>'
         mark = '<meta name="opentriplex-output" content="local-lab">'
@@ -72,6 +90,10 @@ class RuleTests(unittest.TestCase):
         lab = (head + mark + "</head></html>").encode("utf-8")
         page = viewer.replace("/*DATA*/", "[-1,2,[[0,1]]]").encode()
         self.assertIn((1, "local-lab"), list(check.inspect("index.bak", lab)))
+        compare = lab.replace(b"local-lab", b"local-comparison")
+        self.assertEqual(list(check.inspect("contrast.html.in", compare)), [])
+        self.assertIn((1, "local-comparison"), list(check.inspect(
+            "summary.htm", compare + b"const cases = [[[1,2]]];")))
         self.assertIn((1, "local-viewer"), list(check.inspect("index.bak", page)))
         for path, data in (("page.html.in", viewer.encode()), ("build.py", b"html = '''" + lab + b"'''"),
                            ("build.py", b"html = '''" + page + b"'''"), ("docs.md", mark.encode()),

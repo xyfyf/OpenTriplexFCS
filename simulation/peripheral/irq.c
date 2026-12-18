@@ -11,6 +11,25 @@ enum {
 enum { FRESH = 1, STALE, TIMEOUT, WRONG_TRANSFER };
 enum { AGE_LIMIT = 96, WAIT_LIMIT = 320, REQUEST = 23 };
 
+#if SINK_READBACK
+/* One outstanding write. The receiver latches one aligned, atomic report.
+ * Zero means pending. A report is a claim, not proof of delivery. */
+enum { SINK_REPORT = 44, MAX_READS = 8 };
+enum { REPORTED_ACCEPT = 5, REPORTED_REJECT, UNCONFIRMED };
+
+static unsigned read_report(void)
+{
+    for (unsigned i = 0; i < MAX_READS; ++i) {
+        uint32_t word = REG(SINK_REPORT);
+        if (word == 0u) continue;
+        if (word == ((REQUEST << 16) | 1u)) return REPORTED_ACCEPT;
+        if (word == ((REQUEST << 16) | 2u)) return REPORTED_REJECT;
+        return UNCONFIRMED;
+    }
+    return UNCONFIRMED;
+}
+#endif
+
 struct record { uint32_t stamp, value, request; };
 static volatile struct record sample __attribute__((aligned(8)));
 static volatile struct record mailbox;
@@ -77,7 +96,11 @@ static unsigned acquire(void)
     uint32_t when = weak ? serviced : now;
     if (when - mailbox.stamp > AGE_LIMIT) return STALE;
     REG(PUBLISH) = mailbox.value;
+#if SINK_READBACK
+    return read_report();
+#else
     return FRESH;
+#endif
 
 timeout:
     __asm__ volatile("cpsid i" ::: "memory");

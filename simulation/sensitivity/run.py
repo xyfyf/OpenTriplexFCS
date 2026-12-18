@@ -44,7 +44,7 @@ DT = PERIOD / 1_000_000
 
 
 def cases(full):
-    require((SCHEMA, ABI, PERIOD) == ("opentriplex-distributed-1", 0xD3020000, 5000),
+    require((SCHEMA, ABI, PERIOD) == ("opentriplex-distributed-1", 0xD3040000, 5000),
             "unsupported distributed scenario, worker ABI or period")
     result = {}
     for start, baseline, feedforward in ENDPOINTS:

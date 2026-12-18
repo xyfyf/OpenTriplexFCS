@@ -38,13 +38,18 @@ static bool lane_tick(D13Lane *lane, uint32_t frame)
     uint32_t flags;
     D13Sample sample = {.frame = frame};
     if (!take(&flags, sizeof flags) || !take(&sample.down_bias_m, sizeof(double)) ||
+        !take(&sample.down_rate_bias_mps, sizeof(double)) ||
+        !take(&sample.tracker_bias_m, sizeof(double)) ||
+        !take(&sample.doppler_bias_mps, sizeof(double)) ||
         !sense_input(&sample)) return false;
     sample.flags = flags;
     N12Packet packets[2] = {0};
     uint32_t status = d13_tick(lane, &sample, packets);
     /* Observer-only telemetry. It does not travel on OT12 or enter a ballot. */
-    uint32_t info[] = {status, lane->height_source, status == D13_SENT ? lane->limited : 0u};
-    double measured[] = {lane->primary_down, lane->devices.nav.p[2], lane->devices.nav.v[2]};
+    uint32_t info[] = {status, lane->height_source, status == D13_SENT ? lane->limited : 0u,
+                       lane->quality};
+    double measured[] = {lane->primary_down, lane->devices.nav.p[2], lane->devices.nav.v[2],
+                         lane->accel};
     double allocation[8] = {0};
     if (status == D13_SENT) {
         for (unsigned j = 0; j < 4; ++j) {
@@ -110,7 +115,7 @@ static int worker(const char *role)
     /* Couple both ends of this local pipe to the same record layout.
      * Keep the hello length fixed. A stale worker must fail before either
      * end can block waiting for a longer binary reply. */
-    if (!READ(hello) || (hello[0] >> 16) != 0xD302u) return 2;
+    if (!READ(hello) || (hello[0] >> 16) != 0xD304u) return 2;
     hello[0] &= 0xffffu;
     bool sender = !strcmp(role, "lane");
     bool receiver = !strcmp(role, "end");

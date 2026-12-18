@@ -1,0 +1,24 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "reference-drift",
+  "frames": 1000,
+  "height_check": true,
+  "rate_guard": false,
+  "inertial_guard": false,
+  "dual_window": false,
+  "events": [
+    {"kind": "tracker-drift", "start": 200, "end": 1000, "lanes": 7, "mmps": 80},
+    {"kind": "doppler-bias", "start": 200, "end": 1000, "lanes": 7, "mmps": 80}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 1000,
+    "checkpoints": [
+      {"frame": 199, "check": {"votes0": 7, "reference": 0, "unavailable": 0}},
+      {"frame": 356, "check": {"reference": 0}},
+      {"frame": 357, "check": {"reference": 4}},
+      {"frame": 362, "check": {"reference": 7, "unavailable": 0}},
+      {"frame": 999, "check": {"reference": 7, "unavailable": 0, "peak_down_error_m": [0.318,0.321], "height_m": [1.915,1.917]}}
+    ]
+  }
+}

@@ -24,7 +24,22 @@ const titles = [
   ["传输中的副本", "Copy in transit"],
   ["任务超时", "Late task"],
   ["暂停后重启", "Restart after suspension"],
-  ["爬升中失站 · 启用爬升前馈", "Station loss with climb feedforward"]
+  ["爬升中失站 · 启用爬升前馈", "Station loss with climb feedforward"],
+  ["无故障对照 · 双窗监视", "Nominal climb with two time windows"],
+  ["辅助参考漂移 · 原位置检查", "Drifting reference · Position check"],
+  ["辅助参考漂移 · 垂速比较", "Drifting reference · Rate comparison"],
+  ["辅助参考漂移 · 惯性核对", "Drifting reference · Inertial checks"],
+  ["主估计漂移 · 原位置检查", "Primary drift · Position check"],
+  ["主估计漂移 · 垂速比较", "Primary drift · Rate comparison"],
+  ["主估计漂移 · 惯性核对", "Primary drift · Inertial checks"],
+  ["切换后 P2 丢失惯导样本", "P2 misses an IMU sample after substitution"],
+  ["主辅垂速同时突变", "Both vertical rates change together"],
+  ["主辅同步渐变 · 100 ms", "Both rates drift · 100 ms"],
+  ["主辅同步渐变 · 100 ms 和 1 s", "Both rates drift · 100 ms and 1 s"],
+  ["低速参考漂移漏检", "Missed slow reference drift"],
+  ["完整倾转任务 · 双窗监视", "Conversion with both time windows"],
+  ["辅助参考分段漂移", "Stepped drift in the reference"],
+  ["主故障恢复后辅助源漂移", "Reference drift after a primary fault"]
 ];
 const labels = {
   viewer:["分布式仿真回放","Distributed simulation replay"],
@@ -33,6 +48,13 @@ const labels = {
   endpoint:["接收端","Receiver"], seen:["收到","Seen"], eligible:["可参投","Eligible"],
   votes:["票组","Votes"], winner:["选源","Source"], held:["保持帧数","Hold length"],
   motion:["机体运动","Aircraft motion"], chartHint:["点击曲线定位帧","Select a frame on any plot"],
+  vertical:["高度与垂速","Vertical navigation"],
+  reading:["当前通道 · 点击跳到首次出现帧","Current lanes · Select to jump to the first occurrence"],
+  rawError:["主估计最大位置误差","Peak primary position error"],
+  sentError:["已发提案最大位置误差","Peak sent position error"],
+  pathError:["实际高度减目标高度","Actual minus target height"],
+  interpretation:["位置误差按帧初真值计算，取通道绝对最大值。高度跟踪误差取帧末，使用仿真真值。主辅垂速都可能出错，撤销参考后仍可能使用错误的主估计。",
+                  "Position errors are the largest absolute differences from simulated truth across lanes at interval start. Tracking uses truth at interval end. When both rates are wrong, rejecting the reference can leave a faulty primary in use."],
   xaxis:["帧号 · 每帧 5 ms","Frame · 5 ms per interval"],
   explain:["P1、P2、P3 是三个通道。不同接收端可以选用不同来源。只有实际拼出的整组指令与所有已发送的完整提案都不相同，且本帧确有提案时，才记为 off_vector。","P1, P2 and P3 are lanes. Receivers can choose different sources. The off_vector flag requires at least one sent proposal and an applied command vector that differs from every complete sent proposal."],
   scope:["数据核对范围与安全边界","Checks and safety limits"],
@@ -40,7 +62,8 @@ const labels = {
   limits:["生成时对照收据检查了场景和摘要的 SHA-256、检查点及页面事件统计。摘要中的 off_vector 来自上游审计，页面没有原始指令，也没有重新执行仿真。收据未签名，哈希一致不能证明来源。","The generator checked scenario and summary SHA-256 values against the receipt, plus checkpoints and displayed event totals. The off_vector flag comes from the upstream audit. This page has no raw commands and does not repeat the simulation. The receipt is unsigned. Matching hashes cannot establish provenance."],
   risk:["GROUND 表示模型参考点达到假设平面。NUMERIC 表示下一步运动不可用，末行保留上次有效样本。HORIZON 表示时域结束。即使故障结果符合预期，也不能证明安全飞行或着陆。","GROUND marks the assumed plane. NUMERIC retains the last valid motion sample after an unusable step. HORIZON marks the end of the interval. Even an expected failure that passes regression provides no proof of safe flight or landing."]
 };
-const hasDiagnostics = rows[0].length === 24;
+const hasDiagnostics = rows[0].length >= 24;
+const hasVertical = rows[0].length === 33;
 const events = [
   ["视图不同","View differs"], ["选源不同","Source differs"], ["偏离全部提案","Off vector"],
   ["保持","Hold"], ["机体姿态或速度越界","Attitude / speed limit"], ["高度偏差 > 0.2 m","Height error > 0.2 m"],
@@ -54,8 +77,8 @@ const checks = [events[4],events[6],events[7]];
 const motionBits = [
   ["滚转","Roll"],["俯仰","Pitch"],["偏航","Yaw"],["迎角","Angle of attack"],["向下速度","Down speed"]
 ];
-const requestedLanguage = typeof location === "object" ? location.hash : "";
-let lang = requestedLanguage === "#en" ? 1 : requestedLanguage === "#zh-CN" ? 0 :
+const requested = /^#(en|zh-CN)(?:\/(\d{1,5}))?$/.exec(typeof location === "object" ? location.hash : "");
+let lang = requested ? Number(requested[1] === "en") :
            document.documentElement.lang === "en" ? 1 : 0;
 const t = pair => pair[lang];
 const choose = (zh,en) => lang ? en : zh;
@@ -73,8 +96,16 @@ function lanes(mask) {
 function nodeName(i) {
   return (i < 6 ? choose("推进站 ","Station ") : choose("舵面端 ","Surface ")) + i;
 }
-const initialEvent = [2,1,3,0,4,5,6,7].map(i => events[i].first).find(x => x >= 0);
+const sourceEvents = [
+  ["主垂速与惯性不符","Primary rate mismatch"],["辅助垂速与惯性不符","Doppler rate mismatch"],
+  ["采用参考位置","Reference position used"],["同时替代位置和垂速","Both measurements replaced"],
+  ["参考不可用","Reference unavailable"]
+].map((label,i)=>({label,field:24+i,first:rows.findIndex(r => r[24+i])}));
+const firstSource = rows.findIndex(row => sourceEvents.some(e => row[e.field]));
+const initialEvent = firstSource >= 0 ? firstSource :
+  [2,1,3,0,4,5,6,7].map(i => events[i].first).find(x => x >= 0);
 let current = result ? last : initialEvent ?? 0;
+if (requested && Number(requested[2]) <= last) current = Number(requested[2]);
 let selected = 0;
 const table = entries.map(i => {
   const tr = element("tr", $("rows"));
@@ -96,6 +127,22 @@ function go(n, focus=false) {
   update();
 }
 function navigation() {
+  if (hasVertical) {
+    $("vertical").hidden = false;
+    $("sources").replaceChildren();
+    sourceEvents.forEach(e => {
+      const b = element("button",$("sources"));
+      b.type = "button";
+      b.textContent = t(e.label);
+      e.lanes = element("span",b);
+      e.button = b;
+      b.disabled = e.first < 0;
+      const caption = e.first < 0 ? choose("未出现","No occurrence") :
+        choose("首次 #","First #")+e.first;
+      element("small",b).textContent = caption;
+      b.onclick = () => go(e.first,true);
+    });
+  }
   $("jumps").replaceChildren();
   $("diagnostics").replaceChildren();
   $("events").setAttribute("aria-label",choose("事件与诊断","Events and diagnostics"));
@@ -229,6 +276,16 @@ function update() {
   set("applied",choose("更新 "+(10-holding)+" / 10　·　保持 "+holding,
                        (10-holding)+" / 10 updated　·　"+holding+" held"));
   set("detail",localDetail(row));
+  if (hasVertical) {
+    sourceEvents.forEach(e => {
+      e.lanes.textContent = lanes(row[e.field]);
+      e.button.classList.toggle("active",Boolean(row[e.field]));
+    });
+    const absent = choose("无样本","No sample");
+    set("rawError",row[29] ? format(row[30])+" m" : absent);
+    set("sentError",row[9] ? format(row[31])+" m" : absent);
+    set("pathError",format(row[32])+" m");
+  }
   diagnosticDetails(row);
   charts.forEach(drawCursor);
 }
@@ -264,7 +321,9 @@ const format = n => {
 };
 function background(chart) {
   const {canvas,base,lo,hi,span,color,values} = chart;
-  const width = canvas.clientWidth, height = canvas.clientHeight;
+  // A tab can be restored or resized before layout. Keep the bitmap
+  // drawable even on that first zero-sized pass, then remeasure it.
+  const width = Math.max(96,canvas.clientWidth), height = Math.max(36,canvas.clientHeight);
   const scale = Math.min(window.devicePixelRatio || 1,3);
   canvas.width = base.width = Math.round(width*scale);
   canvas.height = base.height = Math.round(height*scale);
@@ -337,10 +396,12 @@ $("prev").onclick = () => go(current-1);
 $("next").onclick = () => go(current+1);
 $("last").onclick = () => go(last,true);
 $("lang").onclick = () => { lang = 1-lang;translate(); };
-window.addEventListener("resize", () => {
+function redraw() {
   charts.forEach(background);
   checks.forEach(buildTrack);
-});
+}
+window.addEventListener("resize", redraw);
+window.addEventListener("pageshow", redraw);
 selectIssue();
 charts.forEach(background);
 translate();

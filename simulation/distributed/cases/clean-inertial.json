@@ -1,0 +1,18 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "clean-inertial",
+  "frames": 1000,
+  "height_check": true,
+  "rate_guard": true,
+  "inertial_guard": true,
+  "dual_window": true,
+  "events": [],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 1000,
+    "checkpoints": [
+      {"frame": 199, "check": {"votes0": 7, "reference": 0, "unavailable": 0}},
+      {"frame": 999, "check": {"reference": 0, "unavailable": 0, "height_m": [1.677,1.678]}}
+    ]
+  }
+}
