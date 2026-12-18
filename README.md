@@ -16,28 +16,6 @@ Why three lanes? When one controller produces a bad command, the other two may s
 
 > **Development and verification run in offline simulation.** Aircraft and installation evidence remains open. The project has no airworthiness, installation or crewed flight approval.
 
-## Ten receivers have a quorum. Whose command does the aircraft follow?
-
-At frame 200 of the [distributed simulation](simulation/distributed/README.md), propulsion station 4 misses P1 and selects P2. The other nine receivers select P1. The combined request differs from every complete command proposed by the three lanes. This happens in 17 of 225 frames.
-
-Run [this case](simulation/distributed/cases/station-split.json) locally. Inspect sources, votes, allocation residuals and aircraft response in the [offline viewer](simulation/viewer/README.md). [Recompute the moment from the assembled requests](simulation/reference/README.md) to see how much the choice matters.
-
-With Python 3.10+, CMake 3.20+, Ninja and a C11 compiler installed, run one command from the repository root. It builds the simulator, runs 38 cases and checks the results before writing a [bilingual lab](simulation/lab.py).
-
-```sh
-python3 -B simulation/lab.py --out ../triplex-lab
-```
-
-Open `../triplex-lab/review/english.html`. Select **One microsecond late** to see how a missed deadline affects a vote, or **Compare two runs in sync** for nine navigation comparisons. Add `--full` for four 138 s missions. On Windows use `py -3` in place of `python3` and add `--zig zig` for a Zig installation on the command path. Choose a fresh output directory for each run.
-
-### Explore an existing bench replay
-
-Download the repository and open the [bilingual replay](docs/v012/Replay.html) locally. Pick `spi` for lane withdrawal and re-entry, or `split` for a disagreement at receiver 9. Compare `i2c-common` and `branch-air` to see how the bus layout changes what remains available during an aborted transition.
-
-[![P2 misses a read at frame 200 and rejoins the vote at 220 after 20 matching frames](docs/v012/SPI.svg)](docs/v012/Guide.md)
-
-[See the complete sensor-to-control diagram](docs/v012/Flow.svg) · [Trace frame 200 through the code](docs/v012/Guide.md)
-
 ## Run your first simulation
 
 The reference aircraft has six tilting propulsors, a wing and four control surfaces. Watch it climb from hover, transfer lift to the wing, cruise, convert back, descend and hold a low hover. The simulation ends before touchdown.

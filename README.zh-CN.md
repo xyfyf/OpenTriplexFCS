@@ -16,28 +16,6 @@
 
 > **本项目在离线仿真环境中开发和验证。** 适航和实机装机证据保持开放。项目尚未取得适航、装机或载人飞行批准。
 
-## 十个接收端都有多数票，飞机会执行谁的指令？
-
-在[分布式仿真](simulation/distributed/README.zh-CN.md)的第 200 帧，4 号推进站没有收到 P1，于是选了 P2。其余九端选了 P1。十端拼出的整套指令与三条通道各自提出的指令都不同。这种情况在 225 帧中出现了 17 次。
-
-在本地运行[这个场景](simulation/distributed/cases/station-split.json)，用[离线回放](simulation/viewer/README.zh-CN.md)逐帧查看收到的来源、投票、分配残差和机体响应。也可以[重新计算混合指令产生的力矩](simulation/reference/README.zh-CN.md)，检查两种选源造成的差别。
-
-安装 Python 3.10+、CMake 3.20+、Ninja 和 C11 编译器后，从仓库根目录运行下面一条命令。[仿真实验室](simulation/lab.py)会自动构建、运行 38 个场景，核对结果后生成双语回放。
-
-```sh
-python3 -B simulation/lab.py --out ../triplex-lab
-```
-
-打开 `../triplex-lab/review/index.html`。选择**报文晚到 1 微秒**，查看截止时间怎样改变表决。选择**同步对照两条轨迹**，可逐帧比较 9 组导航实验。加 `--full` 可再运行四条 138 秒任务。Windows 可将 `python3` 换成 `py -3`，若已将 Zig 加入环境变量，可加 `--zig zig`。每次运行另选新目录。
-
-### 先看已有的台架演示
-
-下载仓库后，用浏览器打开[双语交互回放](docs/v012/Replay.html)。选择 `spi` 查看通道退出与恢复，选择 `split` 查看接收端 9 的不同投票。还可以对比 `i2c-common` 和 `branch-air`，看看改变总线连接会怎样影响从倾转返回悬停的能力。
-
-[![第 200 帧 P2 读取失败，恢复后连续 20 帧复核，第 220 帧重新投票](docs/v012/SPI.zh-CN.svg)](docs/v012/Guide.zh-CN.md)
-
-[查看从采集到控制的完整逻辑图](docs/v012/Flow.zh-CN.svg) · [跟着第 200 帧读代码](docs/v012/Guide.zh-CN.md)
-
 ## 运行第一次仿真
 
 当前的主模型有六组可倾转推进器、机翼和四个舵面。运行一次标称任务，可以看到飞行器从悬停爬升，逐步把升力交给机翼，进入巡航，再回转、下降并保持低空悬停。仿真到此结束，尚未模拟接地。
