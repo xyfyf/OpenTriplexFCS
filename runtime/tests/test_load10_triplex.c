@@ -3,6 +3,7 @@
 #include "load10.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define CHECK(x) do { if (!(x)) { \
     fprintf(stderr,"load10_triplex:%d: %s\n",__LINE__,#x); exit(EXIT_FAILURE); \
@@ -12,8 +13,7 @@
 enum { LANES=3, UNCONFIRMED=L10_SLOT_BYTES, CONFIRMED=UNCONFIRMED+1 };
 typedef struct { L10Store store; L10Boot boot; } Lane;
 
-/* Test-only observation of trusted boot snapshots against a specified plan.
- * This provides neither authentication nor coordinated commit. */
+/* Independent expectation from the actual volatile boot selections. */
 static bool agrees(const Lane lanes[LANES], uint32_t planned)
 {
     for (unsigned i=0; i<LANES; ++i) {
@@ -72,12 +72,20 @@ static unsigned run_case(const L10Store *base, uint32_t revision,
         }
     }
     CHECK(agrees(lanes,revision)==(accepted==LANES));
+    L10Triplex stores;
+    for (unsigned i=0; i<LANES; ++i) stores.lane[i]=lanes[i].store;
+    L10Review review=l10_review(&stores,revision);
+    CHECK(!review.unavailable && !review.trial);
     for (unsigned i=0; i<LANES; ++i) {
         uint32_t expected=outcome[i]==CONFIRMED ? revision : revision-1u;
+        CHECK(review.revision[i]==expected);
+        CHECK(((review.mismatch>>i)&1u)==(expected!=revision));
+        CHECK(!memcmp(&stores.lane[i],&lanes[i].store,sizeof stores.lane[i]));
         restart(&lanes[i],expected,false);
         if (lanes[i].boot.selected.revision==revision) ++observed;
     }
     CHECK(agrees(lanes,revision)==(accepted==LANES));
+    CHECK(review.matches==agrees(lanes,revision));
     CHECK(agrees(lanes,revision-1u)==(accepted==0u));
     return observed;
 }

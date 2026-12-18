@@ -1,5 +1,6 @@
 """Exercise the compiled simulator, retain adverse cases and check command-line behavior."""
 from pathlib import Path
+from itertools import product
 import argparse
 import csv
 import io
@@ -49,6 +50,42 @@ def evaluate(binary, case, out):
     if out:
         (out / (case + ".csv")).write_bytes(result.stdout)
     print(result.stderr.decode("ascii").strip())
+    return result
+
+
+def restarts(binary, reference):
+    """Independently predict boot selections for two plans and six RAM histories."""
+    selected = {"old": 1, "short": 1, "pending": 2, "tried": 1, "confirmed": 2, "empty": 0}
+    total = accepted = 0
+    for plan in (1, 2):
+        for history in product(selected, repeat=3):
+            revisions = [selected[h] for h in history]
+            missing = sum(1 << i for i, n in enumerate(revisions) if not n)
+            trial = sum(1 << i for i, h in enumerate(history) if h == "pending")
+            mismatch = sum(1 << i for i, n in enumerate(revisions) if n and n != plan)
+            ready = not (missing or trial or mismatch)
+            line = (f"RESTART plan={plan} selected={','.join(map(str, revisions))} unavailable={missing} "
+                    f"trial={trial} mismatch={mismatch} ready={int(ready)} committed=0")
+            args = ["track", "--restart", str(plan), *history]
+            result = subprocess.run([binary, *args], capture_output=True, timeout=40)
+            require(result.returncode == (0 if ready else 3), ("restart exit", args))
+            expected = [line] + (reference.stderr.decode("ascii").splitlines() if ready else [])
+            require(result.stderr.decode("ascii").splitlines() == expected, ("restart report", args))
+            require(result.stdout == (reference.stdout if ready else b""), ("restart trace", args))
+            accepted += int(ready)
+            total += 1
+    require((total, accepted) == (432, 28), "restart coverage")
+    for tail in (["--restart", "0", "old", "old", "old"], ["--restart", "1", "old", "old"],
+                 ["--restart", "1", "old", "bad", "old"], ["--invalid", "1", "old", "old", "old"]):
+        result = subprocess.run([binary, "track", *tail], capture_output=True, timeout=10)
+        require(result.returncode == 2 and not result.stdout, ("invalid history", tail))
+    for params in (["track", "0", "0", "0", "0"], ["endpoint"]):
+        base = subprocess.run([binary, *params], capture_output=True, timeout=40)
+        actual = subprocess.run([binary, *params, "--restart", "2", *(["confirmed"]*3)],
+                                capture_output=True, timeout=40)
+        require(base.stdout and base.stdout == actual.stdout and base.returncode == actual.returncode,
+                ("restart changed scenario", params))
+    print(f"RAM restart checks: {total} combinations, {accepted} identical runs, {total-accepted} blocked.")
 
 
 def main():
@@ -61,8 +98,10 @@ def main():
         if args.out.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
             parser.error("Choose a new path outside the repository")
         args.out.mkdir(parents=True, exist_ok=False)
-    for case in ("track","spi","gnss","pair","bias","common","endpoint",*(f"loss{k}" for k in range(6))):
+    reference = evaluate(binary, "track", args.out)
+    for case in ("spi","gnss","pair","bias","common","endpoint",*(f"loss{k}" for k in range(6))):
         evaluate(binary, case, args.out)
+    restarts(binary, reference)
     for params in ([], ["unrecognized"], ["track", "0", "0", "0", "NaN"],
                    ["track", "5.01", "0", "0", "1"], ["spi", "0", "0", "0", "0"]):
         res = subprocess.run([binary, *params], capture_output=True, timeout=10)

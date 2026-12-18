@@ -13,7 +13,7 @@ From the repository root, use trusted tools and a new build directory outside th
 ```sh
 cmake -S . -B ../ot-tests -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build ../ot-tests --parallel 3
-ctest --test-dir ../ot-tests -R "load10|reentry" -V
+ctest --test-dir ../ot-tests -R "load10|restart10|reentry" -V
 python3 -B hardware/test/campaign.py ../ot-tests --injections-only
 python3 -B runtime/avionics/reentry11.py --build ../ot-tests
 python3 -B runtime/avionics/reentry11.py --build ../ot-tests --event commit-after
@@ -56,14 +56,39 @@ The [three-lane test](../../runtime/tests/test_load10_triplex.c) calls [L10](../
 | 2 | 390 | Mixed, reject |
 | 3 | 2 | All confirmed and compatible, accept |
 
-The test enumerates `2 × 66³ = 574,992` combinations. The 25,740 mixed results **do not estimate a failure rate**. In `[2,2,1]` the third lane already tried revision 2 and rejects a direct retry. After all lanes independently confirm revision 3 the check passes even if the active slot indices differ. This test-only check has no control authority. It does not model real flash, torn confirmation markers, signatures, a trusted monotonic counter or atomic commitment across lanes. CRC provides no source authentication.
+The test enumerates `2 × 66³ = 574,992` combinations and compares the read-only review with each lane's actual boot selection. The 25,740 mixed results **do not estimate a failure rate**. In `[2,2,1]` the third lane already tried revision 2 and rejects a direct retry. After all lanes independently confirm revision 3 the check passes even if the active slot indices differ.
+
+### Block incompatible configurations before frame zero
+
+The [hover simulator](../../runtime/cli.c) can start from three parameter snapshots. Run these commands separately. The first three should exit with code 3 and empty standard output. The fourth starts and completes 3,000 frames. On Windows add `.exe` to each executable name.
+
+```sh
+../ot-tests/triplex_sil track --restart 2 confirmed confirmed tried
+../ot-tests/triplex_sil track --restart 2 pending pending pending
+../ot-tests/triplex_sil track --restart 2 confirmed empty confirmed
+../ot-tests/triplex_sil track --restart 2 confirmed confirmed confirmed > ../ot-tests/track.csv
+python3 -B tools/scenarios.py ../ot-tests/triplex_sil
+```
+
+The arguments select the plan, P1, P2 and P3 in that order. Each invocation creates fresh RAM records. The first command reports `selected=2,2,1`, `mismatch=4` and `committed=0` on standard error. In the second, all three select revision 2 but `trial=7`. The third lacks P2, so `unavailable=2`. Bits 0 to 2 correspond to P1 through P3. The restart line counts commits at initialization only.
+
+| Lane input | History from revision 1 | Next boot selection |
+|---|---|---|
+| `old`, `short`, `tried` | No update, 63 bytes written, or revision 2 already tried without confirmation | Confirmed 1 |
+| `pending` | Complete write of 2, never tried | Trial 2, block the hover loop |
+| `confirmed` | Revision 2 tried and confirmed | Confirmed 2 |
+| `empty` | Both slots blank | Unavailable, reported as 0 |
+
+The [CLI check](../../tools/scenarios.py) covers 432 combinations of two plans and six histories per lane. The 27 runs matching plan 1 and one run matching plan 2 produce byte-identical output to the default trajectory from the same build. The other 404 stop before the first frame. The [startup test](../../runtime/tests/test_restart10.c) flips every bit in the selected slot of each lane, one at a time. All 1,536 local fallbacks must block plan 2.
+
+The [startup path](../../runtime/src/triplex10.c) reads private copies so repeated reviews cannot consume a trial. Physical parameters stay fixed across revision labels. The caller supplies a trusted plan. This check misses a common rollback of all stores and the plan itself. It covers cold starts of the T10 hover simulator only. In-flight rejoining and the tilt model remain outside its scope. No real flash, atomic cross-lane update, digital signature or trusted monotonic counter is modeled. CRC provides no source authentication.
 
 ## Traceability and remaining work
 
 | Local test | Related requirements | Gates and future trials | Missing evidence |
 |---|---|---|---|
 | `prepare-before`, `commit-after`, `wait` | SW-05, SYS-07 | F04, A06 / A07, H03 | Real schedules, external supervision and hardware response |
-| `test_load10_triplex` | HW-15, SW-04 | F06, A09, H09 | Trusted version origin, update authority, power loss on actual storage and rejoining |
+| `test_load10_triplex`, `test_restart10`, `--restart` | HW-15, SW-04 | F06, A09, H09 | Trusted version origin, update authority, power loss on actual storage and rejoining |
 
 The [requirements register](../../runtime/trace.csv), [gates](../gates.csv) and [physical tests](../hil_cases.csv) retain their own identifiers. These links express relevance only. All crewed-flight gates are open and all physical tests remain unexecuted.
 

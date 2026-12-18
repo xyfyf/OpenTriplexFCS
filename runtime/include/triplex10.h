@@ -10,6 +10,7 @@
 #include "guards10.h"
 #include "vertical11.h"
 #include "pad11.h"
+#include "load10.h"
 
 enum T10Result {
     T10_OK, T10_BOOT, T10_SEQUENCE, T10_INPUT, T10_METROLOGY,
@@ -68,6 +69,10 @@ bool t10_plant_step(T10Plant *plant, const double command[6], unsigned failed,
                     const double disturbance[3]);
 bool t10_power(const double thrust[6],double load[4]);
 bool t10_init(T10Run *run);
+/* Host-only cold initialization. Resets even a previously active run.
+ * A failed review leaves the run stopped before frame zero. */
+bool t10_init_from_stores(T10Run *run, const L10Triplex *stores,
+                          uint32_t planned, L10Review *review);
 unsigned t10_step(T10Run *run, const T10Input *in);
 /* The guarded mode cannot revert to legacy admission during a run. */
 unsigned t11_step(T10Run *run, const T10Input *in, const V11Pair *measurements);

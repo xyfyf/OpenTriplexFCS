@@ -187,6 +187,24 @@ jobs:
           python3 -I -B -S assurance/simulation/test_stops.py --study "$s"
           test -s "$RUNNER_TEMP/recovery.html"
           test -z "$(git status --porcelain)"
+  full_lab:
+    name: Distributed flight lab / GCC full
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CC: gcc
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build isolated lane and receiver simulator
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/host" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/host" --target triplex_node --parallel 3
+      - name: Exercise all 42 cases, lane replay and independent dynamics
+        run: bash .github/scripts/check-lab.sh --full
+      - name: Verify a clean checkout
+        run: test -z "$(git status --porcelain)"
   host:
     name: ${{ matrix.cc }} / ${{ matrix.mode }}
     runs-on: ubuntu-24.04
@@ -231,21 +249,8 @@ jobs:
           python3 -B assurance/simulation/verify.py --build "$b" --run "$s"
           python3 -B assurance/simulation/test_verify.py --build "$b" --run "$s"
       - name: Exercise isolated lanes, local decisions and the independent dynamics check
-        run: |
-          b="$RUNNER_TEMP/host"
-          s="$RUNNER_TEMP/lab"
-          flags=()
-          if [ "$MODE" = Release ] && [ "$CC" = gcc ]; then flags+=(--full); fi
-          python3 -B simulation/distributed/test_distributed.py --build "$b"
-          python3 -B simulation/distributed/test_replay_lanes.py --build "$b"
-          python3 -B simulation/distributed/test_station_cap.py --build "$b"
-          python3 -B simulation/distributed/test_sustained.py --build "$b"
-          python3 -B simulation/lab.py --build "$b" --out "$s" "${flags[@]}"
-          python3 -B assurance/simulation/test_distributed.py --run "$s/records" "${flags[@]}"
-          python3 -B simulation/feedback/run.py --run "$s/records"
-          python3 -B simulation/viewer/build.py "$s/records/loss-feedforward" --out "$RUNNER_TEMP/loss.html" --lang en
-          test -s "$s/review/index.html" && test -s "$s/review/english.html" && test -s "$s/review/compare.html"
-          test -s "$s/review/timing.html"
+        if: matrix.mode != 'Release' || matrix.cc != 'gcc'
+        run: bash .github/scripts/check-lab.sh
       - name: Retain favorable and adverse station-loss onset comparisons
         if: matrix.cc == 'gcc' && matrix.mode == 'Release'
         run: |

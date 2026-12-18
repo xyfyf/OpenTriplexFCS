@@ -13,6 +13,13 @@ typedef struct {
 } L10Config;
 
 typedef struct { uint8_t slot[2][L10_SLOT_BYTES]; } L10Store;
+enum { L10_LANES = 3 };
+typedef struct { L10Store lane[L10_LANES]; } L10Triplex;
+typedef struct {
+    uint32_t revision[L10_LANES]; /* zero when no record can be selected */
+    unsigned unavailable, trial, mismatch; /* bit 0 = P1, bit 2 = P3 */
+    bool matches;
+} L10Review;
 typedef struct {
     uint32_t active;
     bool running;
@@ -29,5 +36,8 @@ bool l10_stage(L10Store *store, const L10Boot *boot, const L10Config *cfg,
                size_t write_budget);
 bool l10_boot(L10Store *store, L10Boot *boot);
 bool l10_accept(L10Store *store, L10Boot *boot);
+/* Preview one cold selection per RAM snapshot. Never spend a trial or
+ * confirm an update. The nonzero planned revision is a trusted input. */
+L10Review l10_review(const L10Triplex *stores, uint32_t planned);
 bool l10_startup(void);
 #endif

@@ -164,11 +164,38 @@ bool l10_accept(L10Store *s, L10Boot *b)
     return true;
 }
 
+L10Review l10_review(const L10Triplex *stores, uint32_t planned)
+{
+    L10Review r={0};
+    for (unsigned i=0; i<L10_LANES; ++i) {
+        const unsigned bit=1u<<i;
+        if (!stores) {
+            r.unavailable|=bit;
+            continue;
+        }
+        /* Booting a pending record writes TRIED. Work on a private copy
+         * so a rejected review cannot silently advance a subsequent one. */
+        L10Store snapshot=stores->lane[i];
+        L10Boot b={0};
+        if (!l10_boot(&snapshot,&b) || !b.running || b.active>=L10_NONE ||
+            !l10_compatible(&b.selected)) {
+            r.unavailable|=bit;
+            continue;
+        }
+        r.revision[i]=b.selected.revision;
+        if (b.trial) r.trial|=bit;
+        if (r.revision[i]!=planned) r.mismatch|=bit;
+    }
+    r.matches=planned!=0u && !(r.unavailable|r.trial|r.mismatch);
+    return r;
+}
+
 bool l10_startup(void)
 {
-    L10Store s={0};
-    L10Boot b={0};
-    return l10_factory(&s,&b) && l10_boot(&s,&b) &&
-           b.running && !b.trial && b.active==0u &&
-           l10_compatible(&b.selected) && b.selected.revision==1u;
+    L10Triplex stores={0};
+    for (unsigned i=0; i<L10_LANES; ++i) {
+        L10Boot b={0};
+        if (!l10_factory(&stores.lane[i],&b)) return false;
+    }
+    return l10_review(&stores,1u).matches;
 }

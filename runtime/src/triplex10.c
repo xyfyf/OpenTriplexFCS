@@ -22,11 +22,11 @@ static unsigned record(T10Run *s,T10Record *r,unsigned result)
     s->terminal=result;
     return result;
 }
-bool t10_init(T10Run *s)
+static bool initialize(T10Run *s,bool matches)
 {
     if(!s)return false;
     memset(s,0,sizeof *s);
-    if(!l10_startup()) {s->terminal=T10_BOOT;return false;}
+    if(!matches) {s->terminal=T10_BOOT;return false;}
     t10_plant_reset(&s->plant);
     s->allocator.profile=810;
     for(unsigned j=0;j<6;j++)s->allocator.prior[j]=s->plant.thrust[j];
@@ -40,6 +40,17 @@ bool t10_init(T10Run *s)
     v11_reset(&s->vertical);
     s->started=true;
     return true;
+}
+bool t10_init(T10Run *s)
+{
+    return initialize(s,l10_startup());
+}
+bool t10_init_from_stores(T10Run *s,const L10Triplex *stores,
+                          uint32_t planned,L10Review *review)
+{
+    L10Review result=l10_review(stores,planned);
+    if(review)*review=result;
+    return initialize(s,result.matches);
 }
 static bool input_ok(const T10Input *in)
 {

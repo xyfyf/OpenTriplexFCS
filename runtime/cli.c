@@ -10,9 +10,10 @@ static T10Run rig;
 
 static int usage(void)
 {
-    fputs("triplex_sil SCENARIO [N_m E_m D_m yaw_rad]\n"
+    fputs("triplex_sil SCENARIO [N_m E_m D_m yaw_rad] [--restart PLAN P1 P2 P3]\n"
           "  track | spi | gnss | pair | bias | common | endpoint | loss0 ... loss5\n"
           "  targets are optional and apply to track only. Absolute NED within +/-5 m.\n"
+          "  PLAN is 1 or 2. Each RAM lane: old | short | pending | tried | confirmed | empty\n"
           "  stdout: CSV after each accepted 5 ms step. stderr: run summary.\n"
           "  exit 0: horizon reached. 2: usage. 3: simulation stopped. 4: output error.\n",stderr);
     return 2;
@@ -24,8 +25,46 @@ static int parse(const char *s, double *v)
     *v=strtod(s,&end);
     return end!=s && *end=='\0' && !errno && isfinite(*v);
 }
+/* Construct a synthetic record history, then drop all volatile state. */
+static int history(L10Store *store,const char *name)
+{
+    if(!strcmp(name,"empty"))return 0;
+    L10Boot boot={0};
+    if(!l10_factory(store,&boot))return 3;
+    if(!strcmp(name,"old"))return 0;
+    L10Config update=l10_default();
+    update.revision=2u;
+    if(!strcmp(name,"short"))
+        return l10_stage(store,&boot,&update,L10_SLOT_BYTES-1u)?3:0;
+    if(strcmp(name,"pending")&&strcmp(name,"tried")&&strcmp(name,"confirmed"))return 2;
+    if(!l10_stage(store,&boot,&update,L10_SLOT_BYTES))return 3;
+    if(!strcmp(name,"pending"))return 0;
+    if(!l10_boot(store,&boot)||!boot.trial)return 3;
+    if(!strcmp(name,"tried"))return 0;
+    return l10_accept(store,&boot)?0:3;
+}
+static int restart(char *const args[])
+{
+    if(strcmp(args[0],"--restart")||(strcmp(args[1],"1")&&strcmp(args[1],"2")))return usage();
+    const unsigned plan=!strcmp(args[1],"1")?1u:2u;
+    L10Triplex stores={0};
+    for(unsigned i=0;i<L10_LANES;i++){
+        int result=history(&stores.lane[i],args[2u+i]);
+        if(result==2)return usage();
+        if(result){fputs("RAM setup failed\n",stderr);return result;}
+    }
+    L10Review r;
+    bool ready=t10_init_from_stores(&rig,&stores,plan,&r);
+    if(fprintf(stderr,"RESTART plan=%u selected=%u,%u,%u unavailable=%u trial=%u "
+               "mismatch=%u ready=%u committed=%u\n",plan,
+               (unsigned)r.revision[0],(unsigned)r.revision[1],(unsigned)r.revision[2],
+               r.unavailable,r.trial,r.mismatch,(unsigned)ready,rig.sink.committed)<0)return 4;
+    return ready?0:3;
+}
 int main(int argc,char **argv)
 {
+    const bool with_stores=argc==7||argc==11;
+    if(with_stores)argc-=5;
     if(argc!=2 && argc!=6)return usage();
     const char *id=argv[1];
     const char *const kinds[]={"track","spi","gnss","pair","bias","common","endpoint",
@@ -39,7 +78,10 @@ int main(int argc,char **argv)
             if(!parse(argv[2+k],&goal.p[k])||fabs(goal.p[k])>5)return usage();
         if(!parse(argv[5],&goal.yaw)||fabs(goal.yaw)>6.283185307179586)return usage();
     }
-    if(!t10_init(&rig)){fputs("Startup validation failed\n",stderr);return 3;}
+    if(with_stores){
+        int result=restart(argv+argc);
+        if(result)return result;
+    }else if(!t10_init(&rig)){fputs("Startup validation failed\n",stderr);return 3;}
     puts("frame,time_s,n_m,e_m,down_m,vdown_mps,qw,qx,qy,qz,eligible,votes,selected,backup_available,"
          "substituted_height,epoch,isolated,unmet,lo_N,li_N,lt_N,ro_N,ri_N,rt_N,source,action");
     double peak_down=0,peak_up=0;

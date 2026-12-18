@@ -13,7 +13,7 @@
 ```sh
 cmake -S . -B ../ot-tests -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build ../ot-tests --parallel 3
-ctest --test-dir ../ot-tests -R "load10|reentry" -V
+ctest --test-dir ../ot-tests -R "load10|restart10|reentry" -V
 python3 -B hardware/test/campaign.py ../ot-tests --injections-only
 python3 -B runtime/avionics/reentry11.py --build ../ot-tests
 python3 -B runtime/avionics/reentry11.py --build ../ot-tests --event commit-after
@@ -56,14 +56,39 @@ python3 -B runtime/avionics/reentry11.py --build ../ot-tests --event commit-afte
 | 2 | 390 | 混合，拒绝 |
 | 3 | 2 | 三路已确认且兼容，通过 |
 
-合计 `2 × 66³ = 574,992` 组。25,740 组混合来自穷举，**不能用于估计失效率**。在 `[2,2,1]` 中，第三路已尝试过修订 2，直接重试同一修订会被拒绝。三路分别确认修订 3 后，活动槽号即使不同也可通过。检查只在测试程序内使用，不改变控制权限。试验没有模拟真实闪存、确认标志写入撕裂、数字签名、可信单调计数器或三路原子提交。CRC 不能认证来源。
+合计 `2 × 66³ = 574,992` 组。每组将只读检查的结果逐路与独立重启的选槽结果核对。25,740 组混合来自穷举，**不能用于估计失效率**。在 `[2,2,1]` 中，第三路已尝试过修订 2，直接重试同一修订会被拒绝。三路分别确认修订 3 后，活动槽号即使不同也可通过。
+
+### 在第 0 帧之前拦截不一致的配置
+
+[悬停仿真](../../runtime/cli.c)可以从三路参数快照启动。以下命令分别运行，前三条预期退出码为 3，标准输出为空。第四条通过启动检查，完成 3,000 帧。Windows 下给可执行文件名加上 `.exe`。
+
+```sh
+../ot-tests/triplex_sil track --restart 2 confirmed confirmed tried
+../ot-tests/triplex_sil track --restart 2 pending pending pending
+../ot-tests/triplex_sil track --restart 2 confirmed empty confirmed
+../ot-tests/triplex_sil track --restart 2 confirmed confirmed confirmed > ../ot-tests/track.csv
+python3 -B tools/scenarios.py ../ot-tests/triplex_sil
+```
+
+参数依次是计划修订、P1、P2、P3。每次命令都从新的 RAM 构造记录。第一条在标准错误中显示 `selected=2,2,1`、`mismatch=4` 和 `committed=0`。第二条虽为 `2,2,2`，三路均待试用，`trial=7`。第三条缺少 P2，`unavailable=2`。掩码从最低位起对应 P1、P2、P3。启动报告中的提交数只统计初始化时刻。
+
+| 每路输入 | 在修订 1 基础上模拟的历史 | 下次启动选中的修订 |
+|---|---|---|
+| `old`、`short`、`tried` | 保持原状、写入 63 字节、已试用 2 但未确认 | 已确认的 1 |
+| `pending` | 完整写入 2，尚未试用 | 试用 2，拒绝进入悬停循环 |
+| `confirmed` | 试用并确认 2 | 已确认的 2 |
+| `empty` | 两槽为空 | 无可用记录，报告 0 |
+
+[命令行核查](../../tools/scenarios.py)遍历两项计划与每路六种历史的 432 组组合。计划 1 的 27 组和计划 2 的 1 组通过，输出与同一构建的默认轨迹逐字节一致，其余 404 组均在首帧前停止。[启动试验](../../runtime/tests/test_restart10.c)还逐位破坏各路活动槽，共 1,536 次，检查本地回退后计划 2 仍被拒绝。
+
+[启动入口](../../runtime/src/triplex10.c)仅对副本试读，重复检查不会消耗试用机会。各修订的物理参数固定，只有编号变化。计划来自可信调用方，若三路和计划一起回到旧版，本检查无法识别。该检查只约束 T10 悬停模型的冷启动，未覆盖飞行中重新加入或倾转模型。这里没有真实闪存、三路原子提交、数字签名或可信单调计数器。CRC 不能认证来源。
 
 ## 证据可追溯到哪里
 
 | 本地试验 | 待验证需求 | 关口和后续试验 | 仍缺少的证据 |
 |---|---|---|---|
 | `prepare-before`、`commit-after`、`wait` | SW-05、SYS-07 | F04，A06 / A07，H03 | 实际调度、外部监视和硬件响应 |
-| `test_load10_triplex` | HW-15、SW-04 | F06，A09，H09 | 可信版本来源、更新权限、断电介质与重新加入 |
+| `test_load10_triplex`、`test_restart10`、`--restart` | HW-15、SW-04 | F06，A09，H09 | 可信版本来源、更新权限、断电介质与重新加入 |
 
 [父需求表](../../runtime/trace.csv)、[关口](../gates.zh-CN.csv)与[实物试验表](../hil_cases.zh-CN.csv)保留各自的编号。这里列出相关性，所有载人关口仍开放，实物试验仍未运行。
 

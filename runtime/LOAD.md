@@ -8,9 +8,13 @@
 
 ## Startup contract · 启动约定
 
-`l10_startup()` creates a fresh local store and volatile context, initializes factory slot 0, scans both slots, checks CRC and compatibility, and requires a confirmed revision 1 in slot 0. Each call starts from blank memory. It provides a Boolean startup check only. To model multiple restarts, retain the same `L10Store` and use the lower-level API with one live `L10Boot` context per store.
+`l10_startup()` creates three fresh RAM stores with factory revision 1 confirmed in slot 0. It calls `l10_review()` with plan 1. For a restart, retain one `L10Store` per lane, complete maintenance with at most one live `L10Boot` per store, then give the three snapshots to `t10_init_from_stores()`. This cold initialization clears the previous hover run, including its counters. An unavailable selection, outstanding trial or revision mismatch leaves the simulator stopped at `T10_BOOT` with no output frame.
 
-`l10_startup()` 每次创建新的空白内存和易失上下文，在 0 槽写入出厂参数，扫描双槽并检查 CRC 与兼容性，要求选中已确认的 0 槽修订版 1。此入口仅返回启动检查结果。模拟多次重启时，保留同一个 `L10Store`，用底层接口操作，每个存储区只允许一个有效的 `L10Boot` 上下文。
+`l10_startup()` 每次创建三份独立的空白内存，在各自的 0 槽写入已确认的出厂修订 1，随后调用 `l10_review()` 核对计划 1。模拟重启时，每路保留一份 `L10Store`，维护时每份只允许一个有效的 `L10Boot` 上下文。维护结束后，将三路快照交给 `t10_init_from_stores()`。这次冷启动会清空上一次悬停运行及其计数。任何一路无可用记录、选中待试用记录或与计划修订不符，仿真停在 `T10_BOOT`，不产生输出帧。
+
+`l10_review()` calls `l10_boot()` on private copies. Reading the report never consumes a trial. Each mask uses bits 0–2 for P1–P3. A missing selection has revision 0 and sets only `unavailable`. A trial may also set `mismatch`. A nonzero plan comes from the caller and has no authentication or freshness check. A previously attempted, unconfirmed update can fall back to the old revision and match an explicit plan for that revision.
+
+`l10_review()` 只对副本调用 `l10_boot()`，读取报告不会消耗试用机会。各掩码的第 0 至 2 位依次表示 P1 至 P3。没有可选记录时修订号记为 0，该路只置 `unavailable`。试用状态和修订不符可以同时出现。计划由调用方提供，必须非零，未验证其来源或时效。试用过但未确认时可回退到旧修订，若计划明确要求该旧修订，检查可以通过。
 
 | Parameter / 参数 | Required value / 要求 |
 |---|---|
