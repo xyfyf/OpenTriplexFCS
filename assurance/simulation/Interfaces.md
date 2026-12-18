@@ -1,0 +1,73 @@
+# All three lanes started. Do they agree on configuration?
+
+[简体中文](Interfaces.zh-CN.md) · [Safety review](README.md) · [Partition interfaces](../../runtime/avionics/README.md) · [Parameter slots](../../runtime/LOAD.md)
+
+**Three successful starts can hide a configuration mismatch.** All three lanes try revision 2. Only two confirm it. On the next simulated restart each lane finds a complete, compatible record. Together they select `[2,2,1]`. A startup counter or a majority decision alone would miss the disagreement.
+
+The public part of an [open avionics discussion](https://homebuiltairplanes.com/threads/people-projects-working-toward-potentially-certifiable-hardware-or-software-in-the-open-source-avionics-space.51467/) suggested several leads. The original sources below bound each claim. Both experiments use this project's code. Neither imports an external kernel, bootloader, firmware image or licensed data package.
+
+## Reproduce the experiments
+
+From the repository root, use trusted tools and a new build directory outside the checkout. Use Python 3.10+, CMake 3.20+, Ninja and a C11 compiler. The [build notes](../../runtime/CMAKE.md) cover Zig on Windows.
+
+```sh
+cmake -S . -B ../ot-tests -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build ../ot-tests --parallel 3
+ctest --test-dir ../ot-tests -R "load10|reentry" -V
+python3 -B runtime/avionics/reentry11.py --build ../ot-tests
+python3 -B runtime/avionics/reentry11.py --build ../ot-tests --event commit-after
+```
+
+The last command selects 48 cases where the commit callback has already switched the active image when recursive entry occurs. Select `--event wait` for the wait boundary. The runner computes SHA-256 over the selected inputs and observations in a fixed order. Field checks determine the result. The digest helps compare runs.
+
+## Experiment 1. A callback enters the periodic process on the same stack
+
+In each 5 ms cycle the [partition adapter](../../runtime/avionics/apex11.c) reads a sample, prepares a candidate, writes a preparation diagnostic and then commits local state. The diagnostic only describes preparation. The [fixture](../../runtime/avionics/host/test_reentry11.c) calls the same entry point while a service or application callback is still running.
+
+| Interruption | Reproduced before the fix | Checked now |
+|---|---|---|
+| `prepare-before` | Early cleanup left a candidate pending after the outer callback returned | One cleanup after return. The active image is unchanged byte for byte |
+| `commit-after` | One frame counted as both committed and discarded. Single-clock completion could overwrite the first fault on the last frame | One successful switch, no discard. Retain `REENTRY` and the original frame number |
+| `wait` | Health monitoring recorded the current frame while the review advanced and read another clock | Both records identify the same frame. No next-frame clock read. Keep the committed state |
+
+The driver latches the first fault. Only the outer caller settles the transaction and reports it. Once a commit callback starts, the driver cannot prevent a switch inside it. A successful callback must have changed the live image. A failed callback must leave it unchanged. In `commit-before` the callback continues and commits. In `commit-fail` it declines. A failure with the frame already live sets `failed_after_commit=1`. This includes ordinary wait timeouts in this revision. Their status remains `WAIT`. The [historical table](../../docs/v011/data/partitions.csv) retains the earlier flag value. Recursive calls during cleanup or health reporting cannot trigger a second discard or report.
+
+The [expected transitions](../../runtime/avionics/reentry11.py) specify clock reads, accepted preparations, successful diagnostic writes, image changes, cleanups and first faults independently of the observed output. Each case runs in a fresh process with 15 checked fields. Each interface, application and startup combination covers the following cases.
+
+- A single clock gives 59 cases. Inject 17 events at frames 0, 1 and 2. Three wait events apply only to frames 0 and 1 because there is no final wait. Controls cover nominal execution and rejection of nested installation.
+- Adding a second clock gives 74 cases with five additional checkpoints on three frames. Two synthetic layouts, hover and tilt applications, and cold and warm startup give `2 × 2 × 2 × (59 + 74) = 1,064` cases. These short traces exercise only the first three cycles.
+- The [instruction check](../../runtime/avionics/cross11.py) uses a counter application. Both big-endian architectures run both layouts, with 34 cases each including 10 new reentry cases. Install Zig, Unicorn and pyelftools as described in the [peripheral notes](../../simulation/peripheral/README.md) and run `python3 -B runtime/avionics/cross11.py --zig zig`.
+
+These tests cover synchronous reentry under one owner. Preemption, concurrent writers, thread safety, hardware timing and actual partition isolation remain unverified.
+
+## Experiment 2. Independent confirmation and fallback
+
+The [three-lane test](../../runtime/tests/test_load10_triplex.c) calls [L10](../../runtime/src/load10.c) directly. Each lane has 64 incomplete write budgets, one full unconfirmed trial and one confirmed trial. Revisions 1 to 2 and 2 to 3 exercise opposite slot directions. A restart clears the volatile context.
+
+| Lanes on the new revision after restart | Combinations | Check against the planned new revision |
+|---|---:|---|
+| 0 | 549,250 | All old, reject |
+| 1 | 25,350 | Mixed, reject |
+| 2 | 390 | Mixed, reject |
+| 3 | 2 | All confirmed and compatible, accept |
+
+The test enumerates `2 × 66³ = 574,992` combinations. The 25,740 mixed results **do not estimate a failure rate**. In `[2,2,1]` the third lane already tried revision 2 and rejects a direct retry. After all lanes independently confirm revision 3 the check passes even if the active slot indices differ. This test-only check has no control authority. It does not model real flash, torn confirmation markers, signatures, a trusted monotonic counter or atomic commitment across lanes. CRC provides no source authentication.
+
+## Traceability and remaining work
+
+| Local test | Related requirements | Gates and future trials | Missing evidence |
+|---|---|---|---|
+| `prepare-before`, `commit-after`, `wait` | SW-05, SYS-07 | F04, A06 / A07, H03 | Real schedules, external supervision and hardware response |
+| `test_load10_triplex` | HW-15, SW-04 | F06, A09, H09 | Trusted version origin, update authority, power loss on actual storage and rejoining |
+
+The [requirements register](../../runtime/trace.csv), [gates](../gates.csv) and [physical tests](../hil_cases.csv) retain their own identifiers. These links express relevance only. All crewed-flight gates are open and all physical tests remain unexecuted.
+
+## What informed the design
+
+| Primary source | Method and limits |
+|---|---|
+| [RTEMS 6.3 condition example](https://docs.rtems.org/docs/6.3/eng/req/howto.html#example), [traceability](https://docs.rtems.org/docs/6.3/eng/req/traceability.html), [prequalification](https://docs.rtems.org/docs/6.3/eng/prequalification.html) | Specify inputs and postconditions before generating trials. Check planned counts and omissions. Final qualification depends on the target system and hardware. |
+| [ESA presentation, 2018, slides 3–5](https://microelectronics.esa.int/gr740/rtems-smp-02122018-FSC_v3.pdf) | Slide 3 describes the EDISOFT variant based on RTEMS 4.8.0 as DAL-B qualified with a separately licensed data pack. Slide 5 places DO-178C outside the separate SMP contract. These statements confer no civil aviation level on upstream RTEMS or this project. |
+| [Phoenix sample project](https://github.com/phoenix-rtos/phoenix-rtos-project), [January 2026 announcement](https://phoenix-rtos.com/2026/01/12/phoenix-systems-and-licrit-announce-partnership-towards-aviation-certification-of-phoenix-rtos-178/) | Distinguish the interface, actual kernel and delivered evidence. The announcement describes ongoing work, initially targeting the microkernel up to DAL B. This project runs two self-contained APEX fixtures. |
+| [wolfBoot backup and restore](https://www.wolfssl.com/products/wolfboot/), [wolfCrypt avionics product](https://www.wolfssl.com/wolfssl-support-178-dal/) | Exercise trial, confirmation and fallback separately. Our experiment uses RAM parameter records only. Neither product is integrated. |
+| [FlyONSPEED](https://www.flyonspeed.org/), [Open-DO interview](https://opensource.com/government/13/4/can-do-interview) | Help contributors follow [hardware design](../../hardware/README.md) through tests and counterexamples. A change should identify the affected assumption, a reproducible failure and a comparison after the fix. |

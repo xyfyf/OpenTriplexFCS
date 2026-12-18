@@ -392,7 +392,8 @@ int main(int argc,char **argv)
     }else if(started){
         const T10Run *s=s11_current(&images);
         assert(s&&s->sink.committed==r.committed&&!s11_pending(&images));
-        if(r.status!=P11_DONE&&r.status!=P11_WAIT)
+        if(r.status==P11_WAIT)assert(r.failed_after_commit==1);
+        if(r.status!=P11_DONE&&!r.failed_after_commit)
             assert(!memcmp(s,&snapshot,sizeof snapshot));
         if(r.committed==400)assert(s->plant.body.p[2]<-.1&&s->plant.body.p[2]>-.9);
     }

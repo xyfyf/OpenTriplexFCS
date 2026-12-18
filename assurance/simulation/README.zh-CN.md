@@ -1,6 +1,6 @@
 # 三余度飞控仿真的系统安全评审
 
-[English](README.md) · [运行场景](../../simulation/README.zh-CN.md) · [危险假设](../Basis.zh-CN.md) · [需求追溯](../../runtime/TRACE.md)
+[English](README.md) · [运行场景](../../simulation/README.zh-CN.md) · [危险假设](../Basis.zh-CN.md) · [需求追溯](../../runtime/TRACE.md) · [分区重入与三路参数回退](Interfaces.zh-CN.md)
 
 ## 外侧推进站失效后的下降
 

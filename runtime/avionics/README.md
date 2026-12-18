@@ -1,6 +1,6 @@
 # VxWorks 653 and INTEGRITY-178 integration review
 
-[简体中文](README.zh-CN.md) · [Reproduce the study](../../docs/v011/Reproduce.md) · [Results and adverse cases](../../docs/v011/Review.md) · [Legacy APEX10](APEX10.md)
+[简体中文](README.zh-CN.md) · [Reproduce the study](../../docs/v011/Reproduce.md) · [Results and adverse cases](../../docs/v011/Review.md) · [Reentry and configuration agreement](../../assurance/simulation/Interfaces.md) · [Legacy APEX10](APEX10.md)
 
 **Evidence level — host interface tests.** A common partition application runs against two intentionally different synthetic C bindings. These exercise APEX calls, sampling, state changes and error handling. Both layouts are project assumptions. No supplier headers, SDK build, commercial kernel, generated partition, physical I/O or demonstrated temporal or spatial isolation are present.
 

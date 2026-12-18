@@ -64,6 +64,10 @@ def partition(elf, key):
         (17, 0, 4, 4, 0, 4), (19, 4, 2, 1, 1, 2),
         (19, 7, 2, 2, 0, 2), (19, 2, 1, 1, 0, 1),
     ]
+    # Reentry during prepare, final commit, wait, rejected commit and write.
+    # Run the identical observation contract with and without the second clock.
+    cases += [(18, 0, 1, 1, 1, 1), (18, 0, 2, 2, 0, 2), (18, 0, 2, 2, 0, 2),
+              (18, 0, 2, 1, 1, 2), (18, 0, 2, 1, 1, 2)]*2
     for i, row in enumerate(cases):
         machine = Target(elf)
         machine.u.mem_write(machine.addr["scenario"], struct.pack(">I", i))

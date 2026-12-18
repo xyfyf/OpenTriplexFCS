@@ -1,6 +1,6 @@
 # System safety review of triplex simulations
 
-[简体中文](README.zh-CN.md) · [Run scenarios](../../simulation/README.md) · [Hazard hypotheses](../Basis.md) · [Requirements register](../../runtime/TRACE.md)
+[简体中文](README.zh-CN.md) · [Run scenarios](../../simulation/README.md) · [Hazard hypotheses](../Basis.md) · [Requirements register](../../runtime/TRACE.md) · [Partition reentry and three-lane fallback](Interfaces.md)
 
 ## Descent after an outer station loss
 

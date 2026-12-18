@@ -9,18 +9,25 @@ static P11Review review;
 static P11Plan plan;
 static P11Application app;
 static SAMPLING_PORT_ID_TYPE input_id,output_id;
-static bool running,staged;
+static bool claimed,running,staged;
 static int64_t last_ns,previous_stamp;
 static P11Tap monitor;
 enum { PERIOD=L11_PERIOD_NS/P11_TICK_NS, CAPACITY=L11_FINISH_NS/P11_TICK_NS,
        REFRESH=L11_MAX_AGE_NS/P11_TICK_NS };
 P11Review p11_review(void){return review;}
 
+/* A synchronous reentry can happen inside an application callback. Latch
+ * the first fault here. Only the owner may settle the transaction, once
+ * the callback has returned and the outcome of commit is known. */
 static bool fail(unsigned status,unsigned cause)
 {
     if(review.status!=P11_READY&&review.status!=P11_IDLE)return false;
     review.status=status;
     review.cause=cause;
+    return false;
+}
+static void report_failure(void)
+{
     if(staged){
         app.discard(app.context);
         review.discarded++;
@@ -28,20 +35,18 @@ static bool fail(unsigned status,unsigned cause)
     }
     /* A project HM table must define the response to this application code.
      * Report failure once, preserve the original cause, never retry a frame. */
-    if(running){
-        uint8_t message[8]={'T','1','1',(uint8_t)status,(uint8_t)cause,
-            (uint8_t)(review.frame>>16),(uint8_t)(review.frame>>8),(uint8_t)review.frame};
-        RETURN_CODE_TYPE rc=INVALID_MODE;
-        RAISE_APPLICATION_ERROR(P11_HM_CODE,message,8,&rc);
-        if(rc!=NO_ERROR)review.hm_failures++;
-    }
-    return false;
+    uint8_t message[8]={'T','1','1',(uint8_t)review.status,(uint8_t)review.cause,
+        (uint8_t)(review.frame>>16),(uint8_t)(review.frame>>8),(uint8_t)review.frame};
+    RETURN_CODE_TYPE rc=INVALID_MODE;
+    RAISE_APPLICATION_ERROR(P11_HM_CODE,message,8,&rc);
+    if(rc!=NO_ERROR)review.hm_failures++;
 }
 static bool clock_ns(int64_t *now)
 {
     SYSTEM_TIME_TYPE ticks=-1;
     RETURN_CODE_TYPE rc=INVALID_MODE;
     GET_TIME(&ticks,&rc);
+    if(review.status!=P11_READY)return false;
     if(rc!=NO_ERROR||ticks<0||ticks>INT64_MAX/P11_TICK_NS){
         (void)fail(P11_CLOCK,1);
         return false;
@@ -49,7 +54,7 @@ static bool clock_ns(int64_t *now)
     *now=(int64_t)ticks*P11_TICK_NS;
     if(*now<last_ns)return fail(P11_CLOCK,2);
     last_ns=*now;
-    return review.status==P11_READY;
+    return true;
 }
 /* This is a simulation monitor, not evidence of independent clock hardware.
  * The final check reports an already committed frame. It cannot retract it. */
@@ -118,6 +123,7 @@ static bool cycle(unsigned k)
     VALIDITY_TYPE valid=INVALID;
     uint8_t message[L11_SIZE]={0};
     READ_SAMPLING_MESSAGE(input_id,message,&length,&valid,&rc);
+    if(review.status!=P11_READY)return false;
     if(rc!=NO_ERROR||valid!=VALID)return fail(P11_INPUT,0);
     if(length!=L11_SIZE)return fail(P11_INPUT,L11_LENGTH);
     if(!clock_ns(&received))return false;
@@ -143,6 +149,7 @@ static bool cycle(unsigned k)
     WRITE_SAMPLING_MESSAGE(output_id,message,L11_SIZE,&rc);
     if(rc!=NO_ERROR)return fail(P11_OUTPUT,0);
     review.diagnostics++;
+    if(review.status!=P11_READY)return false;
     if(!clock_ns(&finish))return false;
     if(finish-due>review.peak_finish_ns)review.peak_finish_ns=finish-due;
     if(finish-due>=L11_FINISH_NS)return fail(P11_BUDGET,3);
@@ -152,6 +159,10 @@ static bool cycle(unsigned k)
     if(!app.commit(app.context,plan.epoch,k))return fail(P11_COMMIT,0);
     staged=false;
     review.committed++;
+    if(review.status!=P11_READY){
+        review.failed_after_commit=1;
+        return false;
+    }
     return inspect(P11_AFTER,due,0,0);
 }
 static void periodic_process(void)
@@ -165,15 +176,21 @@ static void periodic_process(void)
         if(k+1u==plan.frames){review.status=P11_DONE;break;}
         RETURN_CODE_TYPE rc=INVALID_MODE;
         PERIODIC_WAIT(&rc);
-        if(rc!=NO_ERROR){(void)fail(P11_WAIT,0);break;}
+        if(rc!=NO_ERROR)(void)fail(P11_WAIT,0);
+        if(review.status!=P11_READY){
+            review.failed_after_commit=1;
+            break;
+        }
     }
+    if(review.status!=P11_DONE)report_failure();
     running=false;
     STOP_SELF();
 }
-static bool install(const P11Plan *p,const P11Application *a,P11Tap tap)
+static bool install(const P11Plan *p,const P11Application *a,P11Tap tap,bool checked)
 {
-    if(review.status!=P11_IDLE)return false;
-    if(!p||!a||!a->initialize||!a->prepare||!a->discard||!a->commit||!a->context||
+    if(claimed||review.status!=P11_IDLE)return false;
+    claimed=true;
+    if((checked&&!tap)||!p||!a||!a->initialize||!a->prepare||!a->discard||!a->commit||!a->context||
        !p->frames||p->frames>40000u||!p->epoch||p->epoch<=p->previous_epoch||
        p->warm_restart!=(p->previous_epoch!=0u)||!p->profile||p->release_ns<0||
        p->release_ns%P11_TICK_NS||p->release_ns>INT64_MAX-(int64_t)p->frames*L11_PERIOD_NS)
@@ -218,10 +235,9 @@ static bool install(const P11Plan *p,const P11Application *a,P11Tap tap)
 }
 bool p11_install(const P11Plan *p,const P11Application *a)
 {
-    return install(p,a,0);
+    return install(p,a,0,false);
 }
 bool p11_install_checked(const P11Plan *p,const P11Application *a,P11Tap tap)
 {
-    if(!tap)return review.status==P11_IDLE?fail(P11_ARGUMENT,0):false;
-    return install(p,a,tap);
+    return install(p,a,tap,true);
 }

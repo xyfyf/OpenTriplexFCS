@@ -24,6 +24,7 @@ jobs:
             -r simulation/peripheral/requirements-linux-x86_64.txt --target "$RUNNER_TEMP/wheels"
           export PYTHONPATH="$RUNNER_TEMP/wheels"
           zig="$PYTHONPATH/ziglang/zig"
+          python3 -B runtime/avionics/cross11.py --zig "$zig"
           python3 -B simulation/peripheral/replay.py --zig "$zig" --out "$RUNNER_TEMP/polling"
           python3 -B simulation/peripheral/irq.py --zig "$zig" --out "$RUNNER_TEMP/irq"
           python3 -B simulation/peripheral/irq.py --zig "$zig" --readback --out "$RUNNER_TEMP/irq-readback"
@@ -103,6 +104,7 @@ jobs:
           python3 -B tools/winlab11/test_lab.py
           python3 -B runtime/avionics/test_project11.py
           python3 -B runtime/avionics/test_contracts11.py
+          python3 -B runtime/avionics/test_reentry11.py
           python3 -B simulation/test_run.py
           python3 -B simulation/test_records.py
           python3 -B simulation/test_lab.py
@@ -266,6 +268,7 @@ jobs:
         run: |
           b="$RUNNER_TEMP/host"
           python3 -B runtime/avionics/run.py --cc "$CC" --build "$b"
+          python3 -B runtime/avionics/reentry11.py --build "$b"
           if [ "$CC" = gcc ] && [ "$MODE" = Release ]; then
             # Model a compiler cache that selects its driver from argv[0].
             mkdir "$RUNNER_TEMP/alias"

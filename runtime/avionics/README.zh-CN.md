@@ -1,6 +1,6 @@
 # VxWorks 653 与 INTEGRITY-178 接入评审
 
-[English](README.md) · [复现实验](../../docs/v011/Reproduce.zh-CN.md) · [结果与反例](../../docs/v011/Review.zh-CN.md) · [历史 APEX10](APEX10.md)
+[English](README.md) · [复现实验](../../docs/v011/Reproduce.zh-CN.md) · [结果与反例](../../docs/v011/Review.zh-CN.md) · [分区重入与配置一致性](../../assurance/simulation/Interfaces.zh-CN.md) · [历史 APEX10](APEX10.md)
 
 **当前级别为主机接口验证。** 两套候选共用一个分区应用。项目用两套刻意不同的 C 接口替身检查 APEX 调用、消息、状态提交和错误处理。两套布局均为本项目假设，未使用厂商头文件。未编译商业 SDK，未运行商业内核，未生成分区映像，未验证时间或空间隔离。没有接入飞行器的物理输入输出。
 

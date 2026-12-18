@@ -4,7 +4,7 @@
 
 **范围。** 这是一个 C11 主机配置加载模拟器。两份参数记录占用调用方提供的 128 字节内存。程序不执行、安装或刷写镜像，没有引导程序、设备驱动、网络访问或物理存储操作。镜像编号只是标签。CRC-32 可检出部分意外破坏，**没有认证能力**。本模块未提供密码学验证、可信计数器或防恶意篡改能力。
 
-[API / 接口](include/load10.h) · [Implementation / 实现](src/load10.c) · [Tests / 试验](tests/test_load10.c)
+[API / 接口](include/load10.h) · [Implementation / 实现](src/load10.c) · [Tests / 试验](tests/test_load10.c) · [Three-lane restart](../assurance/simulation/Interfaces.md) · [三路重启](../assurance/simulation/Interfaces.zh-CN.md)
 
 ## Startup contract · 启动约定
 

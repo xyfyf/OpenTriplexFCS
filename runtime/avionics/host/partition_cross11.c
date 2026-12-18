@@ -14,6 +14,8 @@ static const int64_t origin=INT64_C(7000000000);
 
 static void require(bool condition){if(!condition)error++;}
 static bool at(unsigned n){return k==1&&scenario==n;}
+/* Inject the same five reentries with one clock (24..28) and two (29..33). */
+static bool reenter(unsigned n){return at(n)||at(n+5u);}
 void reset_model(void){scenario=0;}
 void GET_PARTITION_STATUS(PARTITION_STATUS_TYPE *p,RETURN_CODE_TYPE *rc)
 {
@@ -84,12 +86,20 @@ void WRITE_SAMPLING_MESSAGE(SAMPLING_PORT_ID_TYPE id,MESSAGE_ADDR_TYPE msg,MESSA
     require(x.field[0]==(int32_t)pending&&x.field[1]==100);
     *r=at(13)?INVALID_MODE:NO_ERROR;
     if(*r==NO_ERROR)sent++;
+    if(reenter(28))entry();
 }
-void PERIODIC_WAIT(RETURN_CODE_TYPE *r){require(live==k+1&&!pending);*r=at(12)?TIMED_OUT:NO_ERROR;k++;}
+void PERIODIC_WAIT(RETURN_CODE_TYPE *r)
+{
+    require(live==k+1&&!pending);
+    if(reenter(26))entry();
+    *r=at(12)?TIMED_OUT:NO_ERROR;
+    k++;
+}
 void RAISE_APPLICATION_ERROR(ERROR_CODE_TYPE code,MESSAGE_ADDR_TYPE msg,MESSAGE_SIZE_TYPE n,
                              RETURN_CODE_TYPE *r)
 {
     require(!pending&&code==P11_HM_CODE&&n==8&&((uint8_t *)msg)[3]==p11_review().status);
+    if(scenario>=24)require(((uint8_t *)msg)[7]==1);
     hm++;
     *r=at(10)?INVALID_MODE:NO_ERROR;
 }
@@ -102,6 +112,7 @@ static bool init(void *ctx,unsigned epoch,unsigned profile)
 static bool prepare(void *ctx,const L11Sample *x,int32_t f[4])
 {
     if(ctx!=&live||x->field[1]!=-100||x->frame!=live||pending)return false;
+    if(reenter(24))entry();
     pending=live+1;
     f[0]=(int32_t)pending;
     f[1]=-x->field[1];
@@ -110,8 +121,10 @@ static bool prepare(void *ctx,const L11Sample *x,int32_t f[4])
 static bool commit(void *ctx,unsigned epoch,unsigned frame)
 {
     if(at(9)||ctx!=&live||epoch!=12||frame!=live||pending!=live+1)return false;
+    if(reenter(27)){entry();return false;}
     live=pending;
     pending=0;
+    if(reenter(25))entry();
     return true;
 }
 static void discard(void *ctx){require(ctx==&live);pending=0;}
@@ -132,13 +145,20 @@ void exercise(void)
     P11Plan p={.epoch=12,.previous_epoch=warm?11u:0u,.profile=610,.frames=4,
                .release_ns=origin,.warm_restart=warm};
     P11Application a={&live,init,prepare,commit,discard};
-    bool installed=scenario>=20?p11_install_checked(&p,&a,clock_guard):p11_install(&p,&a);
+    if(scenario==25||scenario==30)p.frames=2;
+    bool checked=(scenario>=20&&scenario<24)||scenario>=29;
+    bool installed=checked?p11_install_checked(&p,&a,clock_guard):p11_install(&p,&a);
     if(installed&&entry)entry();
     P11Review r=p11_review();
     uint32_t result[]={P11_FAMILY_ID,scenario,r.status,r.cause,r.prepared,r.committed,r.discarded,
                        r.diagnostics,r.hm_failures,hm,stops,live,pending,error};
     require(sent==r.diagnostics&&live==r.committed);
-    require(r.failed_after_commit==(unsigned)(scenario==22));
+    if(scenario>=24){
+        const unsigned reads[]={6,8,8,8,7};
+        unsigned test=(scenario-24u)%5u;
+        require(r.frame==1&&phase==reads[test]);
+        require(r.failed_after_commit==(unsigned)(test==1||test==2));
+    }else require(r.failed_after_commit==(unsigned)(scenario==12||scenario==22));
     if(scenario==20)require(r.checked==20);
     for(unsigned j=0;j<14;j++)summary[j]=result[j];
     summary[13]=error;

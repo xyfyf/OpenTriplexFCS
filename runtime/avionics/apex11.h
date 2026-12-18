@@ -31,8 +31,13 @@ typedef struct {
     unsigned status, cause, prepared, diagnostics, committed, discarded;
     unsigned hm_failures, epoch, frame;
     int64_t peak_start_ns, peak_prepare_ns, peak_finish_ns;
+    /* A fault latched with this frame already live, including failed waits. */
     unsigned checked, point, failed_after_commit;
 } P11Review;
+/* Callbacks must run synchronously on the one owning process. A successful
+ * commit has already switched the live image and cannot be undone. A failed
+ * commit must leave it unchanged. Discard must tolerate a partial prepare.
+ * Recursive entry is a fault. This interface provides no thread exclusion. */
 typedef struct {
     void *context;
     bool (*initialize)(void *context,unsigned epoch,unsigned profile);
