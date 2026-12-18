@@ -14,6 +14,7 @@ From the repository root, use trusted tools and a new build directory outside th
 cmake -S . -B ../ot-tests -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build ../ot-tests --parallel 3
 ctest --test-dir ../ot-tests -R "load10|reentry" -V
+python3 -B hardware/test/campaign.py ../ot-tests --injections-only
 python3 -B runtime/avionics/reentry11.py --build ../ot-tests
 python3 -B runtime/avionics/reentry11.py --build ../ot-tests --event commit-after
 ```
@@ -39,6 +40,10 @@ The [expected transitions](../../runtime/avionics/reentry11.py) specify clock re
 - The [instruction check](../../runtime/avionics/cross11.py) uses a counter application. Both big-endian architectures run both layouts, with 34 cases each including 10 new reentry cases. Install Zig, Unicorn and pyelftools as described in the [peripheral notes](../../simulation/peripheral/README.md) and run `python3 -B runtime/avionics/cross11.py --zig zig`.
 
 These tests cover synchronous reentry under one owner. Preemption, concurrent writers, thread safety, hardware timing and actual partition isolation remain unverified.
+
+### Did the bench really commit that frame?
+
+The [partition campaign](../../hardware/test/campaign.py) first runs the direct model for 12 frames. It compares the committed bytes for two interfaces, ten inputs and cold and warm starts. Inject at zero-based frame 3. Failure before commit should retain the first three frames, or 1,176 bytes. Failure after commit or during the wait should retain four frames, or 1,568 bytes. A wait failure must yield four commits, zero discards, 20 checks, one health report and `after=1`. The [historical bench table](../../docs/v012/data/injections.csv) preserves its original 0 on the `wait` rows. The current test checks 20 records and 40 state prefixes separately.
 
 ## Experiment 2. Independent confirmation and fallback
 

@@ -14,6 +14,7 @@
 cmake -S . -B ../ot-tests -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build ../ot-tests --parallel 3
 ctest --test-dir ../ot-tests -R "load10|reentry" -V
+python3 -B hardware/test/campaign.py ../ot-tests --injections-only
 python3 -B runtime/avionics/reentry11.py --build ../ot-tests
 python3 -B runtime/avionics/reentry11.py --build ../ot-tests --event commit-after
 ```
@@ -39,6 +40,10 @@ python3 -B runtime/avionics/reentry11.py --build ../ot-tests --event commit-afte
 - [指令仿真](../../runtime/avionics/cross11.py)用计数器应用复查驱动。两种大端架构各配两套接口，每组 34 例，含 10 个新增的重入用例。按[外设依赖说明](../../simulation/peripheral/README.zh-CN.md)准备 Zig、Unicorn 和 pyelftools 后运行 `python3 -B runtime/avionics/cross11.py --zig zig`。
 
 这些试验限于单一所有者的同步重入。它们无法验证抢占、并发写入、线程安全、硬件时序或真实分区隔离。
+
+### 台架怎样确认提交真的发生了
+
+[分区台架](../../hardware/test/campaign.py)先让同一模型直接运行 12 帧，然后逐字节比较两套接口、10 种输入和冷、热启动下实际提交的轨迹。检查点位于第 3 帧，帧号从 0 开始。提交前失败只应保留前 3 帧，共 1,176 字节。提交后超时和等待超时应保留 4 帧，共 1,568 字节。等待失败时应有 4 次提交、0 次丢弃、20 次检查、1 次监控报告和 `after=1`。[历史台架表](../../docs/v012/data/injections.csv)在 `wait` 行保留原值 0。当前试验另行核对 20 份记录及 40 条轨迹前缀。
 
 ## 试验二　双槽参数独立确认与回退
 

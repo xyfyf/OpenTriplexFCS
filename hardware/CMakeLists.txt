@@ -41,4 +41,10 @@ if(BUILD_TESTING)
         add_test(NAME "bench12_${family}_warm" COMMAND "${program}" alternate --frames 512 --warm)
         set_tests_properties("bench12_${family}_warm" PROPERTIES PASS_REGULAR_EXPRESSION ",OK,OK,2,")
     endforeach()
+    find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME bench12_partition_prefixes COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/test/campaign.py" "$<TARGET_FILE_DIR:triplex_bench>"
+            --injections-only)
+    endif()
 endif()

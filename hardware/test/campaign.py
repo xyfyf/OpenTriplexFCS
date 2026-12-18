@@ -37,7 +37,8 @@ INJECT = {
     "output": (14, 0, 3, 1, 4, 3, 18, 0, 1),
     "no-tap": (19, 1, 3, 1, 4, 3, 17, 0, 1),
     "budget": (13, 2, 3, 1, 4, 3, 17, 0, 1),
-    "wait": (16, 0, 4, 0, 4, 4, 20, 0, 1),
+    # PERIODIC_WAIT follows the fourth successful commit. It cannot undo it.
+    "wait": (16, 0, 4, 0, 4, 4, 20, 1, 1),
 }
 
 
@@ -130,13 +131,21 @@ def one(case, opts):
 
 def negatives(opts):
     table = []
+    direct = execute(opts.build, "triplex_bench", "nominal", "--frames", "12", "--states")
+    state_checks("nominal", direct, 12)
     for family, ident in FAMILY.items():
         for key, expect in INJECT.items():
-            row, = rows(execute(opts.build, "bench_" + family, "nominal", "--frames", "12",
-                                "--inject", key, code=0 if key == "none" else 3))
+            args = ("nominal", "--frames", "12", "--inject", key)
+            rc = 0 if key == "none" else 3
+            row, = rows(execute(opts.build, "bench_" + family, *args, code=rc))
             actual = tuple(int(row[c]) for c in ["apex", "cause", "committed", "discarded", "prepared",
                                                  "diagnostics", "clock_checks", "after", "hm"])
             require(row["family"] == ident and actual == expect, (key, actual, expect))
+            # Verify the committed prefix independently of the status counters.
+            prefix = direct[:expect[2]*STATE.size]
+            for warm in ((), ("--warm",)):
+                states = execute(opts.build, "bench_" + family, *args, *warm, "--states", code=rc)
+                require(states == prefix, (family, key, warm, "committed state prefix"))
             table.append(row)
         for argv in (["unknown"], ["nominal", "--inject", "fake"], ["split", "--frames", "1"],
                      ["nominal", "--frames", "0"], ["nominal", "--states", "--states"],
@@ -162,12 +171,23 @@ def negatives(opts):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path)
-    parser.add_argument("out", type=Path, help="new external directory for results")
+    parser.add_argument("out", nargs="?", type=Path, help="new external directory for results")
+    parser.add_argument("--injections-only", action="store_true",
+                        help="check both partition layouts and committed prefixes without writing results")
     parser.add_argument("--jobs", type=int, choices=range(1, 17), default=2)
     parser.add_argument("--quick", action="store_true", help="stop 120 frames after each default onset")
     parser.add_argument("--states", action="store_true", help="retain the canonical direct bytes")
     opts = parser.parse_args()
     opts.build = opts.build.resolve()
+    if opts.injections_only:
+        if opts.out is not None or opts.quick or opts.states:
+            parser.error("--injections-only takes no output directory, --quick or --states")
+        checks = negatives(opts)
+        require(len(checks) == 20, "incomplete injection matrix")
+        print("Checked 20 partition records and 40 cold/warm state prefixes")
+        return
+    if opts.out is None:
+        parser.error("provide an output directory or use --injections-only")
     require(not opts.out.resolve().is_relative_to(Path(__file__).resolve().parents[2]), "output inside checkout")
     opts.out.mkdir(parents=True, exist_ok=False)
     cases = rows(execute(opts.build, "triplex_bench", "--list"))
