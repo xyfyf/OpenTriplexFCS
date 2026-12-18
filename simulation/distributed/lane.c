@@ -1,0 +1,160 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * One synthetic device chain, navigation state, controller and output gate.
+ * No peer estimates, votes, fault table or terminal decision enter the law. */
+#include "nodes.h"
+#include "tilt_internal.h"
+
+enum { RUN = G12_RESET_N | G12_POWER | G12_WD | G12_CLOCK | G12_WCLOCK };
+
+static bool reference(D13Lane *lane, unsigned frame, F11Target *target)
+{
+    unsigned phase;
+    if (!m11_reference(frame, 62., target, &phase)) return false;
+    target->path_n = lane->path;
+    lane->path += F11_DT * target->speed;
+    return true;
+}
+
+bool d13_start(D13Lane *lane, unsigned index, uint32_t generation, unsigned first)
+{
+    if (!lane || index >= N12_LANES || !generation || first >= M11_FRAMES) return false;
+    *lane = (D13Lane){.index = index, .generation = generation, .next = first};
+    o10_reset(&lane->devices, index);
+    v11_reset(&lane->vertical);
+    /* A cold start knows the preloaded straight route and mission frame,
+     * never a peer's filter, trim, law integrators or command history. */
+    for (unsigned k = 0; k < first; ++k) {
+        F11Target target;
+        if (!reference(lane, k, &target)) return false;
+    }
+    G12State *guard = &lane->monitor;
+    return lane->devices.initialized && !g12_drive(guard, 0) &&
+           !g12_drive(guard, RUN | G12_MON) && !g12_drive(guard, RUN | G12_MON | G12_ARM) &&
+           guard->fast.mode == G12_RUNNING && guard->independent.mode == G12_RUNNING;
+}
+
+static bool released(D13Lane *lane, unsigned flags, bool proposal)
+{
+    unsigned pins = RUN;
+    if (!(flags & D13_VETO)) pins |= G12_MON;
+    if (proposal) pins |= G12_REQ_A | G12_REQ_B;
+    bool permit = false;
+    for (unsigned slot = 0; slot < G12_PERIOD; ++slot) {
+        if (slot == ((flags & D13_LATE_TASK) ? 32u : 20u)) lane->mark = !lane->mark;
+        unsigned result = g12_drive(&lane->monitor, pins | (lane->mark ? G12_DONE : 0u));
+        if (slot == G12_OPEN && (result & (G12_A | G12_B)) == (G12_A | G12_B)) permit = true;
+    }
+    return permit;
+}
+
+/* The truth sample terminates here. Sensor faults and the common altitude
+ * error affect measurements. No aircraft status or exact load is fed to
+ * f11_control. This profile assumes still air and known nominal geometry. */
+static bool observe(D13Lane *lane, const D13Sample *sample, F11Sense *sense)
+{
+    O10State *a = &lane->devices;
+    C10Estimate *nav = &sense->nav;
+    O10Truth local = sample->stimulus.body;
+    unsigned tick = lane->ticks++;
+    if (!(tick % 20u) && !a->bmp.busy && a->nav.p[0] > 3000.f) {
+        lane->local_n += 2000.;
+        a->nav.p[0] -= 2000.f;
+    }
+    local.p[0] -= lane->local_n;
+    unsigned fault = sample->flags & D13_IMU ? O10_IMU_IO : O10_NORMAL;
+    bool measured = o11_step_air(a, tick, &local, fault, sample->pressure_pa,
+                                 nav->p, nav->v, nav->q, nav->omega);
+    nav->p[0] += lane->local_n;
+    nav->p[2] += sample->down_bias_m;
+    lane->primary_down = measured ? nav->p[2] : 0.;
+    lane->height_source = D13_PRIMARY;
+    if (sample->flags & D13_CHECK_HEIGHT) {
+        /* Two synthetic reference channels. A common tracker and rate
+         * source remain a dependency. No reference may validate itself
+         * after an in-flight reboot with an unknown integral origin. */
+        V11Pair pair = v11_instruments(tick, local.p[2], local.v[2]);
+        if (sample->flags & D13_NO_TRACKER) pair.local_down_m.valid = false;
+        double down[4] = {lane->primary_down}, rate[3] = {nav->v[2]};
+        if (lane->generation != 1 || v11_observe(&lane->vertical, tick, &pair) ||
+            v11_compare(&lane->vertical, down, rate, measured ? 1u : 0u)) {
+            lane->height_source = D13_UNAVAILABLE;
+        } else if (measured && (lane->vertical.latched & 1u) &&
+                   fabs(nav->v[2] - lane->vertical.last_rate) <= .10) {
+            nav->p[2] = pair.local_down_m.value;
+            lane->height_source = D13_REFERENCE;
+        } else if (lane->vertical.latched & 1u) {
+            lane->height_source = D13_UNAVAILABLE;
+        }
+    }
+    if (!measured) return false;
+    sense->feedback = sample->stimulus.actual;
+    sense->mass = 2400.;
+    sense->density = 1.225;
+    sense->winding = .5;
+    double force[3], ned[3], air[3];
+    for (unsigned j = 0; j < 3; ++j) force[j] = a->imu.a[j] - a->nav.ba[j];
+    for (unsigned j = 0; j < F11_STATIONS; ++j) {
+        double thrust = round(sense->feedback.thrust[j] * 2.) * .5;
+        double tilt = bound(round(sense->feedback.tilt[j] * 20000.) / 20000., 0., F11_HALF_PI);
+        sense->feedback.thrust[j] = thrust;
+        sense->feedback.tilt[j] = tilt;
+        force[0] -= thrust * rm11_sin(tilt) / sense->mass;
+        force[2] += thrust * rm11_cos(tilt) / sense->mass;
+    }
+    rotate11(nav->q, force, false, ned);
+    lane->support += .12 * (-ned[2] / F11_G - lane->support);
+    sense->wing_fraction = lane->support;
+    if (a->now - a->differential.us > 15000u) return false;
+    rotate11(nav->q, nav->v, true, air);
+    double forward = fmax(0., air[0]);
+    double pitot = sqrt(2. * fmax(0., a->differential.pa) / sense->density);
+    sense->speed = forward + smooth(forward, 3., 8.) * (pitot - forward);
+    return true;
+}
+
+unsigned d13_tick(D13Lane *lane, const D13Sample *sample, N12Packet out[2])
+{
+    if (!lane || !sample || !out || !lane->generation || lane->index >= N12_LANES ||
+        sample->frame >= M11_FRAMES || lane->next != sample->frame || sample->flags > 63u ||
+        ((sample->flags & D13_NO_TRACKER) && !(sample->flags & D13_CHECK_HEIGHT)) ||
+        !valid(sample->pressure_pa, 0., 20000.) || !valid(sample->down_bias_m, -10., 10.) ||
+        !f11_bounds(&sample->stimulus.actual)) return D13_INVALID;
+    F11Target target;
+    if (!reference(lane, lane->next, &target)) return D13_INVALID;
+    lane->next++;
+    /* The complete synthetic mission is preloaded. Differentiate only
+     * its requested climb, never a future measurement or plant state.
+     * A first-order lag reduces the jump at cubic trajectory boundaries. */
+    if (sample->flags & D13_FEED_FORWARD) {
+        F11Target future = target;
+        unsigned phase;
+        if (lane->next < M11_FRAMES && !m11_reference(lane->next, 62., &future, &phase))
+            return D13_INVALID;
+        double requested = bound((future.climb - target.climb) / F11_DT, -.5, .5);
+        lane->climb_accel += .10 * (requested - lane->climb_accel);
+        /* Settle the idle tail before it reaches subnormal arithmetic.
+         * This threshold corresponds to 2.4e-11 N at nominal mass. */
+        if (requested == 0. && fabs(lane->climb_accel) < 1.e-14) lane->climb_accel = 0.;
+    } else lane->climb_accel = 0.;
+    F11Sense sense = {0};
+    F11Action action = {0};
+    F11Law trial = lane->law;
+    bool measured = observe(lane, sample, &sense);
+    bool computed = measured && f11_control_profile(&trial, &sense, &target, lane->climb_accel, &action) &&
+                    f11_recheck(&sense, &action);
+    bool grant = released(lane, sample->flags, computed);
+    if (!measured) return D13_SENSOR;
+    if (!computed) return D13_CONTROL;
+    lane->law = trial;
+    if (!grant) return D13_INHIBITED;
+    lane->limited = action.limited;
+    M11Offer offer = {.nav = sense.nav, .command = action.command,
+                      .speed = sense.speed, .density = sense.density};
+    N12Origin origin = {lane->generation, sample->frame,
+                        sample->frame * N12_PERIOD_US + N12_RELEASE_US, lane->index, 0};
+    for (unsigned path = 0; path < N12_PATHS; ++path) {
+        origin.path = path;
+        if (!n12_pack(&origin, &offer, out + path)) return D13_INVALID;
+    }
+    return D13_SENT;
+}

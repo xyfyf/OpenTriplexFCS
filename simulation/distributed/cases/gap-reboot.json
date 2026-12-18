@@ -1,0 +1,20 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "gap-reboot",
+  "frames": 230,
+  "gap_policy": "one-frame",
+  "events": [
+    {"kind": "receiver-cut", "start": 200, "end": 201, "lanes": 3, "path": "a", "receiver": 4},
+    {"kind": "receiver-cut", "start": 200, "end": 201, "lanes": 3, "path": "b", "receiver": 4},
+    {"kind": "restart", "start": 201, "end": 202, "lanes": 2}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 230,
+    "checkpoints": [
+      {"frame": 200, "check": {"held": 16}},
+      {"frame": 201, "check": {"seen4": 7, "new_boot4": 2, "held": 16, "revalidated": 0}},
+      {"frame": 220, "check": {"votes0": 7, "held": 16, "holds4": 21}}
+    ]
+  }
+}

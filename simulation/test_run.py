@@ -71,6 +71,13 @@ class ManifestTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inconsistent expected"):
             self.load(value)
 
+    def test_incompatible_refusal_codes(self):
+        for stage, flight in (("FLIGHT", "DELIVERY"), ("SPLIT", "NO_EXIT"), ("NO_PAIR", "SENSORS")):
+            case = scenario_record()
+            case["expect"].update(commits=0, stage=stage, flight=flight)
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "inconsistent expected"):
+                self.load(case)
+
 
 class TraceTest(unittest.TestCase):
     def case(self, *events):
@@ -90,6 +97,50 @@ class TraceTest(unittest.TestCase):
                 ({"frame": 1}, "contiguous frame")):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, message):
                 run.audit(encode(frame_record() | change), 0, self.case())
+
+    def test_trace_format(self):
+        for value in ("+1", "01", " 1", "1_0", "1\n", "-0"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "invalid decimal"):
+                run.audit(encode(frame_record() | {"commit_count": value}), 0, self.case())
+        with self.assertRaisesRegex(ValueError, "unknown flight phase"):
+            run.audit(encode(frame_record() | {"phase": "bogus"}), 0, self.case())
+        empty_row = encode(frame_record()).replace(b"\r\n", b"\r\n\r\n", 1)
+        with self.assertRaisesRegex(ValueError, "incomplete trace row"):
+            run.audit(empty_row, 0, self.case())
+
+    def test_dropped_imu_cannot_propose(self):
+        case = self.case(run.Event("imu-drop", 0, 1, 2))
+        with self.assertRaisesRegex(ValueError, "dropped IMU"):
+            run.audit(encode(frame_record()), 0, case)
+
+    def test_exact_split_and_deterministic_ballots_without_checkpoints(self):
+        case = self.case(*(run.Event("receiver-cut", 0, 1, 1, path, 9) for path in (0, 1)))
+        case.expected.update(commits=0, stage="SPLIT", flight="DELIVERY")
+        row = frame_record() | dict(committed=0, commit_count=0, stage="SPLIT", flight="DELIVERY",
+                                    vote=0, selected=3, split=512, accepted=58, lost=2,
+                                    seen9=6, votes9=6, winner9=1)
+        self.assertEqual(run.audit(encode(row), 3, case)["stage"], "SPLIT")
+        for change, message in (
+                ({"split": 513}, "status masks"),
+                ({"split": 514, "winner1": 1}, "identical sources"),
+                ({"winner9": 2}, "wrong winner"),
+                ({"flight": "NO_EXIT"}, "inconsistent commit"),
+                ({"stage": "CHECKBACK"}, "refusal stage")):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, message):
+                run.audit(encode(row | change), 3, case)
+
+    def test_missing_first_receiver_takes_precedence_over_split(self):
+        events = [run.Event("receiver-cut", 0, 1, mask, path, node)
+                  for node, mask in ((0, 3), (9, 1)) for path in (0, 1)]
+        case = self.case(*events)
+        case.expected.update(commits=0, stage="NO_PAIR", flight="DELIVERY")
+        row = frame_record() | dict(committed=0, commit_count=0, stage="NO_PAIR", flight="DELIVERY",
+                                    vote=0, selected=3, split=512, ready=1022, no_pair=1,
+                                    accepted=54, lost=6, seen0=4, votes0=0, winner0=3,
+                                    seen9=6, votes9=6, winner9=1)
+        self.assertEqual(run.audit(encode(row), 3, case)["stage"], "NO_PAIR")
+        with self.assertRaisesRegex(ValueError, "refusal stage"):
+            run.audit(encode(row | {"stage": "SPLIT"}), 3, case)
 
     def test_event_arithmetic_is_enforced(self):
         outage = run.Event("path-drop", 0, 1, 7, 0)
@@ -116,6 +167,20 @@ class TraceTest(unittest.TestCase):
             self.assertEqual((folder / "unit" / "trace.csv").read_bytes(), corrupt)
             self.assertEqual((folder / "unit" / "stderr.txt").read_bytes(), b"original stderr")
             self.assertEqual(json.loads((folder / "unit" / "receipt.json").read_bytes()), receipt)
+
+    def test_spawn_error_omits_executable_path_and_preserves_existing_evidence(self):
+        missing = FileNotFoundError(2, "not found", "private-engine-name")
+        with tempfile.TemporaryDirectory() as tmp, patch("run.subprocess.run", side_effect=missing) as start:
+            folder = Path(tmp)
+            receipt = run.run_scenario("engine", "hash", folder, self.case())
+            self.assertFalse(receipt["passed"])
+            self.assertIn("errno 2", receipt["error"])
+            saved = folder / "unit" / "receipt.json"
+            self.assertNotIn(missing.filename, saved.read_text(encoding="utf-8"))
+            with self.assertRaises(FileExistsError):
+                run.run_scenario("engine", "hash", folder, self.case())
+            start.assert_called_once()
+            self.assertEqual(json.loads(saved.read_bytes()), receipt)
 
 
 if __name__ == "__main__":

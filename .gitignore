@@ -130,5 +130,15 @@ review-hashes.json
 fp-info-cache
 triplex_bench
 triplex_wire
+triplex_motion
+triplex_node
+triplex_scenario
+/sim-results/
+**/receipt.json
+**/stderr.txt
+**/trace.csv
+**/trace.jsonl
+!runtime/trace.csv
+!docs/v011/trace.csv
 bench_vxworks653
 bench_integrity178

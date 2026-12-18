@@ -1,0 +1,8 @@
+hazard,domain,parents,gates,plans,cases,status
+F01,propulsion,SW-14 SW-25 SW-28 SYS-01 SYS-02,A02 A03 A10,H06 H07,low-altitude-station-loss,OPEN
+F02,control,HW-08 SW-13 SW-15 SW-16 SW-17 SW-26 SYS-08,A02 A06 A10,H10,-,OPEN
+F03,navigation,HW-09 HW-10 SW-05 SW-11 SW-12 SW-18 SW-19 SYS-03,A04 A05 A07,H04 H05,reentry-second-fault,OPEN
+F04,authority,HW-01 HW-02 HW-03 HW-07 HW-14 SW-01 SW-02 SW-03 SW-04 SW-05 SW-06 SW-07 SW-08 SW-09 SW-19 SW-20 SW-27 SYS-05,A04 A06 A07,H03 H08 H09,nominal both-paths-one-source combined-split reentry-second-fault veto-on-backup-path,OPEN
+F05,dependencies,HW-04 HW-05 HW-06 HW-10 HW-11 HW-13 HW-14 HW-16 SW-10 SW-24 SYS-03 SYS-09,A02 A04 A08 A11,H01 H02 H07 H11,-,OPEN
+F06,configuration,HW-12 HW-15 SW-04 SW-22 SW-23 SYS-06 SYS-07,A05 A07 A09 A12,H09 H13,-,OPEN
+F07,crew,SW-16 SW-21 SYS-04 SYS-07,A02 A10 A12,H12,-,OPEN

@@ -1,0 +1,20 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "loss-feedforward",
+  "frames": 1700,
+  "climb_feedforward": true,
+  "events": [
+    {"kind": "station-loss", "start": 1000, "end": 1700, "stations": 1}
+  ],
+  "expect": {
+    "status": "GROUND",
+    "attempts": 1530,
+    "checkpoints": [
+      {"frame": 999, "check": {"allocation_limited": 0, "limits": 0}},
+      {"frame": 1043, "check": {"allocation_limited": 0}},
+      {"frame": 1044, "check": {"allocation_limited": 7, "peak_force_residual_n": [230,240], "limits": 0}},
+      {"frame": 1084, "check": {"allocation_limited": 7, "peak_force_residual_n": [3310,3320], "limits": 0}},
+      {"frame": 1529, "check": {"height_m": [-0.78,-0.75], "down_mps": [2.59,2.65]}}
+    ]
+  }
+}

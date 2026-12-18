@@ -2,8 +2,8 @@
 
 <p align="center">
   <a href="README.md">English</a> · <b>简体中文</b> ｜
-  <a href="docs/v012/Guide.zh-CN.md">快速开始</a> ·
-  <a href="simulation/README.zh-CN.md">仿真场景</a> ·
+  <a href="simulation/README.zh-CN.md">快速开始</a> ·
+  <a href="simulation/distributed/README.zh-CN.md">仿真场景</a> ·
   <a href="docs/v012/Flow.zh-CN.svg">控制逻辑图</a> ·
   <a href="hardware/README.zh-CN.md">硬件设计</a> ·
   <a href="docs/v012/Results.zh-CN.md">验证结果</a> ·
@@ -12,13 +12,25 @@
 
 **OpenTriplexFCS 是面向载人电动垂直起降航空器（eVTOL）的开源三余度飞控研究平台。** 我们希望把飞控计算机的软硬件设计、飞行仿真和适航验证方法放在同一个项目里，让开发者能从传感器读数出发，逐步追踪控制指令的生成和飞机的运动响应。
 
-为什么需要三条通道？当一路指令异常时，另两路可能仍然给出一致的控制指令。如果三路的高度基准同时出现相同偏差，投票也可能选中错误结果。你可以在同一条仿真航线上重现这两类问题，检查系统在什么条件下能发现故障，什么时候会漏检。
+当一路指令异常时，另两路可能仍然给出一致的控制指令。如果三路高度基准同时出现相同偏差，三票也可能全错。这里可以在同一条仿真航线上复现两类问题，检查哪些故障能被隔离，哪些会漏检。
 
 > **本项目在离线仿真环境中开发和验证。** 适航和实机装机证据保持开放。项目尚未取得适航、装机或载人飞行批准。
 
-## 从一帧控制指令开始
+## 十个接收端都有多数票，飞机会执行谁的指令？
 
-第 200 帧，一路惯性传感器读取失败。哪两条通道还能给出相容的指令？如果有一个接收端看不到其中一路，其他接收端仍然同意，这一帧还应该生效吗？
+在[分布式仿真](simulation/distributed/README.zh-CN.md)的第 200 帧，4 号推进站没有收到 P1，于是选了 P2。其余九端选了 P1。十端拼出的整套指令与三条通道各自提出的指令都不同。这种情况在 225 帧中出现了 17 次。
+
+在本地运行[这个场景](simulation/distributed/cases/station-split.json)，用[离线回放](simulation/viewer/README.zh-CN.md)逐帧查看收到的来源、投票、分配残差和机体响应。也可以[重新计算混合指令产生的力矩](simulation/reference/README.zh-CN.md)，检查两种选源造成的差别。
+
+安装 Python 3.10+、CMake 3.20+、Ninja 和 C11 编译器后，从仓库根目录运行下面一条命令。[仿真实验室](simulation/lab.py)会自动构建、运行 17 个场景，核对结果后生成双语回放。
+
+```sh
+python3 -B simulation/lab.py --out ../triplex-lab
+```
+
+打开 `../triplex-lab/review/index.html`。加 `--full` 可再运行两条 138 秒任务。Windows 可将 `python3` 换成 `py -3`，若已将 Zig 加入环境变量，可加 `--zig zig`。每次运行另选新目录。
+
+### 先看已有的台架演示
 
 下载仓库后，用浏览器打开[双语交互回放](docs/v012/Replay.html)。选择 `spi` 查看通道退出与恢复，选择 `split` 查看接收端 9 的不同投票。还可以对比 `i2c-common` 和 `branch-air`，看看改变总线连接会怎样影响从倾转返回悬停的能力。
 
@@ -32,8 +44,9 @@
 
 - **想先看结果**　阅读[42 个台架仿真工况](docs/v012/Results.zh-CN.md)和[倾转、共因失效研究记录](docs/v011/Review.zh-CN.md)。
 - **想组合故障**　用[公开场景入口](simulation/README.zh-CN.md)在 JSON 中声明事件和预期，运行后保存逐帧轨迹。
+- **想研究失效后的运动**　比较[拒绝指令后的 9 条轨迹](simulation/continuation/README.zh-CN.md)和[13 个失站时刻的前馈对照](simulation/sensitivity/README.zh-CN.md)。目前这些失站对照都无法维持高度。
 - **使用 Windows**　按 [PowerShell 构建指南](docs/v012/Guide.zh-CN.md)编译，或构建[倾转离线实验室](tools/winlab11/README.zh-CN.md)。
-- **使用 Linux**　安装 Git、GCC、CMake 3.20+ 和 Ninja。运行以下命令，无需飞控板或商业系统开发包。
+- **使用 Linux**　安装 Git、GCC、CMake 3.20+、Ninja 和 Python 3.10+。无需飞控板或商业系统开发包。
 
 ```sh
 git clone https://github.com/xyfyf/OpenTriplexFCS.git
@@ -60,6 +73,8 @@ ctest --test-dir "$b" --output-on-failure -j 2
 | 控制与飞机模型 | [控制律](runtime/src/tilt_law11.c)和[控制分配](runtime/src/tilt_alloc11.c)计算推力、倾转角与舵偏指令。[六自由度模型](runtime/src/tilt_plant11.c)计算下一时刻的运动，反馈给传感器。 |
 | 计算机与实时软件 | [计算机架构](docs/references/Architecture.zh-CN.md)讨论电源、时钟、通信和监控独立性。[VxWorks 653 与 INTEGRITY-178 接入](runtime/avionics/README.zh-CN.md)用两套主机替身测试分区接口，尚未运行商业内核。 |
 | 台架硬件 | [四张 KiCad 原理图、传感器转接板与器件表](hardware/README.zh-CN.md)配有[监控逻辑](hardware/logic/guard12.v)和[对应的 C 模型](hardware/logic/guard12.c)。实板电气性能和通道独立性仍需验证。 |
+| 虚拟处理器 | 在 Cortex-R5 大端指令仿真中检查[启动、定时器与看门狗](simulation/peripheral/README.zh-CN.md)，再观察[合成中断与 DMA 竞态](simulation/peripheral/IRQ.zh-CN.md)如何让样本在发布前过期。 |
+| 安全分析 | [危险与场景对照](assurance/simulation/README.zh-CN.md)把 7 个危险假设与需求、反例和开放关口联系起来。预期的失效得到复现时，回归检查可以通过。 |
 | 系统安全与验证 | [共同原因失效研究](docs/v011/Review.zh-CN.md)、[需求追溯](runtime/TRACE.md)和[半实物试验计划](assurance/Bench.zh-CN.md)把故障假设、测试结果和待验证事项联系起来。 |
 
 ## 构型与适航研究
@@ -71,6 +86,8 @@ ctest --test-dir "$b" --output-on-failure -j 2
 ## 一起建设开源载人飞控生态
 
 欢迎中国、美国及世界各地的开发者、试验工程师、飞行员和适航专业人员用中文或英文参与。第一次贡献可以是一个可复现的反例、一项传感器边界测试，或对一条安全需求的独立审阅。请只提交有权公开的材料。
+
+研究团队可以贡献独立的动力学或传感器误差模型。企业团队可以核查接口假设，提交不含专有资料的最小复现。优先问题和验收方法见[开源路线](docs/references/Simulation-Ecosystem.zh-CN.md)。
 
 [提交问题](https://github.com/xyfyf/OpenTriplexFCS/issues) · [贡献指南](CONTRIBUTING.md) · [提交代码](https://github.com/xyfyf/OpenTriplexFCS/pulls) · [私密报告](SECURITY.md)
 

@@ -16,12 +16,14 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BENCH = ("hardware/logic", "hardware/sil", "hardware/partition")
+BENCH = ("hardware/logic", "hardware/sil", "hardware/partition",
+         "simulation/distributed", "simulation/continuation")
 PUBLIC = ("engineering/flight", "engineering/sensors/include", "runtime/include", *BENCH)
 IMPLEMENTATION = ("engineering/flight", "engineering/sensors", "runtime/src", *BENCH)
 # These are standalone programs. Their main and synthetic APEX services
 # are linked separately, once for each host ABI, by the CMake tests.
-PROGRAMS = {"hardware/sil/main12.c", "hardware/partition/host12.c"}
+PROGRAMS = {"hardware/sil/main12.c", "hardware/partition/host12.c",
+            "simulation/distributed/worker.c", "simulation/continuation/main12.c"}
 MARKER = re.compile(r'^#\s*(?:line\s+)?\d+\s+"((?:\\.|[^"\\])*)"')
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|[A-Za-z_]\w*|[{}(),;*]')
 
@@ -94,10 +96,11 @@ def declarations(text: str) -> list[str]:
 
 def check(compiler: list[str], tmp: Path) -> None:
     headers = files(PUBLIC, "*.h")
-    sources = [p for p in files(IMPLEMENTATION, "*.c") if p.relative_to(ROOT).as_posix() not in PROGRAMS]
+    sources = [p for p in files(IMPLEMENTATION, "*.c")
+               if p.relative_to(ROOT).as_posix() not in PROGRAMS and not p.name.startswith("test_")]
     cmd = compiler + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
                       "-ffp-contract=off", "-I", str(ROOT)]
-    for folder in (*PUBLIC, "runtime/avionics"):
+    for folder in (*PUBLIC, "runtime/avionics", "runtime/src"):
         cmd += ["-I", str(ROOT / folder)]
     probe = tmp / "link_api.c"
     includes = "".join(f'#include "{h.relative_to(ROOT).as_posix()}"\n' for h in headers)

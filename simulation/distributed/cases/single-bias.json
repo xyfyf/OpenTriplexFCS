@@ -1,0 +1,16 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "single-bias",
+  "frames": 400,
+  "events": [
+    {"kind": "down-bias", "start": 200, "end": 400, "lanes": 2, "mm": 500}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 400,
+    "checkpoints": [
+      {"frame": 200, "check": {"votes0": 5, "blocked0": 2, "raw_error_m": [0.48,0.52]}},
+      {"frame": 399, "check": {"height_m": [-0.005,0.005], "votes9": 5}}
+    ]
+  }
+}

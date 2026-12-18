@@ -24,6 +24,7 @@ ALL_ENDS = (1 << ENDPOINTS) - 1
 STAGES = {"OK", "FLIGHT", "NO_PAIR", "SPLIT", "CHECKBACK", "ENCODING"}
 FLIGHT = set("OK INPUT SEQUENCE SENSORS VERTICAL AIRDATA CONTROL QUORUM EFFECTOR POWER "
              "LIMIT NUMERIC ENVELOPE ENERGY NO_EXIT DELIVERY".split())
+PHASES = set("hover climb level outbound cruise inbound stabilize descent final abort forward fixed retain".split())
 KINDS = {"imu-drop", "path-drop", "receiver-cut", "monitor-veto", "station-loss"}
 FIXED_FIELDS = ("frame", "committed", "commit_count", "stage", "flight", "phase", "proposals",
                 "permit_a", "permit_b", "ready", "no_pair", "split", "accepted", "lost",
@@ -31,6 +32,7 @@ FIXED_FIELDS = ("frame", "committed", "commit_count", "stage", "flight", "phase"
 TRACE_FIELDS = FIXED_FIELDS + tuple(f"{kind}{i}" for kind in ("seen", "votes", "winner")
                                    for i in range(ENDPOINTS))
 TEXT_FIELDS = {"stage", "flight", "phase"}
+DECIMAL = re.compile(r"0|[1-9][0-9]{0,4}")
 
 
 def require(condition, message):
@@ -54,6 +56,14 @@ def keys(value, required, label):
 def integer(value, low, high, label):
     require(type(value) is int and low <= value <= high, f"{label} must be an integer in [{low}, {high}]")
     return value
+
+
+def valid_result(committed, stage, flight):
+    if committed:
+        return stage == flight == "OK"
+    if stage == "FLIGHT":
+        return flight in FLIGHT - {"OK", "DELIVERY"}
+    return stage in STAGES - {"OK", "FLIGHT"} and flight == "DELIVERY"
 
 
 @dataclass(frozen=True)
@@ -126,8 +136,7 @@ def load_scenario(path):
     stage, flight = expected["stage"], expected["flight"]
     require(isinstance(stage, str) and stage in STAGES and isinstance(flight, str) and flight in FLIGHT,
             "unknown expected stage or flight result")
-    require((commits == frames and stage == flight == "OK") or
-            (commits < frames and stage != "OK" and flight != "OK"), "inconsistent expected result")
+    require(valid_result(commits == frames, stage, flight), "inconsistent expected result")
     checkpoints = expected["checkpoints"]
     require(isinstance(checkpoints, list) and len(checkpoints) <= EVENTS, "invalid checkpoints list")
     seen = set()
@@ -152,7 +161,7 @@ def topology(events, frame):
     """Derive the configured network drops without calling the C transport."""
     paths = [0, 0]
     cuts = [[0, 0] for _ in range(ENDPOINTS)]
-    veto = 0
+    veto = imu_drop = 0
     for e in events:
         if not e.start <= frame < e.end:
             continue
@@ -162,19 +171,25 @@ def topology(events, frame):
             cuts[e.receiver][e.path] |= e.mask
         elif e.kind == "monitor-veto":
             veto |= e.mask
-    return paths, cuts, veto
+        elif e.kind == "imu-drop":
+            imu_drop |= e.mask
+    return paths, cuts, veto, imu_drop
 
 
 def audit_receivers(values, events):
     frame = values["frame"]
-    paths, cuts, veto = topology(events, frame)
+    paths, cuts, veto, imu_drop = topology(events, frame)
     grants = [values["permit_a"], values["permit_b"]]
     proposals = integer(values["proposals"], 0, LANES, f"frame {frame} proposals")
+    require(not (proposals & imu_drop), f"frame {frame}: proposal from a lane with a dropped IMU read")
     for grant in grants:
         require(0 <= grant <= LANES and not (grant & (~proposals | veto)),
                 f"frame {frame}: source granted outside proposals or under veto")
 
-    ballot = []
+    # These fault kinds can suppress copies, but cannot alter their contents.
+    # The same visible sources must therefore give the same decision, even a refusal.
+    decisions = {}
+    first = None
     visible_split = 0
     ready = 0
     accepted = 0
@@ -188,29 +203,34 @@ def audit_receivers(values, events):
             require(0 <= votes <= LANES and votes.bit_count() >= 2 and not (votes & ~observed)
                     and 0 <= selected < 3 and votes & (1 << selected),
                     f"frame {frame}: receiver {node} invalid ballot")
+            # With exactly two sources, m11_pick selects the lower lane in the sole pair.
+            if observed.bit_count() == 2:
+                require((1 << selected) == (observed & -observed),
+                        f"frame {frame}: receiver {node} wrong winner for sole pair")
             ready |= 1 << node
             decision = (observed, votes, selected)
-            if ballot and decision != ballot[0]:
+            if first is None:
+                first = decision
+            elif decision != first:
                 visible_split |= 1 << node
-            ballot.append(decision)
         else:
             require(selected == 3, f"frame {frame}: receiver {node} selected without a vote")
+        require(decisions.setdefault(observed, (votes, selected)) == (votes, selected),
+                f"frame {frame}: invalid endpoint status for identical sources")
     require(values["accepted"] == accepted and
             values["lost"] == ENDPOINTS * sum(g.bit_count() for g in grants) - accepted,
             f"frame {frame}: packet accounting")
     no_pair, split = values["no_pair"], values["split"]
     require(values["ready"] == ready and (ready | no_pair) in (0, ALL_ENDS)
             and (not proposals or (ready | no_pair) == ALL_ENDS)
-            and not (ready & no_pair) and not (split & ~ready)
-            and not (visible_split & ~split),
+            and not (ready & no_pair) and split == visible_split,
             f"frame {frame}: invalid endpoint status masks")
-    if values["stage"] == "NO_PAIR":
-        require(no_pair != 0, f"frame {frame}: refusal without a missing endpoint decision")
-    if values["stage"] == "SPLIT":
-        require(not no_pair and split != 0, f"frame {frame}: unsubstantiated split")
+    # A missing pair takes precedence over a simultaneous disagreement.
+    require((values["stage"] == "NO_PAIR") == bool(no_pair)
+            and (values["stage"] == "SPLIT") == bool(split and not no_pair),
+            f"frame {frame}: refusal stage disagrees with endpoint status")
     if values["committed"]:
-        require(ready == ALL_ENDS and not (no_pair | split) and len(set(ballot)) == 1 and
-                ballot[0][1:] == (values["vote"], values["selected"]),
+        require(ready == ALL_ENDS and first[1:] == (values["vote"], values["selected"]),
                 f"frame {frame}: commit without consistent receiver decisions")
     else:
         require((values["vote"], values["selected"]) == (0, 3),
@@ -218,22 +238,25 @@ def audit_receivers(values, events):
 
 
 def audit(data, returncode, scenario):
-    reader = csv.DictReader(io.StringIO(data.decode("ascii"), newline=""))
-    require(reader.fieldnames == list(TRACE_FIELDS), "unexpected receiver trace schema")
+    reader = csv.reader(io.StringIO(data.decode("ascii"), newline=""), strict=True)
+    require(next(reader, None) == list(TRACE_FIELDS), "unexpected receiver trace schema")
     checkpoints = {p["frame"]: p["equals"] for p in scenario.expected["checkpoints"]}
     commits = 0
     last = None
     for frame, record in enumerate(reader):
         require(frame < scenario.frames and (last is None or last["committed"]),
                 "extra frame after requested limit or refusal")
-        require(None not in record and all(v is not None for v in record.values()), "incomplete trace row")
-        row = {k: v if k in TEXT_FIELDS else int(v) for k, v in record.items()}
+        require(len(record) == len(TRACE_FIELDS), "incomplete trace row")
+        row = dict(zip(TRACE_FIELDS, record))
+        for field, value in row.items():
+            if field not in TEXT_FIELDS:
+                require(DECIMAL.fullmatch(value), f"frame {frame}: invalid decimal in {field}")
+                row[field] = int(value)
+        require(row["phase"] in PHASES, f"frame {frame}: unknown flight phase")
         require(row["frame"] == frame, f"expected contiguous frame {frame}")
         committed = integer(row["committed"], 0, 1, "committed")
         commits += committed
-        require(row["commit_count"] == commits and
-                ((committed and row["stage"] == row["flight"] == "OK") or
-                 (not committed and row["stage"] in STAGES - {"OK"} and row["flight"] in FLIGHT - {"OK"})),
+        require(row["commit_count"] == commits and valid_result(committed, row["stage"], row["flight"]),
                 f"frame {frame}: inconsistent commit or result")
         audit_receivers(row, scenario.events)
         for field, expected in checkpoints.pop(frame, {}).items():
@@ -268,7 +291,10 @@ def run_scenario(binary, binary_hash, destination, scenario):
     except subprocess.TimeoutExpired as error:
         stdout, stderr = error.output or b"", error.stderr or b""
         receipt.update(passed=False, error="simulation exceeded the host process timeout")
-    except (ValueError, OSError, csv.Error) as error:
+    except OSError as error:
+        # OSError text can include the user's absolute executable path.
+        receipt.update(passed=False, error=f"simulation process error (errno {error.errno})")
+    except (ValueError, csv.Error) as error:
         receipt.update(passed=False, error=str(error))
     receipt["trace_sha256"] = digest(stdout)
     receipt["trace_lf_sha256"] = digest(stdout.replace(b"\r\n", b"\n"))

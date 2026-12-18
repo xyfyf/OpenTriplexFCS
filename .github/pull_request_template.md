@@ -16,3 +16,4 @@ Which research question, assumption or defect does this change address?<br>
 - [ ] I excluded personal data, supplier packages, private mappings, customer records and measurements. / 已排除个人信息、供应商包、私有映射、客户记录和实测资料。
 - [ ] I documented any changes to simulation limits and adverse cases. / 已说明模型边界及反例的变化。
 - [ ] I kept repository checks separate from flight and airworthiness authorization. / 已区分仓库验证与飞行、适航批准。
+- [ ] I checked staged files and commit metadata for private data. Local traces, generated reports and SDK files are excluded. / 已核查暂存文件和提交元数据，排除个人资料、运行轨迹、本地生成的报告及 SDK 文件。

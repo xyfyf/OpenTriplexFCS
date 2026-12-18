@@ -1,0 +1,19 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "common-bias-tracker-lost",
+  "frames": 400,
+  "height_check": true,
+  "events": [
+    {"kind": "down-bias", "start": 200, "end": 400, "lanes": 7, "mm": 500},
+    {"kind": "tracker-drop", "start": 199, "end": 200, "lanes": 7}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 400,
+    "checkpoints": [
+      {"frame": 199, "check": {"unavailable": 7}},
+      {"frame": 200, "check": {"unavailable": 7, "reference": 0, "peak_down_error_m": [0.48,0.52]}},
+      {"frame": 399, "check": {"height_m": [0.19,0.195], "votes9": 7}}
+    ]
+  }
+}

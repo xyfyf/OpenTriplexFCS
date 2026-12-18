@@ -1,0 +1,19 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "late-task",
+  "frames": 250,
+  "events": [
+    {"kind": "task-late", "start": 200, "end": 201, "lanes": 2},
+    {"kind": "restart", "start": 210, "end": 211, "lanes": 2}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 250,
+    "checkpoints": [
+      {"frame": 200, "check": {"inhibited": 2, "sent": 5}},
+      {"frame": 209, "check": {"inhibited": 2}},
+      {"frame": 210, "check": {"reboot": 2, "inhibited": 0, "sent": 7, "eligible9": 5}},
+      {"frame": 229, "check": {"votes9": 7}}
+    ]
+  }
+}

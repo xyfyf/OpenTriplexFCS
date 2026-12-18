@@ -1,0 +1,19 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "pause-reboot",
+  "frames": 240,
+  "events": [
+    {"kind": "lane-pause", "start": 200, "end": 204, "lanes": 2}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 240,
+    "checkpoints": [
+      {"frame": 200, "check": {"paused": 2, "sent": 5, "applied": 1023}},
+      {"frame": 203, "check": {"votes0": 5}},
+      {"frame": 204, "check": {"reboot": 2, "new_boot0": 2, "seen0": 7, "eligible0": 5}},
+      {"frame": 222, "check": {"votes0": 5}},
+      {"frame": 223, "check": {"votes0": 7}}
+    ]
+  }
+}

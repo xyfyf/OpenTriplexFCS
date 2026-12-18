@@ -85,4 +85,8 @@ bool f11_allocate(const F11Problem *problem,double solution[F11_EFFECTORS],
                   double residual[4],unsigned *iterations);
 bool f11_recheck(const F11Sense *m,const F11Action *action);
 bool f11_control(F11Law *state,const F11Sense *sense,const F11Target *target,F11Action *out);
+/* Optional positive-up reference acceleration (m/s^2) in the distributed
+ * experiment. Zero reproduces the original control law. */
+bool f11_control_profile(F11Law *state, const F11Sense *sense, const F11Target *target,
+                         double climb_accel, F11Action *out);
 #endif

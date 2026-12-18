@@ -52,6 +52,8 @@ def python_counts(text):
 
 def category(path):
     s = path.as_posix()
+    if s.startswith("simulation/"):
+        return "tests" if path.name.startswith("test_") else "simulation"
     if s.startswith(("runtime/tests/", "hardware/test/", "engineering/tests/")):
         return "tests"
     if s.startswith(("runtime/avionics/host/", "tools/", "hardware/partition/host12.",
@@ -69,12 +71,12 @@ def category(path):
 
 
 def inventory(root, include_python=False):
-    for folder in ("engineering", "runtime", "hardware", "tools"):
+    for folder in ("engineering", "runtime", "hardware", "tools", "simulation"):
         for path in sorted((root / folder).rglob("*")):
             if path.is_file() and path.suffix in {".c", ".h", ".inc", ".v"}:
                 yield path.relative_to(root), counts(path.read_text(encoding="utf-8-sig"), path.suffix == ".v")
     if include_python:
-        for folder in ("engineering", "runtime", "hardware", "tools", "bench", "assurance", "."):
+        for folder in ("engineering", "runtime", "hardware", "tools", "bench", "assurance", "simulation", "."):
             for path in sorted((root / folder).glob("*.py" if folder == "." else "**/*.py")):
                 yield path.relative_to(root), python_counts(path.read_text(encoding="utf-8-sig"))
 

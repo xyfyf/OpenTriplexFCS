@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="@LANG@">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-@CSSHASH@'; script-src 'sha256-@JSHASH@'; connect-src 'none'">
+<title>OpenTriplexFCS</title>
+<style>@CSS@</style>
+</head>
+<body>
+<header><div class="bar">
+  <div class="brand"><svg viewBox="0 0 34 30" aria-hidden="true"><path d="M2 25 16 3l15 22M9 25l7-11 8 11M2 25h29"/></svg>OpenTriplexFCS</div>
+  <span class="divider"></span><span data-t="viewer" class="subtitle"></span>
+  <span class="offline" data-t="offline"></span><button id="lang" type="button"></button>
+</div></header>
+<main>
+  <section class="intro">
+    <div><h1 id="title"></h1><p id="finding" aria-live="polite"></p></div>
+    <div class="terminal"><button id="last" type="button"></button><p id="meaning"></p></div>
+  </section>
+  <section class="panel navigation">
+    <div class="control">
+      <div class="stepper">
+        <label for="frame" data-t="frame"></label>
+        <button id="prev" type="button">−</button>
+        <input id="frame" type="number" min="0" step="1" value="0">
+        <button id="next" type="button">+</button>
+        <span id="of"></span>
+      </div>
+      <input id="slider" type="range" min="0" step="1">
+      <output id="clock"></output>
+    </div>
+    <nav id="events">
+      <div id="jumps"></div>
+      <div id="diagnostics"></div>
+    </nav>
+    <p id="guide"></p>
+  </section>
+  <div class="workspace">
+    <section class="panel matrix">
+      <div class="section-head"><h2 data-t="receivers"></h2><span id="applied"></span></div>
+      <div class="table-wrap"><table>
+        <thead><tr>
+          <th scope="col" data-t="endpoint"></th><th scope="col" data-t="seen"></th>
+          <th scope="col" data-t="eligible"></th><th scope="col" data-t="votes"></th>
+          <th scope="col" data-t="winner"></th><th scope="col" data-t="held"></th>
+        </tr></thead><tbody id="rows"></tbody>
+      </table></div>
+      <div id="detail" aria-live="polite"></div>
+    </section>
+    <section class="panel charts">
+      <div class="section-head"><h2 data-t="motion"></h2><span data-t="chartHint"></span></div>
+      <div id="charts"></div>
+      <div class="axis"><span>0</span><span data-t="xaxis"></span><span id="end"></span></div>
+    </section>
+  </div>
+  <section class="notes">
+    <p data-t="explain"></p>
+    <details><summary data-t="scope"></summary><p data-t="criteria"></p><p data-t="limits"></p><p data-t="risk"></p></details>
+  </section>
+</main>
+<noscript>需要启用本地 JavaScript。 Enable local JavaScript to inspect the report.</noscript>
+<script>@JS@</script>
+</body></html>

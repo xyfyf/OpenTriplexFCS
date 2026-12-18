@@ -1,0 +1,20 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "gap-small-common-error",
+  "frames": 400,
+  "gap_policy": "one-frame",
+  "events": [
+    {"kind": "receiver-cut", "start": 200, "end": 201, "lanes": 3, "path": "a", "receiver": 4},
+    {"kind": "receiver-cut", "start": 200, "end": 201, "lanes": 3, "path": "b", "receiver": 4},
+    {"kind": "down-bias", "start": 201, "end": 400, "lanes": 7, "mm": 100}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 400,
+    "checkpoints": [
+      {"frame": 200, "check": {"held": 16}},
+      {"frame": 201, "check": {"seen4": 7, "held": 0, "revalidated": 16, "peak_down_error_m": [0.09,0.11]}},
+      {"frame": 399, "check": {"height_m": [0.035,0.04], "votes4": 7}}
+    ]
+  }
+}

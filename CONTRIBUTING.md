@@ -7,7 +7,8 @@ English and Chinese issues and pull requests are welcome. Use one language if th
 ## Good first changes / 从哪里开始
 
 - **Simulation / 仿真** — Add a [public scenario](simulation/README.md) with a fault timeline and frame-level checkpoints. / 增加[公共场景](simulation/README.zh-CN.md)，说明故障发生帧、预期和检查点。
-
+- **Local decisions / 局部表决** — Start from [station-split](simulation/distributed/cases/station-split.json). Change just one destination. Distinguish different winners, a different delivered vector and a different moment. / 只改一个接收端，分别检查选源变化、指令向量变化和机体力矩变化。
+- **Common causes / 共同原因** — Pair [a shared bias](simulation/distributed/cases/common-bias.json) with a bad or unavailable reference. / 复现三通道共同偏差，再加入参考故障，记录首次漏检或误隔离。
 - **Navigation / 导航** — Add a delayed GNSS observation or another corrupted frame in [sensor tests](runtime/tests/test_observe10.c). Record timestamps and the expected recovery condition.
 - **Voting / 余度** — Extend [integrated tests](runtime/tests/test_triplex10.c) with one healthy lane diverging during re-entry. Check which source was selected and why.
 - **Safety review / 安全评审** — Pick one [open requirement](runtime/trace.csv) and identify a missing verification method, measurable boundary or independent observation. Preserve status until evidence has been independently reviewed.
@@ -41,7 +42,23 @@ python3 -B tools/evidence11.py
 python3 -B tools/trace11.py
 python3 -B tools/view11.py --check
 python3 -B tools/check_portability11.py
+python3 -B tools/records12.py
+python3 -B tools/publication/check.py --staged
 ```
+
+For a new distributed case, copy a [small input](simulation/distributed/cases/isolated-view.json), change the ID and add a checkpoint on each side of the event. Keep the expected outcome explicit, including `GROUND` or `NUMERIC` if applicable. The short [lab](simulation/README.md) checks the original cases as well. Use a new output directory for each run.
+
+提交分布式场景时，复制[一个短例](simulation/distributed/cases/isolated-view.json)，修改编号并在事件前后都设检查点。保留 `GROUND`、`NUMERIC` 等不利结果。先在[实验室](simulation/README.zh-CN.md)验证基线，每次选择新的输出目录。
+
+```sh
+python3 -B simulation/lab.py --out ../ot-contribution
+python3 -B simulation/distributed/run.py --build ../ot-contribution/build --case simulation/distributed/cases/isolated-view.json --out ../ot-isolated
+python3 -B simulation/distributed/run.py --build ../ot-contribution/build --case simulation/distributed/cases/isolated-view.json --verify ../ot-isolated
+```
+
+The [review catalog](assurance/simulation/distributed.csv) covers a specified subset. The generic runner also accepts new cases. Add a case to the catalog only when its hazard link, numerical assumptions and adverse outcomes have been reviewed. Keep both earlier and current observations when a policy changes.
+
+[评审表](assurance/simulation/distributed.csv)只覆盖指定案例。新案例可先通过通用运行器验证，待危险关联、数值假设和反例经复核后再纳入。策略改变时要保留前后两种观测。
 
 For changes to historical baseline code, run [the isolated reproduction helper](tools/reproduce.py) with Zig 0.13.0 and the pinned Python dependencies. Never refresh `EVIDENCE.sha256` just to make a test pass. Preserve earlier versions and explain changes. / 修改历史基线后，用独立副本复算，解释任何散列或结果变化。
 
@@ -50,3 +67,7 @@ For changes to historical baseline code, run [the isolated reproduction helper](
 Submit only material you have the right to contribute under [GPL-3.0-or-later](LICENSE). Identify external sources and their licenses. Use synthetic examples only. Keep proprietary SDKs, customer and supplier data, real flight logs, personal information, pricing, private keys and aircraft configuration records out of issues, commits and CI. Follow [private reporting guidance](SECURITY.md) for security or sensitive safety concerns.
 
 只提交你有权依项目许可贡献的材料。注明外部来源及授权。严禁公开未经许可的机厂或供应商资料、实飞日志、专有 SDK、个人信息、价格、密钥和受控机型数据。
+
+Use the [local preflight](tools/publication/README.md) to check Git objects before pushing. Review author metadata and attachments separately. Submit minimal synthetic inputs and reproduction commands. Keep local HTML reports and full traces out of version control.
+
+推送前用[本地预检](tools/publication/README.zh-CN.md)检查 Git 对象，另行核对署名元数据和附件。公开最小合成输入与复现命令，完整轨迹和本机网页留在仓库外。

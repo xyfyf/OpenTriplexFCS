@@ -10,6 +10,23 @@ permissions:
   contents: read
 
 jobs:
+  instructions:
+    name: Cortex-R5 instructions and virtual peripherals
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check big-endian startup, DMA, synthetic IRQ and watchdog behavior
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes \
+            -r simulation/peripheral/requirements-linux-x86_64.txt --target "$RUNNER_TEMP/wheels"
+          export PYTHONPATH="$RUNNER_TEMP/wheels"
+          zig="$PYTHONPATH/ziglang/zig"
+          python3 -B simulation/peripheral/replay.py --zig "$zig" --out "$RUNNER_TEMP/polling"
+          python3 -B simulation/peripheral/irq.py --zig "$zig" --out "$RUNNER_TEMP/irq"
+          test -z "$(git status --porcelain)"
   circuits:
     name: Digital supervision and passive circuit checks
     runs-on: ubuntu-24.04
@@ -75,6 +92,17 @@ jobs:
           python3 -B runtime/avionics/test_project11.py
           python3 -B runtime/avionics/test_contracts11.py
           python3 -B simulation/test_run.py
+          python3 -B simulation/test_lab.py
+          python3 -B tools/publication/check.py --tree HEAD
+          python3 -B tools/publication/test_check.py
+          python3 -B simulation/peripheral/test_model.py
+          python3 -B simulation/peripheral/test_irq.py
+          python3 -B -m unittest discover -s simulation/sensitivity -v
+          python3 -B -m unittest discover -s simulation/reference -v
+          python3 -B -m unittest discover -s simulation/viewer -v
+          python3 -B assurance/simulation/cutsets.py
+          python3 -B tools/authority11.py --out "$RUNNER_TEMP/authority.csv"
+          cmp docs/v011/data/authority.csv "$RUNNER_TEMP/authority.csv"
           test -z "$(git status --porcelain)"
   host:
     name: ${{ matrix.cc }} / ${{ matrix.mode }}
@@ -110,7 +138,30 @@ jobs:
           cmake --build "$RUNNER_TEMP/host" --parallel 3
           ctest --test-dir "$RUNNER_TEMP/host" -j 2 --output-on-failure
       - name: Audit public multi-fault scenarios
-        run: python3 -B simulation/run.py --build "$RUNNER_TEMP/host" --out "$RUNNER_TEMP/scenarios"
+        run: |
+          b="$RUNNER_TEMP/host"
+          s="$RUNNER_TEMP/scenarios"
+          python3 -B simulation/run.py --build "$b" --out "$s"
+          python3 -B assurance/simulation/verify.py --build "$b" --run "$s"
+          python3 -B assurance/simulation/test_verify.py --build "$b" --run "$s"
+      - name: Exercise isolated lanes, local decisions and the independent dynamics check
+        run: |
+          b="$RUNNER_TEMP/host"
+          s="$RUNNER_TEMP/lab"
+          flags=()
+          if [ "$MODE" = Release ] && [ "$CC" = gcc ]; then flags+=(--full); fi
+          python3 -B simulation/distributed/test_distributed.py --build "$b"
+          python3 -B simulation/lab.py --build "$b" --out "$s" "${flags[@]}"
+          python3 -B assurance/simulation/test_distributed.py --run "$s/records" "${flags[@]}"
+          python3 -B simulation/viewer/build.py "$s/records/loss-feedforward" --out "$RUNNER_TEMP/loss.html" --lang en
+          test -s "$s/review/index.html" && test -s "$s/review/english.html"
+      - name: Retain favorable and adverse station-loss onset comparisons
+        if: matrix.cc == 'gcc' && matrix.mode == 'Release'
+        run: |
+          flags=()
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then flags+=(--full); fi
+          python3 -B simulation/sensitivity/run.py --build "$RUNNER_TEMP/host" --out "$RUNNER_TEMP/onsets" "${flags[@]}"
+          python3 -B simulation/sensitivity/run.py --build "$RUNNER_TEMP/host" --verify "$RUNNER_TEMP/onsets" "${flags[@]}"
       - name: Verify endpoint and partition behavior
         run: |
           python3 -B hardware/analysis/network.py --binary "$RUNNER_TEMP/host/triplex_wire"

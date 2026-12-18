@@ -1,0 +1,17 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "sender-drift",
+  "frames": 250,
+  "events": [
+    {"kind": "lane-drift", "start": 190, "end": 215, "lanes": 2, "ppm": 1000}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 250,
+    "checkpoints": [
+      {"frame": 210, "check": {"late": 0}},
+      {"frame": 211, "check": {"late": 10, "seen0": 7, "held": 0}},
+      {"frame": 249, "check": {"late": 10, "seen9": 7, "eligible9": 7}}
+    ]
+  }
+}

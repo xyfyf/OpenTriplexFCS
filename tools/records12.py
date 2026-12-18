@@ -31,10 +31,23 @@ def links(path):
 
 def documents():
     for name in ("README", "hardware/README", "docs/v012/Guide", "docs/v012/Results",
-                 "docs/v012/Assurance"):
+                 "docs/v012/Assurance", "docs/references/Simulation-Ecosystem",
+                 "simulation/README", "simulation/continuation/README", "simulation/distributed/README",
+                 "simulation/reference/README", "simulation/sensitivity/README", "simulation/viewer/README",
+                 "simulation/peripheral/README", "simulation/peripheral/IRQ", "assurance/simulation/README",
+                 "tools/publication/README"):
         first, second = (links(ROOT / (name + suffix)) for suffix in (".md", ".zh-CN.md"))
         require(first[0] == second[0], (name, first[0]-second[0], second[0]-first[0]))
-        require(first[1] == second[1], ("different commands", name))
+        # Translate only diagram labels and viewer language flags. The
+        # graph edges, remaining arguments and block ordering must match.
+        def canonical(block):
+            if name == "simulation/distributed/README" and block.startswith("mermaid\n"):
+                return re.sub(r'\["[^"\n]*"\]', '[""]', block)
+            if name == "simulation/viewer/README":
+                return re.sub(r' --lang (?:en|zh-CN)(?=\n)', '', block)
+            return block
+        require(list(map(canonical, first[1])) == list(map(canonical, second[1])),
+                ("different commands", name))
     for svg in DOC.glob("*.svg"):
         art = ElementTree.parse(svg)
         require(art.find("{*}title") is not None and art.find("{*}desc") is not None, svg.name)

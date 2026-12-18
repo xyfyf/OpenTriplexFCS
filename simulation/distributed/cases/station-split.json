@@ -1,0 +1,19 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "station-split",
+  "frames": 225,
+  "events": [
+    {"kind": "receiver-cut", "start": 200, "end": 201, "lanes": 1, "path": "a", "receiver": 4},
+    {"kind": "receiver-cut", "start": 200, "end": 201, "lanes": 1, "path": "b", "receiver": 4}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 225,
+    "checkpoints": [
+      {"frame": 199, "check": {"applied": 1023, "off_vector": 0}},
+      {"frame": 200, "check": {"applied": 1023, "seen4": 6, "different_source": 16, "off_vector": 1}},
+      {"frame": 219, "check": {"eligible4": 6}},
+      {"frame": 220, "check": {"eligible4": 7, "off_vector": 0}}
+    ]
+  }
+}

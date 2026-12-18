@@ -1,0 +1,52 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+* { box-sizing: border-box }
+body { background:#f3f7f7; color:#102f3c; margin:0; font:15px/1.54 "Segoe UI","Microsoft YaHei",sans-serif }
+header { background:#102f3c; color:white }
+header div, main { width:min(1140px,92%); margin:auto }
+header div, header strong, section, aside, h2, .case { display:flex; align-items:center }
+header div { min-height:62px; gap:20px; font-size:14px }
+header strong { font-size:18px; gap:11px; margin-right:auto }
+header svg { width:29px; stroke:#59e1c0; stroke-width:2.4; fill:none }
+header a { background:#244655; border-radius:6px; padding:5px 13px; color:#fff }
+a { text-decoration:none }
+a:focus-visible { outline:3px solid #007e91; outline-offset:3px }
+header a:hover { background:#396172 }
+main { padding-bottom:48px }
+section { padding:32px 0 20px; gap:32px; justify-content:space-between }
+h1 { font-size:clamp(26px,3vw,34px); line-height:1.2; margin:0 0 11px; letter-spacing:-.02em }
+p { color:#426074; margin:0 }
+section p { max-width:660px }
+aside { gap:20px }
+aside div { white-space:nowrap; color:#48616b; font-size:13px }
+aside strong { display:block; color:#00675f; font-size:23px; line-height:1.4; font-weight:650; font-variant-numeric:tabular-nums }
+aside div + div { padding-left:20px; border-left:1px solid #bdd3d7 }
+.note { color:#704418; background:#fff8e9; border-left:3px solid #d89231; padding:10px 14px; font-size:14px }
+.grid { margin-top:22px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px }
+article { background:white; padding:17px 22px 11px; border:1px solid #cfdee2; border-radius:12px; box-shadow:0 3px 7px #11445c04 }
+article p { margin:5px 0 13px; font-size:14px }
+h2 { font-size:19px; margin:0; gap:12px }
+b { color:#087e79; font-size:14px; font-variant-numeric:tabular-nums }
+.case { padding:10px 2px; font-weight:600; line-height:1.35; border-top:1px solid #dbe8e9; color:#123847; gap:17px }
+.case:hover { background:#eef9f7; color:#00655c }
+.case span:first-child { margin-right:auto; overflow-wrap:anywhere }
+small { display:block; margin-top:4px; color:#546d78; font:12px/1.2 "Consolas",monospace }
+.number { text-align:right; font-size:14px; font-variant-numeric:tabular-nums }
+.HORIZON { color:#006e62 }
+.GROUND, .NUMERIC { color:#aa3900; font-weight:700 }
+.go { font-size:20px; color:#00766c }
+@media (max-width:850px) {
+    section { display:block; padding:22px 0 17px }
+    aside { margin-top:14px }
+    .grid { grid-template-columns:1fr; gap:14px; margin-top:15px }
+}
+@media (max-width:520px) {
+    header span { display:none }
+    .case { gap:8px }
+    article { padding:14px 14px 6px }
+    p, .note, article p { font-size:13px }
+    .go { display:none }
+    aside { gap:14px }
+    aside div + div { padding-left:14px }
+    .case small { font-size:11px }
+    h2 { font-size:17px }
+}

@@ -1,0 +1,20 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "isolated-view",
+  "frames": 225,
+  "events": [
+    {"kind": "path-drop", "start": 198, "end": 208, "lanes": 7, "path": "a"},
+    {"kind": "receiver-cut", "start": 200, "end": 201, "lanes": 1, "path": "b", "receiver": 9}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 225,
+    "checkpoints": [
+      {"frame": 199, "check": {"applied": 1023, "different_view": 0}},
+      {"frame": 200, "check": {"applied": 1023, "seen0": 7, "seen9": 6, "different_view": 512, "different_source": 512, "off_vector": 0}},
+      {"frame": 201, "check": {"seen9": 7, "eligible9": 6, "votes0": 7}},
+      {"frame": 219, "check": {"eligible9": 6}},
+      {"frame": 220, "check": {"eligible9": 7, "different_view": 0}}
+    ]
+  }
+}

@@ -87,17 +87,18 @@ Expect exit code 3 for `triplex_bench split --summary`, 0 for completion and 2 f
 
 The [partition application](../../hardware/partition/app12.c) prepares a frame in a second bank. A 48-byte sampling message permits only the next predefined synthetic frame. The application sends a `PREPARED` diagnostic and checks time before changing banks. A late discovery after commit cannot undo it. [Interface timing and object builds](../../runtime/avionics/README.md) describe both bindings. `triplex_schedule` is a static cyclic executive for a [separate hover study](../../runtime/CYCLIC.md).
 
-Run `python3 -B tools/source_count.py --files` for an inventory. In v0.12, 103 C sources, 44 headers and one included C fragment contain **15,336 physical lines and 14,247 lines with code**. Tests account for 3,483 code lines and host programs and tools for 3,215. The remaining 7,549 still include the simulated aircraft, virtual buses and interface definitions. Two Verilog files add 172 physical lines. See the [counting method](../../tools/source_count.py). These figures give neither installed size nor coverage.
+Run `python3 -B tools/source_count.py --files` for an inventory. The current checkout, including [distributed simulation](../../simulation/distributed/README.md), has 114 C sources, 46 headers and one included C fragment with **17,151 physical lines and 15,853 lines with code**. Tests account for 4,090 code lines and host programs and tools for 3,215. The remaining 8,548 still include the simulated aircraft, virtual buses and interface definitions. Two Verilog files add 172 physical lines. See the [counting method](../../tools/source_count.py). These figures give neither installed size nor coverage.
 
 | C source group | Lines with code | Contents |
 |---|---:|---|
-| Runtime | 4,666 | Mission management, control laws, allocation, voting and simulation |
+| Runtime | 4,674 | Mission management, control laws, allocation, voting and simulation |
+| Simulation | 991 | Scenario driver, process workers, continuation and virtual startup |
 | Sensors | 831 | Drivers, calibration, navigation filter and interfaces |
 | Partition integration | 784 | APEX binding, startup, epochs and compilation checks |
 | Bench | 813 | Grants, transport, ten receivers and partition application |
 | Earlier controller and platform | 455 | Earlier flight control, execution and supervision interfaces |
 | Host programs and tools | 3,215 | Simulator entry points, host APEX services and tools |
-| Tests | 3,483 | C unit and integration tests |
+| Tests | 4,090 | C unit and integration tests |
 
 Use `python3 -B tools/source_count.py --all` for separate Python, Verilog and combined counts. This excludes build scripts, documentation, HTML pages, drawings and data. Run `python3 -B tools/check_api.py --cc gcc` to check that the public functions in scope have linkable implementations.
 

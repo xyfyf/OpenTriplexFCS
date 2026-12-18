@@ -1,0 +1,22 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "receiver-drift",
+  "frames": 280,
+  "events": [
+    {"kind": "receiver-drift", "start": 190, "end": 215, "receiver": 9, "ppm": 1000},
+    {"kind": "receiver-drift", "start": 215, "end": 240, "receiver": 9, "ppm": -1000}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 280,
+    "checkpoints": [
+      {"frame": 190, "check": {"late": 0}},
+      {"frame": 191, "check": {"late": 3}},
+      {"frame": 210, "check": {"late": 3, "held": 0}},
+      {"frame": 211, "check": {"late": 6, "held": 512, "seen9": 0}},
+      {"frame": 220, "check": {"seen9": 7, "eligible9": 0, "held": 512}},
+      {"frame": 240, "check": {"late": 0, "held": 512}},
+      {"frame": 279, "check": {"holds9": 69}}
+    ]
+  }
+}

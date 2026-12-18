@@ -1,0 +1,21 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "in-flight-copy",
+  "frames": 240,
+  "events": [
+    {"kind": "delay", "start": 199, "end": 200, "path": "a", "receiver": 9, "lanes": 2, "extra_us": 5000},
+    {"kind": "restart", "start": 200, "end": 201, "lanes": 2},
+    {"kind": "imu-drop", "start": 210, "end": 211, "lanes": 2}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 240,
+    "checkpoints": [
+      {"frame": 199, "check": {"pending": 1, "votes9": 7}},
+      {"frame": 200, "check": {"pending": 0, "late": 1, "reboot": 2, "new_boot9": 2, "votes9": 5}},
+      {"frame": 210, "check": {"sent": 5}},
+      {"frame": 229, "check": {"votes9": 5}},
+      {"frame": 230, "check": {"votes9": 7}}
+    ]
+  }
+}

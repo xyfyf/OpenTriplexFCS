@@ -1,0 +1,20 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "loss-during-climb",
+  "frames": 1700,
+  "events": [
+    {"kind": "station-loss", "start": 1000, "end": 1700, "stations": 1}
+  ],
+  "expect": {
+    "status": "GROUND",
+    "attempts": 1528,
+    "checkpoints": [
+      {"frame": 999, "check": {"height_m": [1.65,1.7]}},
+      {"frame": 1003, "check": {"applied": 1023}},
+      {"frame": 1039, "check": {"thrust_bound": 1, "allocation_limited": 0}},
+      {"frame": 1043, "check": {"allocation_limited": 3, "peak_force_residual_n": [160,165], "limits": 0}},
+      {"frame": 1083, "check": {"allocation_limited": 7, "peak_force_residual_n": [3320,3340], "limits": 0}},
+      {"frame": 1527, "check": {"height_m": [-0.78,-0.75], "down_mps": [2.4,2.7]}}
+    ]
+  }
+}

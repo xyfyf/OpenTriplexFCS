@@ -1,0 +1,5 @@
+# Host tools for virtual ARM instruction checks on x86-64 Linux, CPython 3.12.
+# Keep all wheels outside the source tree. Recheck digests when updating.
+ziglang==0.13.0 --hash=sha256:3ce0c9f16547e5d61b32e0d226926e9a2552ef4b91fccf7ab5ea1a623a77824b
+unicorn==2.1.4 --hash=sha256:9d6e6dea140560de4ebd8446661f7ef84a357d428c14a3ef09dacd306ec8c239
+pyelftools==0.33 --hash=sha256:f215ad5f47d3f1373a21496a6c9e0707c622840d0622f23ff7ce08678b020036

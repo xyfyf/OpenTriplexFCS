@@ -1,0 +1,18 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "common-bias-reference",
+  "frames": 400,
+  "height_check": true,
+  "events": [
+    {"kind": "down-bias", "start": 200, "end": 400, "lanes": 7, "mm": 500}
+  ],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 400,
+    "checkpoints": [
+      {"frame": 199, "check": {"reference": 0}},
+      {"frame": 200, "check": {"reference": 7, "measured": 7, "raw_error_m": [0.48,0.52], "peak_down_error_m": [0,0.00101], "votes9": 7}},
+      {"frame": 399, "check": {"reference": 7, "height_m": [-0.005,0.005], "votes0": 7}}
+    ]
+  }
+}

@@ -1,0 +1,75 @@
+# 分布式仿真的独立数值复算
+
+[English](README.md) · [仿真入口](../README.zh-CN.md) · [拒绝提交后的开环对照](../continuation/README.zh-CN.md)
+
+[检查器](check.py)核对每个端点实际交付的指令能否产生轨迹中的六自由度运动。使用 Python 3.10 或更高版本及标准库，无需调用 C 动力学程序。它复用[场景格式检查](../distributed/profile13.py)，单独计算失站时序、端点指令组合、作动器响应和刚体运动。
+
+## 复现
+
+在仓库根目录执行。下面的前 3 行用于从源码生成一条轨迹。已有场景与对应的 UTF-8 JSONL 时可直接运行后两行。Windows 构建可按根目录说明指定 Zig，运行节点时加 `.exe`，用 PowerShell 7.4 以上版本重定向以保留原始字节。
+
+```sh
+cmake -S . -B ../ot-reference -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build ../ot-reference --target triplex_node
+python -B simulation/distributed/execute.py ../ot-reference/triplex_node simulation/distributed/cases/loss-during-climb.json > ../ot-reference/trace.jsonl
+python -B simulation/reference/check.py simulation/distributed/cases/loss-during-climb.json ../ot-reference/trace.jsonl
+python -B -m unittest discover -s simulation/reference -v
+```
+
+退出码 0 表示数值核对通过，标准输出为一行 JSON。退出码 1 表示格式或计算不一致，错误信息会给出可定位的帧和首个不符项。退出码 2 表示调用方式或文件读写出错。检查器只读输入，逐行处理，单行上限 64 KiB。
+
+## 如何比较
+
+每帧 5 ms。按 `end` 中 0 至 5 号端点的推力、倾角和 6 至 9 号端点的舵偏重组 16 项请求，要求与 `command` 完全相同。每个 `station-loss` 事件在区间 `[start, end)` 内生效，重叠掩码按位或。初态取合成悬停平衡。所有成功帧都做两组比较，长任务同样逐帧核对。
+
+- `peaks.single` 从前一个已记录样本重算一步，便于定位最早的局部偏差。
+- `peaks.window` 在第 0、100、200 等帧开始时重置初值。窗内最多连续推演 100 步，即 0.5 s，期间只输入记录的请求和场景的失站掩码。末尾不足一窗也核对。两组峰值给出最大分量绝对误差、从零开始的帧号和组内分量编号。
+- `max_abs_at_window_step` 分别汇集各窗第 1、10、50、100 步的位置、角速度与推力分量最大误差。各步最大值可能来自不同的窗，误差也可能回落。
+- 检查帧序、四元数模长、执行器范围和状态对应的越界位。`GROUND` 检查下向位置是否达到悬停原点下方 0.75 m 的假设平面。`HORIZON` 检查是否到达规定帧数。`NUMERIC` 要求保留上次有效样本，且单步复算预测机体超出模型有效域。失败尝试计入 `attempts`，不计入 `compared`。无法独立确认的数值失败会被报告为不一致。
+
+## 数值方法与边界
+
+[Python 实现](dynamics.py)用方向余弦矩阵在北东地系与前右下机体系间转换，按来流和法向分解机翼载荷，用作用臂叉乘推力并计入反扭矩，用角动量叉乘项计算转动耦合。作动器分段解析求解限速区与指数区，失效站的推力目标置零。刚体用三阶段三阶 Kutta 法，每 5 ms 取两个子步。[C 实现](../../runtime/src/tilt_plant11.c)对刚体和作动器一起做四阶 Runge–Kutta 积分。
+
+下表是数值回归的绝对容差。姿态角差按整圈折返，四元数按记录的符号逐分量比较。容差给积分截断、作动器越过限速切换点和浮点舍入留有余量，不能当作飞机允许偏差或有保证的误差上界。
+
+| 量 | 单步 | 100 步窗内每步 |
+| --- | ---: | ---: |
+| 位置 m | 1e-7 | 1e-5 |
+| 速度 m/s | 2e-6 | 1e-4 |
+| 四元数 | 1e-7 | 2e-5 |
+| 角速度 rad/s | 1e-6 | 1e-4 |
+| 比力 m/s² | 1e-4 | 2e-3 |
+| 推力 N | 2e-4 | 1e-3 |
+| 倾角 rad | 2e-6 | 1e-5 |
+| 舵偏 rad | 2e-5 | 1e-4 |
+| 动压 Pa | 3e-4 | 5e-2 |
+| 滚转、俯仰、偏航 rad | 1e-6 | 2e-4 |
+
+## 混合指令对力矩有多大影响
+
+先按[分布式指南](../distributed/README.zh-CN.md)生成并复核 `../ot-all`，再运行
+
+```sh
+python -B simulation/reference/effects.py --review ../ot-all
+python -B simulation/reference/effects.py ../ot-all/station-split ../ot-all/isolated-view
+```
+
+[对照工具](effects.py)在每一帧从相同的机体和作动器状态出发，分别施加实际拼出的指令和各条已发送的完整提案。保持失站条件不变，独立积分 5 ms。分别计算六站推力请求、步末三轴总力矩和角速度的欧氏距离。每一项先在提案中取最小值，再在各帧取最大值。三个最近的提案可能来自不同通道。无提案时跳过该帧，整段无对照时峰值为空。积分出域时拒绝报告。
+
+| 场景 | 步末力矩最小距离的最大值 | 首次达到该值的帧 |
+|---|---:|---:|
+| `station-split` | 5.165 N·m | 200 |
+| `isolated-view` | 0 N·m | 全程相同 |
+| `gap-strict` | 120.795 N·m | 797 |
+| `gap-revalidate` | 2.225 N·m | 200 |
+
+这是从各自已记录状态出发的单步比较。不同帧不会串成一条替代航线，无法据此确定累计姿态误差、控制余度或安全限值。对照前先运行原批次的 `--verify`。单独运行此工具不会重做整个回执和原轨迹的验证。
+
+## 可以验证什么
+
+在[爬升失站场景](../distributed/cases/loss-during-climb.json)中重算 1,528 帧，末态为 `GROUND`。100 步窗内位置、角速度和推力分量最大误差约为 5.76e-9 m、4.72e-9 rad/s 和 1.24e-4 N。换用[单站不同来源场景](../distributed/cases/station-split.json)可检查第 200 帧混合指令。不同平台的末位可能有差异。
+
+[单测](test_reference.py)包括单站力矩方向、水平来流、含二次阻力的自由落体、恒定偏航力矩、失站推力衰减、限速切换、积分收敛，以及伪造角速度、推力和逐步累积偏差的反例。
+
+两套计算共享默认 2400 kg 质量、零重心偏移、惯量、几何、重力、静风、空气密度、气动力方程和作动器系数。仅覆盖默认直线任务以及物理失站。传感器与通信故障通过已交付的指令起作用。检查器没有复算投票、估计器或控制律，也不核对场景的预期检查点。若记录的端点输出和整条轨迹一起被一致修改，单独复算运动无法确认指令来源。模型没有地效或接地动力学。计算一致只能支持软件交叉核对，不能证明实物精度、持续可控或安全着陆。

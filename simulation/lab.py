@@ -1,0 +1,194 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Build the local simulation, verify its records and create a bilingual offline review."""
+import argparse
+import csv
+from html import escape
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT))
+from simulation.viewer import build as viewer
+
+# Only these project scenarios have curated navigation and reading prompts.
+# Additional user cases continue to run in distributed/run.py independently.
+SECTIONS = (
+    (("局部选源", "Local decisions"),
+     ("观察第 200 帧。选源不同会改变实际指令吗？",
+      "Inspect frame 200. Did the change of source affect the delivered command?"),
+     (("station-split", "推进站选源分歧", "Divergent propulsion station"),
+      ("isolated-view", "舵面端选源分歧", "Divergent surface receiver"))),
+    (("低空失站", "Loss during climb"),
+     ("先看推力边界与分配残差，再看末帧的下沉速度。",
+      "Compare thrust bounds, allocation residuals and final down speed."),
+     (("loss-during-climb", "第 5 秒失站", "Station lost at 5 s"),
+      ("loss-feedforward", "失站与爬升前馈", "Loss with climb feedforward"))),
+    (("导航与共因", "Navigation and common causes"),
+     ("比较单路偏差、三路一致偏差和参考丢失后的高度。",
+      "Compare height under a single bias, shared bias and loss of the reference."),
+     (("single-bias", "单路高度偏差", "One biased lane"),
+      ("common-bias", "三路共同偏差", "All lanes biased"),
+      ("common-bias-reference", "启用高度参考", "Height reference enabled"),
+      ("common-bias-tracker-lost", "高度参考先丢失", "Height reference lost first"))),
+    (("缺票后的恢复", "Recovery after a missed quorum"),
+     ("检查 4 号站保持了几帧，比较重启和共同偏差的影响。",
+      "Inspect holds at station 4. Compare a reboot with a shared bias."),
+     (("gap-strict", "严格隔离", "Strict isolation"),
+      ("gap-revalidate", "单帧缺票后复核", "One-frame revalidation"),
+      ("gap-reboot", "重启阻止重入", "Reboot blocks re-entry"),
+      ("gap-small-common-error", "复核漏过共同偏差", "Shared bias escapes revalidation"))),
+    (("时间与重启", "Timing and restarts"),
+     ("传输中的旧副本、时钟偏差和任务迟到影响不同的接收端。",
+      "Trace the effects of old packets, clock errors and late tasks."),
+     (("sender-drift", "发端时钟漂移", "Sender clock drift"),
+      ("receiver-drift", "收端时钟漂移", "Receiver clock drift"),
+      ("in-flight-copy", "跨重启的旧副本", "Old copy in transit"),
+      ("late-task", "任务超时锁存", "Latched deadline miss"),
+      ("pause-reboot", "暂停后冷启动", "Cold start after a pause"))),
+    (("完整倾转任务", "Full conversion"),
+     ("同一条 138 秒航线。对比前馈对爬升、倾转和下降的影响。",
+      "Follow the same 138 s route. Compare climb, conversion and descent."),
+     (("conversion", "标称任务", "Nominal mission"),
+      ("conversion-feedforward", "启用爬升前馈", "Climb feedforward enabled"))),
+)
+
+
+def selection(full):
+    return SECTIONS if full else SECTIONS[:-1]
+
+
+def catalog(entries, full, language):
+    """Keep all dynamic text in the index numeric or drawn from fixed public labels."""
+    en = language == "en"
+    def tr(zh, english):
+        return english if en else zh
+
+    blocks = []
+    for number, (title, prompt, cases) in enumerate(selection(full), 1):
+        links = []
+        for name, zh, english in cases:
+            status, count = entries[name]
+            viewer.require(status in viewer.TERMINALS and type(count) is int and 1 <= count <= 27600)
+            links.append(f'<a class="case" href="{name}.html#{language}">'
+                         f'<span>{escape(tr(zh, english))}<small>{name}</small></span>'
+                         f'<span class="number">{count:,}<small class="{status}">{status}</small></span>'
+                         '<span class="go" aria-hidden="true">→</span></a>')
+        blocks.append(f'<article><h2><b>{number:02}</b>{escape(tr(*title))}</h2>'
+                      f'<p>{escape(tr(*prompt))}</p>{"".join(links)}</article>')
+    names = {item[0] for _, _, cases in selection(full) for item in cases}
+    viewer.require(set(entries) == names)
+    totals = sum(count for _, count in entries.values())
+    title = tr("三余度飞控仿真实验室", "Triplex flight control lab")
+    label = tr("离线回放", "Offline replay")
+    info = tr("三条通道在独立进程里计算，十个接收端各自投票。选择场景查看逐帧指令和机体响应。",
+              "Three lanes compute in separate processes. Ten receivers vote locally. "
+              "Choose an experiment to inspect decisions and aircraft response frame by frame.")
+    caution = tr("仅限仿真研究。GROUND 表示模型参考点达到假设平面。HORIZON 表示时域结束。两者都不能证明安全着陆。",
+                 "Simulation research only. GROUND marks the assumed plane. HORIZON marks the end "
+                 "of a run. Neither outcome establishes a safe landing.")
+    language_link = tr('<a href="english.html" lang="en">English</a>',
+                       '<a href="index.html" lang="zh-CN">简体中文</a>')
+    units = tr(("个场景", "帧", "每帧"), ("cases", "frames", "per frame"))
+    css = (HERE / "viewer" / "catalog.css").read_text(encoding="utf-8")
+    return f"""<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="{language}"><head><meta charset="utf-8">
+<meta name="opentriplex-output" content="local-lab">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-{viewer.digest(css)}'">
+<title>{title} · OpenTriplexFCS</title><style>{css}</style></head>
+<body><header><div><strong><svg viewBox="0 0 34 30" aria-hidden="true"><path d="M2 25 16 3l15 22M9 25l7-11 8 11M2 25h29"/></svg>OpenTriplexFCS</strong>
+<span>{label}</span>{language_link}</div></header>
+<main><section><div><h1>{title}</h1><p>{info}</p></div>
+<aside><div><strong>{len(names)}</strong>{units[0]}</div><div><strong>{totals:,}</strong>{units[1]}</div>
+<div><strong>5 ms</strong>{units[2]}</div></aside></section><p class="note">{caution}</p>
+<div class="grid">{''.join(blocks)}</div></main></body></html>
+"""
+
+
+def write_pages(run, output, full):
+    output.mkdir(exist_ok=False)
+    entries = {}
+    for _, _, cases in selection(full):
+        for name, _, _ in cases:
+            folder = run / name
+            kind = "missions" if name in ("conversion", "conversion-feedforward") else "cases"
+            raw = viewer.read(folder, "scenario.json", 131072)
+            viewer.require(raw == (HERE / "distributed" / kind / (name + ".json")).read_bytes())
+            data = viewer.extract(folder)
+            viewer.require(data[0] == viewer.PUBLIC.index(name))
+            with (output / (name + ".html")).open("xb") as page:
+                page.write(viewer.render(data, "zh-CN").encode("utf-8"))
+            entries[name] = viewer.TERMINALS[data[1]], len(data[2])
+    for language, filename in (("en", "english.html"), ("zh-CN", "index.html")):
+        with (output / filename).open("xb") as page:
+            page.write(catalog(entries, full, language).encode("utf-8"))
+
+
+def command(*args):
+    subprocess.run(args, stdin=subprocess.DEVNULL, check=True, cwd=ROOT)
+
+
+def lab(output, build=None, zig=None, full=False, existing=None):
+    output = output.resolve()
+    if output.is_relative_to(ROOT) or output.exists():
+        raise ValueError("use a new output directory outside the repository")
+    if existing and (not build or output.is_relative_to(existing.resolve())):
+        raise ValueError("replay requires --build and a separate destination")
+    configure = build is None
+    if not configure:
+        build = build.resolve()
+        if not build.is_dir():
+            raise ValueError("build directory missing")
+    else:
+        if not shutil.which("cmake") or not shutil.which("ninja"):
+            raise ValueError("CMake and Ninja required")
+        config = []
+        if zig:
+            path = shutil.which(zig)
+            if not path:
+                raise ValueError("Zig executable missing")
+            config = [f"-DOPENTRIPLEX_ZIG:FILEPATH={Path(path).resolve()}"]
+        build = output / "build"
+    output.mkdir(parents=True)
+    if configure:
+        command("cmake", "-S", ROOT, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", *config)
+        command("cmake", "--build", build, "--target", "triplex_node", "--parallel", "4")
+    run = existing.resolve() if existing else output / "records"
+    python = [sys.executable, "-B"]
+    runner = [*python, HERE / "distributed" / "run.py", "--build", build]
+    options = ["--full"] if full else []
+    if not existing:
+        command(*runner, "--out", run, *options)
+    command(*runner, "--verify", run, *options)
+    command(*python, ROOT / "assurance" / "simulation" / "distributed.py", "--run", run, *options)
+    command(*python, HERE / "reference" / "effects.py", "--review", run)
+    write_pages(run, output / "review", full)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", required=True, type=Path, help="fresh directory outside the repository")
+    build = parser.add_mutually_exclusive_group()
+    build.add_argument("--build", type=Path, help="reuse a CMake build containing triplex_node")
+    build.add_argument("--zig", help="Zig executable for a fresh CMake build")
+    parser.add_argument("--from-run", type=Path, help="verify existing data with --build and rebuild reports")
+    parser.add_argument("--full", action="store_true", help="include both complete conversions")
+    args = parser.parse_args()
+    try:
+        lab(args.out, args.build, args.zig, args.full, args.from_run)
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError,
+            csv.Error, subprocess.SubprocessError) as exc:
+        print("Lab incomplete. Check dependencies, inputs and destination.", type(exc).__name__,
+              file=sys.stderr)
+        return 1
+    print("Open review/index.html or review/english.html under the output directory.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

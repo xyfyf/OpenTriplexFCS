@@ -4,7 +4,34 @@
 
 Run the six-tilt aircraft model, three logical lanes and ten receivers from source. Combine faults, declare expected outcomes and review frame-level evidence. The quick regression uses a C11 compiler, CMake and the Python 3.10+ standard library.
 
-## Run the public cases
+## Start the lab with one command
+
+Use CMake 3.20+, Ninja, Python 3.10+ and a C11 compiler. Launch the [lab](lab.py) from the repository root. Replace `python3` with `python` or `py -3` as needed.
+
+```sh
+python3 -B simulation/lab.py --out ../triplex-lab
+```
+
+Open `../triplex-lab/review/english.html` in a browser. Compare the divergent propulsion station and surface receiver at frame 200. Under “Loss during climb” click the diagnostic bands to compare the first near-bound request, allocation threshold and aircraft motion limits.
+
+- The default builds `triplex_node` and runs 17 short cases. Add `--full` for 19 cases. Choose a fresh output directory outside the checkout. Windows users can add `--zig zig` or specify the full path to `zig.exe`.
+- Reuse a build with `--build ../ot-host`. Add `--from-run ../triplex-lab/records` to verify existing records and regenerate reports. Use the original build, the same `--full` selection and a new `--out` directory.
+- The lab verifies the run, checks the hazard cases and compares moments for four scenarios before writing the bilingual index and replay pages in `review`. Full run data under `records` takes about 308 MiB. Keep builds, records and replays local.
+
+## Pick a question
+
+| Question | Executable entry point | What to check |
+|---|---|---|
+| What reaches the aircraft when ten receivers vote locally? | [Distributed closed loop](distributed/README.md) | Reconstruct packets, votes, holds and allocation residuals in 17 short cases and two full missions |
+| Where does the aircraft move after a refused frame? | [Post-refusal motion](continuation/README.md) | Compare three open-loop assumptions from three terminal prefixes |
+| Does failure timing change which policy performs better? | [Loss during climb](sensitivity/README.md) | Compare crossing times and down speeds at 13 onset frames |
+| Can the numerical results be checked independently? | [Dynamics cross-check](reference/README.md) | Check single steps and 100-step windows and quantify moment changes from local selection |
+| When can stale samples escape a check? | [Polling](peripheral/README.md) and [synthetic interrupts](peripheral/IRQ.md) | Separate task decisions from actual reception in 9 polling and 22 IRQ cases |
+| How does a frame relate to a hazard? | [Offline replay](viewer/README.md) and [system safety review](../assurance/simulation/README.md) | Locate the first affected receiver and review evidence and limits for each layer |
+
+The six cases below use the original centralized commit rule. Choose the first row above to let receivers continue through disagreement. The two runners have separate JSON formats, terminal conditions and receipts.
+
+## Run six centralized cases
 
 Run these commands from the repository root. This example uses Ninja and the same Python entry point on Linux and Windows.
 

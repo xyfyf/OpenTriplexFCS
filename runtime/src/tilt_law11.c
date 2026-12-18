@@ -60,7 +60,7 @@ static void atmosphere(const F11Sense *m,Est *e)
 }
 
 static void longitudinal(F11Law *s,const F11Sense *m,const F11Target *r,
-                         const Est *e,F11Action *y)
+                         const Est *e,double climb_accel,F11Action *y)
 {
     double u=m->speed,theta=e->rpy[1];
     double velocity=along11(m->nav.v,r->course);
@@ -68,7 +68,8 @@ static void longitudinal(F11Law *s,const F11Sense *m,const F11Target *r,
     double h_error=r->altitude+m->nav.p[2];
     double vertical=r->climb+m->nav.v[2];
     double a=bound(r->acceleration+.72*v_error+s->speed_i,-2.1,2.5);
-    double az=bound(1.40*h_error+2.05*vertical+s->height_i,-2.,2.);
+    double feedback=1.40*h_error+2.05*vertical+s->height_i;
+    double az=bound(climb_accel==0.?feedback:feedback+climb_accel,-2.,2.);
     if(fabs(v_error)<1.6&&fabs(a)<2.1&&fabs(s->residual[0])<150.)
         s->speed_i=bound(s->speed_i+.12*F11_DT*v_error,-.75,.75);
     if(fabs(h_error)<1.5&&fabs(az)<2.&&fabs(s->residual[0])<150.)
@@ -269,13 +270,18 @@ static bool allocate(const F11Sense *m,const Est *e,F11Action *y)
 }
 bool f11_control(F11Law *state,const F11Sense *m,const F11Target *target,F11Action *out)
 {
-    if(!out||!inputs(state,m,target))return false;
+    return f11_control_profile(state,m,target,0.,out);
+}
+bool f11_control_profile(F11Law *state,const F11Sense *m,const F11Target *target,
+                         double climb_accel,F11Action *out)
+{
+    if(!out||!valid(climb_accel,-.5,.5)||!inputs(state,m,target))return false;
     Est e;
     atmosphere(m,&e);
     if(fabs(e.rpy[0])>.44||fabs(e.rpy[1])>.44||fabs(e.rpy[2])>.8)return false;
     F11Law next=*state;
     F11Action result={0};
-    longitudinal(&next,m,target,&e,&result);
+    longitudinal(&next,m,target,&e,climb_accel,&result);
     attitude(&next,m,target,&e,&result);
     if(!allocate(m,&e,&result))return false;
     if(result.withheld>0.)next.height_i=fmin(next.height_i,state->height_i);
