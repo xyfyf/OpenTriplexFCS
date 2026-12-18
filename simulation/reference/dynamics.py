@@ -11,6 +11,7 @@ DT = .005
 G = 9.80665
 MASS = 2400.
 RHO = 1.225
+HOVER_REQUEST = (MASS * G / 6.,) * 6 + (0.,) * 10
 INERTIA = (4800., 6200., 8700.)
 # Body FRD position in m and signed reaction arm in m at each station.
 STATIONS = (
@@ -22,7 +23,7 @@ STATIONS = (
 def initial():
     """Body (13), specific force (3), effectors (16), pressure and RPY (4)."""
     return ((0.,) * 6 + (1., 0., 0., 0.) + (0.,) * 3 + (0., 0., -G)
-            + (MASS * G / 6.,) * 6 + (0.,) * 14)
+            + HOVER_REQUEST + (0.,) * 4)
 
 
 def follow(start, target, elapsed, tau, limit):
@@ -137,20 +138,33 @@ def limit_mask(state):
             + 8*(pressure > 225. and abs(alpha) > .265) + 16*(abs(state[5]) > 5.))
 
 
-def predict(previous, command, failed, substeps=2):
-    """One 5 ms attempt. None signals departure from the body domain."""
+def predict(previous, command, failed, substeps=2, *, latch_us=0, previous_command=None):
+    """One 5 ms attempt. A delayed update needs the old target, separately
+    from the actual actuator positions. None signals a body domain exit."""
     if type(substeps) is not int or substeps < 1:
         raise ValueError("expected a positive integer number of substeps")
-    body, actual = previous[:13], previous[16:32]
-    h = DT / substeps
-    start = actual
-    for j in range(substeps):
-        mid = effectors(actual, command, failed, (j+.5)*h)
-        end = effectors(actual, command, failed, (j+1)*h)
-        body = kutta(body, start, mid, end, h)
-        if not in_domain(body):
-            return None
-        start = end
+    if type(latch_us) is not int or (latch_us != 0 and not 3200 <= latch_us < 5000):
+        raise ValueError("invalid command latch time")
+    if latch_us:
+        if previous_command is None or len(previous_command) != 16:
+            raise ValueError("missing previous command")
+        segments = ((previous_command, latch_us / 1_000_000),
+                    (command, (5000 - latch_us) / 1_000_000))
+    else:
+        segments = ((command, DT),)
+    body, start = previous[:13], previous[16:32]
+    for target, duration in segments:
+        # Restart the analytic actuator solution at the continuous state
+        # reached at the latch. The same physical losses apply to both parts.
+        actual = start
+        h = duration / substeps
+        for j in range(substeps):
+            mid = effectors(actual, target, failed, (j+.5)*h)
+            end = effectors(actual, target, failed, (j+1)*h)
+            body = kutta(body, start, mid, end, h)
+            if not in_domain(body):
+                return None
+            start = end
     matrix = rotation(body[6:10])
     force, _, pressure = loads(body, start, matrix)
     rpy = (atan2(matrix[2][1], matrix[2][2]), asin(max(-1., min(1., -matrix[2][0]))),

@@ -104,20 +104,27 @@ def pick(pairs, allowed):
 
 class Witness:
     """One reference state machine per destination. No global state repair."""
-    def __init__(self, index, bridge=False):
+    def __init__(self, index, policy="strict"):
         self.index = index
         self.boot = [1, 1, 1]
         self.excluded = set()
         self.since = [None] * 3
         self.output = [2400. * 9.80665 / 6 if index < 6 else 0., 0.]
         self.holds = 0
-        self.bridge = bridge
+        self.policy = policy
         self.last = None
         self.complete = 0
-        self.probe = self.revalidated = False
+        self.gap_at = None
+        self.revalidated = False
 
-    def decision(self, k, seen, late, boots, offers, pairs):
+    def decision(self, k, seen, late, boots, offers, pairs, deferred):
         clean = not self.excluded
+        # The arrival calendar knows which packets reached this endpoint
+        # after its previous cutoff, with locally valid age and generation.
+        # Count only those from missing lanes. They must never add a vote.
+        drain = (self.policy == "two-clean" and self.gap_at == k - 1 and
+                 late == len(deferred) and
+                 all(i in self.excluded and boot == self.boot[i] for i, boot in deferred))
         changed = 0
         for i in LANES:
             if seen & (1 << i) and boots[i] != self.boot[i]:
@@ -136,10 +143,18 @@ class Witness:
                 self.since[source] = None
         else:
             self.since = [None] * 3
-        self.revalidated = (self.probe and not (changed or late) and seen == 7 and len(pairs) == 3
-                            and all(metric(self.last, offers[i]) is not None for i in LANES))
-        self.probe = (self.bridge and clean and not (changed or late)
-                      and self.complete >= 20 and seen.bit_count() < 2)
+        self.revalidated = False
+        if self.gap_at is not None:
+            if (changed or (late and not drain) or seen != 7 or len(pairs) != 3 or
+                    any(metric(self.last, offers[i]) is None for i in LANES)):
+                self.gap_at = None
+            elif k == self.gap_at + (1 if self.policy == "one-frame" else 3):
+                self.revalidated = True
+                self.gap_at = None
+        elif (clean and not (changed or late) and self.complete >= 20 and
+              ((self.policy == "one-frame" and seen.bit_count() < 2) or
+               (self.policy == "two-clean" and seen.bit_count() == 1))):
+            self.gap_at = k
         if self.revalidated:
             self.excluded.clear()
         eligible = seen & ~sum(1 << i for i in self.excluded)

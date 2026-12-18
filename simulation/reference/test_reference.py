@@ -90,6 +90,37 @@ class Physics(unittest.TestCase):
         self.assertGreater(errors[0], 5.*errors[1])
         self.assertGreater(errors[1], 5.*errors[2])
 
+    def test_latch_boundaries_full_request_and_frame_start_loss(self):
+        start = model.initial()
+        prior = (5100.,)*6 + (.5,)*6 + (.6,)*4
+        command = (2400.,)*6 + (0.,)*6 + (-.6,)*4
+        for latch in (3200, 4000, 4999):
+            with self.subTest(latch=latch):
+                state = model.predict(start, command, 1, latch_us=latch, previous_command=prior)
+                a, b = latch / 1e6, (5000-latch) / 1e6
+                # The failed station decays from the beginning of the old
+                # command interval. All other stations keep their old targets.
+                self.assertAlmostEqual(state[16], start[16]*math.exp(-.005/.045), places=10)
+                before = 5100. + (start[17]-5100.)*math.exp(-a/.045)
+                for thrust in state[17:22]:
+                    self.assertAlmostEqual(thrust, 2400. + (before-2400.)*math.exp(-b/.045), places=10)
+                for tilt in state[22:28]:
+                    self.assertAlmostEqual(tilt, .45*a*math.exp(-b/.18), places=14)
+                for surface in state[28:32]:
+                    self.assertAlmostEqual(surface, 2.5*(a-b), places=14)
+
+    def test_latch_requires_previous_request_and_valid_time(self):
+        x = model.initial()
+        cmd = model.HOVER_REQUEST
+        for invalid in (True, False, 3200., 0.5, -1, 1, 3199, 5000, None):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "latch"):
+                model.predict(x, cmd, 0, latch_us=invalid, previous_command=cmd)
+        for prior in (None, cmd[:-1], cmd + (0.,)):
+            with self.assertRaisesRegex(ValueError, "previous command"):
+                model.predict(x, cmd, 0, latch_us=3500, previous_command=prior)
+        self.assertEqual(model.predict(x, cmd, 1), model.predict(x, cmd, 1, latch_us=0,
+                                                                previous_command=(0.,)*16))
+
 
 def sample(frame, status, state, command, step=None):
     outputs = [[0]*13 + [command[i], command[6+i]] for i in range(6)]
@@ -103,13 +134,41 @@ def hover(n):
     return [sample(i, 4 if i+1 == n else 1, state, state[16:32]) for i in range(n)]
 
 
-def verify(rows, frames=None, events=None):
+def verify(rows, frames=None, events=None, **options):
     data = b"".join(json.dumps(r).encode("ascii") + b"\n" for r in rows)
-    case = {"id": "unit", "frames": frames or len(rows), "events": events or []}
+    case = {"id": "unit", "frames": frames or len(rows), "events": events or [], **options}
     return check.verify(case, BytesIO(data))
 
 
 class Trace(unittest.TestCase):
+    def test_analytic_hover_slew_across_window_reset(self):
+        # At hover the surfaces produce no loads. This trace uses the exact
+        # first-order solution without calling the reference integrator.
+        neutral = model.initial()
+        for latch in (3200, 4999):
+            x, old = 0., 0.
+            rows = []
+            for k in range(205):
+                request = .06 if k % 2 == 0 else -.04
+                mid = old + (x-old)*math.exp(-latch/50000.)
+                x = request + (mid-request)*math.exp(-(5000-latch)/50000.)
+                command = model.HOVER_REQUEST[:12] + (request,)*4
+                state = neutral[:28] + (x,)*4 + neutral[32:]
+                rows.append(sample(k, 4 if k == 204 else 1, state, command))
+                old = request
+            result = verify(rows, latch_us=latch)
+            self.assertEqual(result["windows"], 3)
+            self.assertLess(result["peaks"]["window"]["surface_rad"]["max_abs"], 1e-15)
+            with self.assertRaisesRegex(ValueError, "frame 0: single surface_rad"):
+                verify(rows)
+            # Simulate resetting the previous request to actual feedback at
+            # frame 100. The current command and both endpoint words agree.
+            prev = rows[99]["plant"][31]
+            wrong = .06 + (prev-.06)*math.exp(-(5000-latch)/50000.)
+            rows[100]["plant"][31] = wrong
+            with self.assertRaisesRegex(ValueError, "frame 100: single surface_rad"):
+                verify(rows, latch_us=latch)
+
     def test_complete_and_partial_windows(self):
         rows = hover(225)
         rows[0].update(height_source=[0, 0, 0], primary_down=[0., 0., 0.])

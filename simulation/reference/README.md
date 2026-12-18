@@ -18,18 +18,33 @@ python -B -m unittest discover -s simulation/reference -v
 
 Exit code 0 indicates numerical agreement and prints one JSON summary. Code 1 indicates malformed input or a discrepancy, with the frame and first mismatch where available. Code 2 indicates a usage or I/O error. The checker reads the trace once with a 64 KiB line limit and leaves both inputs unchanged.
 
+### Reproduce a delayed command update
+
+With the build above, make a separate copy of the station split at 3,400 µs. Use fresh output paths. The original checkpoints stay in the copy.
+
+```sh
+python -c "import json, pathlib as p; c=json.loads(p.Path('simulation/distributed/cases/station-split.json').read_bytes()); c.update(id='split-3400', latch_us=3400); json.dump(c, open('../ot-reference/split-3400.json', 'x'))"
+python -B simulation/distributed/run.py --build ../ot-reference --case ../ot-reference/split-3400.json --out ../ot-delayed
+python -B simulation/distributed/run.py --build ../ot-reference --case ../ot-reference/split-3400.json --verify ../ot-delayed
+python -B simulation/reference/effects.py ../ot-delayed/split-3400
+```
+
+In a Linux GCC Release run all 225 samples were compared. The 100-frame window peaks were about 2.41e-11 m for position, 1.25e-11 rad/s for angular rate and 1.74e-7 N for thrust. The peak minimum moment difference was 1.711 N·m at frame 200. A check that ignored the delay already disagreed on vertical velocity at frame 0. Changing the latch also affects packet eligibility and later closed-loop requests. The difference from the default run combines those effects.
+
 ## Comparison
 
 Each frame lasts 5 ms. The checker assembles 16 requests from the thrust and tilt outputs of receivers 0 through 5 and surface deflections from receivers 6 through 9 in `end`. These must match `command` exactly. Each `station-loss` applies on `[start, end)`, with overlapping station masks combined by bitwise OR. The initial state is synthetic equilibrium hover. Both comparisons cover every successful interval, including long missions.
 
+Omit `latch_us` to apply the current request for all 5 ms. An explicit value must be an integer from 3,200 through 4,999. The previous frame's complete request drives the plant on `[0, latch_us)` in microseconds. The current request drives it on `[latch_us, 5000)`. At frame zero the old request is hover trim, with 2,400 × 9.80665 / 6 N at each station and zero angles. Both intervals use the current frame's physical loss mask. The actual actuators follow continuously through the switch. Their measured values cannot replace the stored target. The checker evaluates the recorded state, limit bits and plane crossing at the full frame boundary.
+
 - `peaks.single` predicts one interval from the previous recorded sample to isolate local discrepancies.
-- `peaks.window` resets at the start of frames 0, 100, 200 and so on. Each window predicts up to 100 consecutive intervals (0.5 s), using only the recorded requests and scenario failure masks after initialization. A partial final window is checked too. Each peak gives the maximum absolute component error, zero-based frame and component index within its group.
+- `peaks.window` resets the state at the start of frames 0, 100, 200 and so on. Frame 100 still starts with frame 99's target when a latch is present. Each window predicts up to 100 consecutive intervals (0.5 s), using only the recorded requests and scenario failure masks after initialization. A partial final window is checked too. Each peak gives the maximum absolute component error, zero-based frame and component index within its group.
 - `max_abs_at_window_step` reports the largest position, angular rate and thrust component errors at steps 1, 10, 50 and 100 across windows. The maxima may come from different windows, and errors may decrease.
 - Checks include frame order, quaternion norm, actuator bounds and limit bits derived from the state. `GROUND` checks the assumed plane 0.75 m below the hover origin. `HORIZON` checks the requested frame count. `NUMERIC` requires preservation of the last valid sample and a one-step prediction outside the body domain. The failed attempt counts toward `attempts` only. Unconfirmed numeric failures are reported as discrepancies.
 
 ## Numerical method and limits
 
-The [Python implementation](dynamics.py) uses a direction cosine matrix between north-east-down and body forward-right-down, projects wing loads along and normal to the flow, sums arm cross thrust and reaction torque, and computes rotation coupling from angular momentum. It solves the rate-limited and exponential actuator segments analytically. A failed station has zero target thrust. The rigid body uses Kutta's three-stage third-order method with two substeps per 5 ms. The [C implementation](../../runtime/src/tilt_plant11.c) integrates the body and actuators together using fourth-order Runge–Kutta.
+The [Python implementation](dynamics.py) uses a direction cosine matrix between north-east-down and body forward-right-down, projects wing loads along and normal to the flow, sums arm cross thrust and reaction torque, and computes rotation coupling from angular momentum. It solves the rate-limited and exponential actuator segments analytically. A failed station has zero target thrust. The rigid body uses Kutta's three-stage third-order method. The [C implementation](../../runtime/src/tilt_plant11.c) integrates the body and actuators together using fourth-order Runge–Kutta. In this experiment each method takes two substeps per nonempty interval, giving two per default frame or four per delayed frame. Both check the numerical domain after each substep.
 
 The table gives absolute regression tolerances. Euler angle differences wrap at a full revolution. Quaternions use the recorded sign and component order. The tolerances allow for truncation, transitions across actuator rate limits and floating-point rounding. They carry no aircraft operating credit or guaranteed error bounds.
 
@@ -56,6 +71,8 @@ python -B simulation/reference/effects.py ../ot-all/station-split ../ot-all/isol
 ```
 
 At every frame the [comparison tool](effects.py) applies the assembled command and each complete transmitted offer to the same initial aircraft and actuator state. It integrates each alternative for 5 ms under the same station losses. It computes Euclidean distances for six thrust requests, the three-axis net moment at step end and angular rate. For each quantity take the smallest distance across offers, then the largest such minimum across frames. The closest offers can differ between metrics. Frames without offers are skipped, leaving null peaks if no comparison exists. A numerical domain exit prevents the report.
+
+For delayed updates, all alternatives share the actual previous request up to the latch. Only the remaining interval differs. A frame without offers still carries the assembled hold request forward. The thrust metric compares requested values directly. Only the moment and angular-rate metrics include actuator lag. The four regressions below use the default timing.
 
 | Case | Peak minimum distance in final moment | First frame at peak |
 |---|---:|---:|

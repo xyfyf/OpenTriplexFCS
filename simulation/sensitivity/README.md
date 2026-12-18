@@ -27,6 +27,30 @@ The [tool](run.py) generates the paired inputs in `cases/` and invokes the [dist
 
 `--verify` checks the exact case selection, replays the original audit and motion checks, and recomputes `comparison.csv` byte for byte without running the workers. Use the same binary and tools, and repeat `--full` for a full study. Exit code 0 means the checks passed, 1 indicates a failed study or verification, and 2 indicates invalid CLI syntax. A failed batch may leave partial evidence. Choose a fresh directory to rerun it.
 
+## Compare command timing
+
+```sh
+python -B simulation/sensitivity/run.py --build ../ot-host --timing --out ../ot-timing
+python -B simulation/sensitivity/run.py --build ../ot-host --timing --verify ../ot-timing
+python -B simulation/sensitivity/run.py --build ../ot-host --timing --full --out ../ot-timing-full
+python -B simulation/sensitivity/run.py --build ../ot-host --timing --full --verify ../ot-timing-full
+```
+
+The short study runs eight cases over 8,450 intervals (about 41 MiB). The full study runs 52 cases over 114,017 intervals (about 545 MiB). The two stop-count tables in [run.py](run.py) were fixed before the study. Keep the same flags for verification and use ordinary local files and directories without links.
+
+Each CSV row fixes the onset and climb profile. `legacy_*` omits `latch_us` and applies the receiver decision over the whole 5 ms frame. `latched_*` uses the previous command for 3.5 ms and the new decision for 1.5 ms. Both nominal copies arrive by 3.4 ms. Physical loss starts at the frame boundary in both models. Each nonempty segment uses two RK4 substeps. The comparison includes that change in numerical subdivision. Limits and crossings still use frame endpoints, so brief excursions can be missed.
+
+`delta_*` is latched minus legacy. `held_frames` counts frames when at least one receiver retains its command for **all 5 ms**. The routine 3.5 ms wait adds no hold. `max_hold_frames` is the longest consecutive run at one receiver. The other event counts use the definitions below.
+
+| Onset | Profile | Down speed, m/s | Held frames | Allocation-limited frames |
+| ---: | --- | ---: | ---: | ---: |
+| 400 | Baseline | 1.722180 → 1.725329 | 1 → 0 | 136 → 137 |
+| 400 | Feedforward | 1.703234 → 1.707182 | 1 → 0 | 147 → 146 |
+| 1000 | Baseline | 2.531631 → 2.533891 | 3 → 5 | 433 → 432 |
+| 1000 | Feedforward | 2.610551 → 2.614328 | 3 → 5 | 436 → 437 |
+
+Across these 26 timing pairs, the plane crossing occurred 2.242–10.196 ms earlier and downward speed increased by 0.001229–0.004343 m/s. Held frames increased in eight pairs, decreased in twelve and stayed equal in six. These results describe this synthetic schedule and loss model only.
+
 ## What changes
 
 Both members start independently at equilibrium hover on frame 0. The only control setting that differs is `climb_feedforward`. The strict gap policy is active, the optional height monitor is off, and no sensor or network fault is added. The [driver](../distributed/execute.py) applies the station mask `1` to the plant on input frames `[onset, 4000)`. No failure flag goes to a controller. A lost station's thrust decays according to the actuator model. Feedforward can change the motion **before** loss, so the paired states at the onset can differ.
@@ -35,7 +59,7 @@ The scenario format requires an expected stop count. The `ENDPOINTS` table in [r
 
 ## Read the comparison
 
-Each row of `comparison.csv` pairs one onset with both profiles. `onset_s` and `crossing_s` are seconds from mission start. All deltas are feedforward minus baseline. A positive `delta_down_mps` means a **faster descent** at the plane. The following values come from the verified runs, rounded to six decimals. Last digits can vary by platform.
+Without `--timing`, each row of `comparison.csv` pairs one onset with both profiles. `onset_s` and `crossing_s` are seconds from mission start. In this mode all deltas are feedforward minus baseline. A positive `delta_down_mps` means a **faster descent** at the plane. The following values come from the verified runs, rounded to six decimals. Last digits can vary by platform.
 
 | Onset frame | Baseline m/s | Feedforward m/s | Change m/s |
 | ---: | ---: | ---: | ---: |

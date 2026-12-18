@@ -23,7 +23,7 @@ class Lab(unittest.TestCase):
             for language in ("zh-CN", "en"):
                 html = lab.catalog(entries, full, language)
                 found = re.findall(r'href="([a-z0-9-]+)\.html#' + language + '"', html)
-                self.assertEqual(sorted(found), sorted([*entries, "compare"]))
+                self.assertEqual(sorted(found), sorted([*entries, "compare", "timing"]))
                 self.assertIn(f'lang="{language}"', html)
                 self.assertIn(f'<strong>{len(entries)}</strong>', html)
                 self.assertIn('<meta name="opentriplex-output" content="local-lab">', html)

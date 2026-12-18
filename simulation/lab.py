@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 from simulation import records
 from simulation.viewer import build as viewer
 from simulation.viewer import contrast
+from simulation.viewer import timing
 
 # Only these project scenarios have curated navigation and reading prompts.
 # Additional user cases continue to run in distributed/run.py independently.
@@ -27,7 +28,17 @@ SECTIONS = (
      ("先看推力边界与分配残差，再看末帧的下沉速度。",
       "Compare thrust bounds, allocation residuals and final down speed."),
      (("loss-during-climb", "第 5 秒失站", "Station lost at 5 s"),
-      ("loss-feedforward", "失站与爬升前馈", "Loss with climb feedforward"))),
+      ("loss-feedforward", "失站与爬升前馈", "Loss with climb feedforward"),
+      ("loss-latched", "3.5 ms 锁存后失站", "Loss with a 3.5 ms latch"),
+      ("loss-latched-feedforward", "3.5 ms 锁存与前馈", "3.5 ms latch with feedforward"))),
+    (("报文截止与恢复", "Cutoff and recovery"),
+     ("看第 200–203 帧。4 号站恢复投票时，导航还可信吗？",
+      "Watch frames 200–203. Can you trust the navigation when station 4 votes again?"),
+     (("latch-edge", "恰好赶上截止时间", "Arrival at the cutoff"),
+      ("latch-miss", "晚到 1 µs", "One microsecond late"),
+      ("latch-recover", "再复核两帧", "Two clean frames"),
+      ("latch-reboot", "重启打断复核", "Restart interrupts recovery"),
+      ("latch-common", "共同偏差仍能通过", "Undetected shared bias"))),
     (("导航与共因", "Navigation and common causes"),
      ("比较单路偏差、三路一致偏差和参考丢失后的高度。",
       "Compare height under a single bias, shared bias and loss of the reference."),
@@ -81,7 +92,8 @@ SECTIONS = (
       "Follow the same 138 s route. Compare climb, conversion and descent."),
      (("conversion", "标称任务", "Nominal mission"),
       ("conversion-feedforward", "启用爬升前馈", "Climb feedforward enabled"),
-      ("conversion-monitor", "双窗监视无故障对照", "Nominal mission with both windows"))),
+      ("conversion-monitor", "双窗监视无故障对照", "Nominal mission with both windows"),
+      ("conversion-latched", "3.5 ms 锁存", "3.5 ms latch"))),
 )
 
 
@@ -123,6 +135,9 @@ def catalog(entries, full, language):
     comparison = tr("同步对照两条轨迹", "Compare two runs in sync")
     comparison_text = tr("九组高度与垂速实验。查看报警前后飞机实际高度有没有改变。",
                          "Nine navigation comparisons. Check whether height changes after an alert.")
+    timing_title = tr("报文晚到 1 微秒", "One microsecond late")
+    timing_text = tr("跟踪 4 号站的投票与推力，比较锁存时刻对失站后下沉的影响。",
+                     "Follow station 4 votes and thrust. See how latch timing changes a descent after station loss.")
     units = tr(("个场景", "帧", "每帧"), ("cases", "frames", "per frame"))
     css = (HERE / "viewer" / "catalog.css").read_text(encoding="utf-8")
     return f"""<!doctype html>
@@ -138,8 +153,10 @@ def catalog(entries, full, language):
 <main><section><div><h1>{title}</h1><p>{info}</p></div>
 <aside><div><strong>{len(names)}</strong>{units[0]}</div><div><strong>{totals:,}</strong>{units[1]}</div>
 <div><strong>5 ms</strong>{units[2]}</div></aside></section><p class="note">{caution}</p>
+<div class="shortcuts"><a class="compare" href="timing.html#{language}"><strong>{timing_title} →</strong>
+<span>{timing_text}</span></a>
 <a class="compare" href="compare.html#{language}"><strong>{comparison} →</strong>
-<span>{comparison_text}</span></a>
+<span>{comparison_text}</span></a></div>
 <div class="grid">{''.join(blocks)}</div></main></body></html>
 """
 
@@ -148,6 +165,7 @@ def write_pages(run, output, full):
     output.mkdir(exist_ok=False)
     entries = {}
     comparisons = {}
+    clocks = {}
     for _, _, cases in selection(full):
         for name, _, _ in cases:
             folder = run / name
@@ -158,11 +176,15 @@ def write_pages(run, output, full):
             viewer.require(data[0] == viewer.PUBLIC.index(name))
             if name in contrast.CASES:
                 comparisons[name] = contrast.project(name, data)
+            if name in timing.CASES:
+                clocks[name] = timing.project(folder, name, data)
             with (output / (name + ".html")).open("xb") as page:
                 page.write(viewer.render(data, "zh-CN").encode("utf-8"))
             entries[name] = viewer.TERMINALS[data[1]], len(data[2])
     with (output / "compare.html").open("xb") as page:
         page.write(contrast.render(comparisons).encode("utf-8"))
+    with (output / "timing.html").open("xb") as page:
+        page.write(timing.render(clocks).encode("utf-8"))
     for language, filename in (("en", "english.html"), ("zh-CN", "index.html")):
         with (output / filename).open("xb") as page:
             page.write(catalog(entries, full, language).encode("utf-8"))
@@ -234,7 +256,7 @@ def main():
     build.add_argument("--build", type=Path, help="reuse a CMake build containing triplex_node")
     build.add_argument("--zig", help="Zig executable for a fresh CMake build")
     parser.add_argument("--from-run", type=Path, help="verify existing data with --build and rebuild reports")
-    parser.add_argument("--full", action="store_true", help="include all three complete conversions")
+    parser.add_argument("--full", action="store_true", help="include all complete conversions")
     args = parser.parse_args()
     try:
         lab(args.out, args.build, args.zig, args.full, args.from_run)

@@ -15,7 +15,7 @@ import unittest
 
 from audit import altitude, audit
 from ballot import crc32c, pick
-from execute import simulate
+from execute import ABI, HELLO, route, simulate
 from profile13 import SCHEMA, Stimulus, load
 import run
 
@@ -95,6 +95,27 @@ class Format(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validated(case)
 
+    def test_physical_cutoff_range(self):
+        for value in (True, None, 0, 3199, 5000, 3500., "3500"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validated(dict(example(), latch_us=value))
+        for value in (3200, 3300, 3400, 3500, 4999):
+            self.assertEqual(validated(dict(example(), latch_us=value))["latch_us"], value)
+        with self.assertRaises(ValueError):
+            validated(dict(example(), gap_policy="two-clean"))
+
+    def test_local_stamp_at_a_frame_boundary(self):
+        # The virtual receiver moves back 50 us at the frame boundary.
+        # A deferred arrival retains its old stamp. Sort by local time only
+        # after deciding which copies were physically present by cutoff.
+        pending = [[] for _ in range(10)]
+        pending[0] = [(4999, 0, 0, b"a"), (5000, 0, 1, b"b"),
+                      (8400, 1, 0, b"c"), (8401, 1, 1, b"d")]
+        data = route(1, {"rx": [-50] * 10}, [(), (), ()], pending, 3400, [0] * 10)
+        self.assertEqual(data[0], struct.pack("=2I", 1, 3) + HELLO.pack(0, 1, 4950) + b"b"
+                         + HELLO.pack(0, 0, 4999) + b"a" + HELLO.pack(1, 0, 8350) + b"c")
+        self.assertEqual(pending[0], [(8401, 1, 1, b"d")])
+
     def test_measurement_units_and_ballot(self):
         self.assertEqual([altitude(k) for k in (400, 1600, 2800, 23800, 25100, 26400)],
                          [0., 6., 12., 12., 7., 2.])
@@ -144,7 +165,9 @@ class Integration(unittest.TestCase):
         cls.rows = records(cls.case)
 
     def test_private_input_contract(self):
-        for role, hello in (("lane", (0, 1, 0)), ("end", (1, 0, 0)), ("plant", (10, 0, 0))):
+        for role, hello in (("lane", (0, 1, 0)), ("end", (1, 0, 0)), ("plant", (10, 0, 0)),
+                            ("end", (ABI, 3, 0)), ("plant", (ABI | 10, 3199, 0)),
+                            ("plant", (ABI | 10, 5000, 0)), ("plant", (0xD304000A, 0, 0))):
             result = subprocess.run([BINARY, role], input=struct.pack("=3I", *hello),
                                     capture_output=True, timeout=5)
             self.assertEqual((result.returncode, result.stdout), (2, b""))
@@ -228,6 +251,59 @@ class Integration(unittest.TestCase):
             dict(frame=21, check=dict(sent=7, revalidated=1023, held=0))]
         case = validated(case)
         audit(case, stream(records(case)))
+
+    def test_physical_cutoff_before_and_at_first_arrival(self):
+        # At 3300 the A path arrives exactly at the cutoff. B never
+        # participates, including when rejected in the next interval.
+        for latch in (3200, 3299, 3300, 3399, 3400, 4999):
+            pending = 60 if latch < 3300 else 30 if latch < 3400 else 0
+            votes = 0 if latch < 3300 else 7
+            case = validated(dict(example(), latch_us=latch, events=[],
+                                  expect=dict(status="HORIZON", attempts=48, checkpoints=[
+                                      dict(frame=0, check=dict(pending=pending, late=0, votes0=votes)),
+                                      dict(frame=1, check=dict(pending=pending, late=pending, votes0=votes)),
+                                      dict(frame=47, check=dict(late=pending, votes9=votes))])))
+            with self.subTest(latch=latch):
+                result = audit(case, stream(records(case)))
+                self.assertEqual(result["late_copies"], pending * 47)
+                self.assertEqual(result["frames"]["held"], 0 if votes else 48)
+
+    def test_deferred_copies_do_not_vote_or_mask_an_interruption(self):
+        case = load((HERE / "cases/latch-recover.json").read_bytes())
+        rows = records(case)
+        self.assertEqual(audit(case, stream(rows))["frames"]["held"], 3)
+        # Replacing a 3401 arrival by 3400 changes what was available
+        # despite both passing OT12 age tests on the receiver's own clock.
+        earlier = deepcopy(case)
+        earlier["events"][-1]["extra_us"] = 100
+        with self.assertRaisesRegex(ValueError, "frame 200"):
+            audit(earlier, stream(rows))
+        with self.assertRaisesRegex(ValueError, "frame 203"):
+            audit(dict(case, gap_policy="one-frame"), stream(rows))
+        for local in (dict(kind="receiver-cut", start=202, end=203, path="a", lanes=7, receiver=4),
+                      dict(kind="imu-drop", start=203, end=204, lanes=4),
+                      dict(kind="receiver-drift", start=201, end=202, receiver=4, ppm=400)):
+            altered = deepcopy(case)
+            altered["events"].append(local)
+            if local["kind"] == "receiver-cut":
+                altered["events"].append(dict(local, path="b"))
+            altered["expect"]["checkpoints"] = [
+                dict(frame=203, check=dict(held=16, revalidated=0)),
+                dict(frame=224, check=dict(holds4=25, votes4=0))]
+            with self.subTest(kind=local["kind"]):
+                audit(validated(altered), stream(records(altered)))
+
+    def test_age_failure_and_zero_survivors_are_ineligible(self):
+        for update in (dict(extra_us=102), dict(lanes=7)):
+            case = load((HERE / "cases/latch-recover.json").read_bytes())
+            case["events"][-1].update(update)
+            if "lanes" in update:
+                case["events"][-2].update(update)
+            case["expect"]["checkpoints"] = [
+                dict(frame=201, check=dict(late=3 if "lanes" in update else 2)),
+                dict(frame=224, check=dict(holds4=25, votes4=0))]
+            with self.subTest(update=update):
+                audit(validated(case), stream(records(case)))
 
     def test_inertial_checks_and_silent_measurements(self):
         sample = dict(kind="primary-drift", lanes=1, start=22, end=48, mmps=80)

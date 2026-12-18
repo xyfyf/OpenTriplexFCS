@@ -153,9 +153,16 @@ static void add(F11Plant *p,const F11Plant *d,double dt)
 }
 bool f11_integrate(F11Plant *p,const F11World *w,const F11Actuators *cmd,unsigned substeps)
 {
+    return f11_integrate_us(p,w,cmd,F11_FRAME_US,substeps);
+}
+bool f11_integrate_us(F11Plant *p,const F11World *w,const F11Actuators *cmd,
+                      unsigned duration_us,unsigned substeps)
+{
     if(!p||!world_ok(w)||!body_ok(&p->body)||!f11_bounds(&p->actual)||
-       !f11_bounds(cmd)||!substeps||substeps>16u)return false;
-    const double h=F11_DT/(double)substeps;
+       !f11_bounds(cmd)||!duration_us||duration_us>F11_FRAME_US||
+       !substeps||substeps>16u)return false;
+    const double seconds=duration_us==F11_FRAME_US?F11_DT:(double)duration_us/1000000.;
+    const double h=seconds/(double)substeps;
     F11Plant next=*p;
     for(unsigned i=0;i<substeps;i++){
         F11Plant x=next,d;

@@ -20,7 +20,7 @@ python -B assurance/simulation/cutsets.py
 
 [核对器](verify.py)只读输入，独立于场景运行脚本，不执行回执中的命令。六案共尝试 2,096 帧，提交 2,093 帧。预期的三次拒绝必须保留。检查通过仅表明复现了这些主机仿真结果。53 项需求、12 个关口仍为 `OPEN`，13 项实物试验仍为 `NOT_RUN`。这里不分配失效概率、严重度或设计保证等级，也不作符合性或放行判断。
 
-## 端点各自决定时的 34 个对照
+## 端点各自决定时的 42 个对照
 
 ```sh
 cmake --build ../ot-sim --target triplex_node
@@ -34,7 +34,9 @@ python -B assurance/simulation/test_distributed.py --run ../ot-local --full
 python -B simulation/reference/effects.py --review ../ot-local
 ```
 
-省略全部 `--full` 可只查 31 个短例。[评审表](distributed.csv)列出本轮审查的输入哈希、危险标识、终止结果和帧数。新增实验可先在[分布式仿真](../../simulation/distributed/README.zh-CN.md)回归，再单独审查是否纳入表格。[独立核查器](distributed.py)检查 109,398 帧的原始轨迹、104 列摘要、工具哈希、回执和跨场景对照。它要求同批次引擎哈希一致。核对实际二进制、CRC、时钟、分配算术和积分仍需上面的 `--verify`。[通道重放](../../simulation/distributed/replay_lanes.py)只执行原始可信本地构建，核对未发包通道、原始估计和报文字节。它与被测程序共享 C 实现，不能证明算法正确。另有[篡改和边界测试](test_distributed.py)。
+省略全部 `--full` 可只查 38 个短例。[评审表](distributed.csv)列出本轮审查的输入哈希、危险标识、终止结果和帧数。新增实验可先在[分布式仿真](../../simulation/distributed/README.zh-CN.md)回归，再单独审查是否纳入表格。[独立核查器](distributed.py)检查 141,178 帧的原始轨迹、104 列摘要、工具哈希、回执和跨场景对照。它要求同批次引擎哈希一致。核对实际二进制、CRC、时钟、分配算术和积分仍需上面的 `--verify`。[通道重放](../../simulation/distributed/replay_lanes.py)只执行原始可信本地构建，核对未发包通道、原始估计和报文字节。它与被测程序共享 C 实现，不能证明算法正确。另有[篡改和边界测试](test_distributed.py)。
+
+[锁存实验](../../simulation/distributed/Timing.zh-CN.md)对比统一物理截止与整帧执行新指令的假设。保持时长、分配残差和穿越时刻均会改变。候选恢复规则仍可能接受共同偏差。[可观测性研究](../../simulation/observability/README.zh-CN.md)检查在什么情况下已有测量无法判断故障源。
 
 | 危险 | 证据支持的判断 | 保留的问题 |
 |---|---|---|

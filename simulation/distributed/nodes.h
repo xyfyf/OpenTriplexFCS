@@ -7,6 +7,7 @@
 #include "transport12.h"
 
 enum { D13_REJOIN = 20, D13_COPIES = 24 };
+enum { D13_STRICT, D13_ONE_FRAME, D13_TWO_CLEAN };
 enum { D13_IMU = 1, D13_VETO = 2, D13_LATE_TASK = 4 };
 enum { D13_CHECK_HEIGHT = 8, D13_NO_TRACKER = 16, D13_FEED_FORWARD = 32 };
 enum { D13_RATE_GUARD = 64, D13_RATE_FRAMES = 20 };
@@ -58,8 +59,8 @@ typedef struct {
     /* Optional experimental revalidation after a single local gap.
      * Retain the last approved offer, never a peer's receiver history. */
     M11Offer last;
-    unsigned full;
-    bool bridge, gap;
+    unsigned full, bridge, remaining;
+    bool gap;
 } D13End;
 
 typedef struct {

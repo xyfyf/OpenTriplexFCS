@@ -26,22 +26,24 @@ finally:
     sys.path.pop(0)
 
 
-def step(start, request, failed):
-    state = model.predict(start, request, failed)
+def step(start, request, failed, *, latch_us=0, previous_command=None):
+    state = model.predict(start, request, failed, latch_us=latch_us, previous_command=previous_command)
     require(state is not None, "one-step alternative outside numerical domain")
     _, torque, _ = model.loads(state[:13], state[16:32], model.rotation(state[6:10]))
     return torque, state[10:13]
 
 
-def difference(before, command, proposals, failed):
+def difference(before, command, proposals, failed, *, latch_us=0, previous_command=None):
     """Closest transmitted alternative for each metric separately.
-    Every alternative starts from the same recorded body and actuator state."""
+    Every alternative shares the recorded initial state and old request.
+    Only the current request varies, starting at the same latch time."""
     require(bool(proposals), "no proposed alternative")
-    torque, rate = step(before, command, failed)
+    timing = dict(latch_us=latch_us, previous_command=previous_command)
+    torque, rate = step(before, command, failed, **timing)
     candidates = []
     for alternative in proposals.values():
         other, omega = ((torque, rate) if command == alternative else
-                        step(before, alternative, failed))
+                        step(before, alternative, failed, **timing))
         candidates.append((math.dist(command[:6], alternative[:6]),
                            math.dist(torque, other), math.dist(rate, omega)))
     return tuple(min(col) for col in zip(*candidates))
@@ -49,6 +51,8 @@ def difference(before, command, proposals, failed):
 
 def report(case, records):
     previous = model.initial()
+    previous_command = model.HOVER_REQUEST
+    latch_us = case.get("latch_us", 0)
     observer = Observer(case)
     losses = [e for e in case["events"] if e["kind"] == "station-loss"]
     peaks = {name: None for name in ("thrust_request_norm_n", "moment_norm_nm", "rate_norm_radps")}
@@ -65,7 +69,8 @@ def report(case, records):
         if row["sent"]:
             offers = {i: decode(item["wire"][i], i, observer.network.epoch[i], k)[15:]
                       for i in LANES if row["sent"] & (1 << i)}
-            delta = difference(previous, mixed, offers, check.failure_mask(losses, k))
+            delta = difference(previous, mixed, offers, check.failure_mask(losses, k),
+                               latch_us=latch_us, previous_command=previous_command)
             compared += 1
             off += row["off_vector"]
             held += int(bool(row["held"]))
@@ -74,7 +79,8 @@ def report(case, records):
                 require(math.isfinite(value), "non-finite effect")
                 if peaks[name] is None or value > peaks[name]["value"]:
                     peaks[name] = {"frame": k, "value": value}
-        previous = state
+        # Even a no-offer frame delivers an assembled hold request.
+        previous, previous_command = state, mixed
     require(not records.read(1) and observer.status == expect["status"], "unexpected termination")
     return dict(id=case["id"], frames=scanned, compared=compared, no_offers=scanned-compared,
                 off_vector=off, held_with_offers=held, different_source=split, peak_minima=peaks)

@@ -1,0 +1,19 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "conversion-latched",
+  "frames": 27600,
+  "events": [],
+  "expect": {
+    "status": "HORIZON",
+    "attempts": 27600,
+    "checkpoints": [
+      {"frame": 0, "check": {"applied": 1023}},
+      {"frame": 2800, "check": {"tracking_alert": 1, "height_error_m": [0.24,0.25]}},
+      {"frame": 5600, "check": {"tilt_rad": [0.17,0.22]}},
+      {"frame": 12000, "check": {"tilt_rad": [1.55,1.58], "height_m": [11.9,12.1]}},
+      {"frame": 22000, "check": {"tilt_rad": [0,0.005]}},
+      {"frame": 27599, "check": {"height_m": [2.06,2.07], "held": 0, "applied": 1023}}
+    ]
+  },
+  "latch_us": 3500
+}

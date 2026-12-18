@@ -99,12 +99,14 @@ def altitude(k):
 class Network:
     """Reconstruct clocks, lost copies, local ages and restart histories.
     Use a sparse arrival calendar, independently of the simulator queue."""
-    def __init__(self, events):
+    def __init__(self, events, latch_us=0):
         self.events = events
+        self.cutoff = latch_us or 4999
         self.suspended = self.latched = 0
         self.epoch = [1] * 3
         self.sender = [0] * 3
         self.receiver = [0] * 10
+        self.prior_rx = [0] * 10
         self.calendar = {}
 
     def step(self, k, statuses, wire):
@@ -146,15 +148,24 @@ class Network:
                     age = latency + sum(e["extra_us"] for e in relevant)
                     require(age <= 10200, "unsupported link delay")
                     delta = age - self.sender[src] // 200
-                    tick = k + (3200 + delta) // 5000
-                    self.calendar.setdefault(tick, []).append((node, src, k, delta))
+                    # First physical sampling instant at or after arrival.
+                    # Older frames are rejected even if a local clock would
+                    # otherwise make the packet age appear valid.
+                    tick = k + (3200 + delta - self.cutoff + 4999) // 5000
+                    self.calendar.setdefault(tick, []).append((node, src, k, delta, self.epoch[src]))
 
         seen, late = [0] * 10, [0] * 10
-        for node, src, origin, delta in self.calendar.pop(k, ()):
+        self.deferred = [[] for _ in ENDS]
+        for node, src, origin, delta, boot in self.calendar.pop(k, ()):
             if origin != k or not 0 <= delta + self.receiver[node] // 200 <= 200:
                 late[node] += 1
+                # A locally timely previous-frame copy must have arrived
+                # before the frame boundary even at -1 ms clock offset.
+                if origin == k - 1 and 0 <= delta + self.prior_rx[node] // 200 <= 200:
+                    self.deferred[node].append((src, boot))
             else:
                 seen[node] |= 1 << src
+        self.prior_rx = self.receiver.copy()
         for e in active:
             if e["kind"] == "receiver-drift":
                 self.receiver[e["receiver"]] += e["ppm"]
@@ -322,8 +333,8 @@ class VerticalCheck:
 
 class Observer:
     def __init__(self, case):
-        self.network = Network(case["events"])
-        self.ends = [Witness(i, case.get("gap_policy") == "one-frame") for i in ENDS]
+        self.network = Network(case["events"], case.get("latch_us", 0))
+        self.ends = [Witness(i, case.get("gap_policy", "strict")) for i in ENDS]
         self.height_check = case.get("height_check", False)
         self.rate_guard = case.get("rate_guard", False)
         self.inertial_guard = case.get("inertial_guard", False)
@@ -395,7 +406,8 @@ class Observer:
             shape(received, 15)
             require(all(type(x) is int for x in received[:13]), "endpoint integer fields")
             finite(received[13:])
-            expected = self.ends[i].decision(k, seen[i], late[i], net.epoch, offers, graph)
+            expected = self.ends[i].decision(k, seen[i], late[i], net.epoch, offers, graph,
+                                             net.deferred[i])
             require(expected == received, f"endpoint {i} disagrees with local reference")
             for column, j in (("seen", 0), ("eligible", 1), ("votes", 2), ("winner", 3),
                               ("blocked", 8), ("holds", 9), ("new_boot", 7)):

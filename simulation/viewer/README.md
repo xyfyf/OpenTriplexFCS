@@ -1,5 +1,10 @@
 # Offline distributed simulation viewer
 
+## Inspect cutoff and recovery
+
+Build the lab with `python3 -B simulation/lab.py --out ../triplex-lab`. Open `../triplex-lab/review/timing.html#en/cut/203`. Choose frame 200, then step through 201–203 to compare the five decisions at station 4. A link on a run name opens all ten receivers at the selected frame.
+
+Choose **Station loss** or **With feedforward** to compare the previous and new requests within one frame. The two curves can overlap. Select **Plot differences** for latched minus full-frame values in millimetres and millimetres per second. The difference ends at the earlier terminal sample. The crossing table uses linear interpolation, separate from cursor samples. Direct links take `#en/loss/1043` or `#en/feed/1043`. The page contains numerical projections from nine reviewed traces. See [timing and risk limits](../distributed/Timing.md).
 [简体中文](README.zh-CN.md) · [Simulation entry point](../README.md) · [Numerical cross-check](../reference/README.md)
 
 **Compare two station-loss runs at frames 1039 and 1044.** Both experiments lose station 0 at frame 1000. The thrust request approaches a bound before any sent lane exceeds an allocation threshold. Both runs reach the assumed ground plane without triggering the five aircraft motion limits.

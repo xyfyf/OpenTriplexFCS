@@ -8,10 +8,10 @@ import sys
 # Share only the declarative scenario format. The fault timeline, endpoint
 # wiring, plant dynamics and numerical comparisons below are recomputed.
 if __package__:
-    from .dynamics import initial, predict, in_domain, limit_mask
+    from .dynamics import HOVER_REQUEST, initial, predict, in_domain, limit_mask
     from ..distributed.profile13 import load, require, unique
 else:
-    from dynamics import initial, predict, in_domain, limit_mask
+    from dynamics import HOVER_REQUEST, initial, predict, in_domain, limit_mask
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "distributed"))
     from profile13 import load, require, unique
 
@@ -100,6 +100,8 @@ def verify(case, stream):
                     for name in GROUPS} for mode in ("single", "window")}
     by_age = {}
     previous = rolling = initial()
+    previous_command = HOVER_REQUEST
+    latch_us = case.get("latch_us", 0)
     last_bits = 0
     status = 1
     completed = 0
@@ -110,8 +112,12 @@ def verify(case, stream):
             row = json.loads(line.decode("utf-8"), object_pairs_hook=unique)
             command, actual, status, bits = parse(row, frame)
             failed = failure_mask(station_losses, frame)
-            single = predict(previous, command, failed)
-            rolling = single if frame % WINDOW == 0 else predict(rolling, command, failed)
+            # Reset the rolling state at window boundaries, never the request
+            # still driving the actuators at the start of this frame.
+            single = predict(previous, command, failed, latch_us=latch_us,
+                             previous_command=previous_command)
+            rolling = single if frame % WINDOW == 0 else predict(
+                rolling, command, failed, latch_us=latch_us, previous_command=previous_command)
             if status == 3:
                 require(actual == previous and bits == last_bits, "NUMERIC changed the saved sample")
                 require(single is None, "unconfirmed NUMERIC termination")
@@ -130,7 +136,7 @@ def verify(case, stream):
                     "ground decision differs from prediction")
             expected = 2 if actual[2] >= GROUND else (4 if frame + 1 == case["frames"] else 1)
             require(status == expected, "inconsistent terminal status")
-            previous, last_bits = actual, bits
+            previous, previous_command, last_bits = actual, command, bits
             completed += 1
             if status != 1:
                 break

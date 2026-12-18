@@ -249,9 +249,17 @@ class DistributedReview(unittest.TestCase):
             ("receiver-drift", "first", "held", 212),
             ("loss-during-climb", "frames", "limits", 1),
             ("loss-feedforward", "first", "allocation_limited", None),
+            ("latch-edge", "frames", "held", 1),
+            ("latch-miss", "frames", "held", 3),
+            ("latch-recover", "frames", "revalidated", 0),
+            ("latch-common", "frames", "held", 2),
+            ("latch-reboot", "frames", "revalidated", 1),
+            ("loss-latched", "first", "thrust_bound", 1039),
+            ("loss-latched-feedforward", "frames", "held", 3),
         ]
         if self.options.full:
             changes.append(("conversion-feedforward", "height_peaks_m", "conversion", 0.))
+            changes.append(("conversion-latched", "frames", "tracking_alert", 1014))
         for name, group, key, value in changes:
             records = deepcopy(self.results)
             records[name][group][key] = value

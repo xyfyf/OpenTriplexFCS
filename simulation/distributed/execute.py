@@ -17,7 +17,7 @@ END = struct.Struct("=13I2d")
 ACT = struct.Struct("=2I16d")
 SAMPLE = struct.Struct("=2I4d")
 NODES = ("lane", "end", "plant")
-ABI = 0xD3040000
+ABI = 0xD3050000
 
 
 class Worker:
@@ -53,7 +53,7 @@ class Worker:
         require(code == 0, f"worker exit {code}")
 
 
-def route(k, stim, transmissions, pending):
+def route(k, stim, transmissions, pending, latch_us, prior_rx):
     """Copies in transit survive a sender restart. Sort by physical arrival.
     Each independent receiver sees only its own local arrival timestamp."""
     for i, pair in enumerate(transmissions):
@@ -75,17 +75,29 @@ def route(k, stim, transmissions, pending):
                 require(delays[end] <= 10200, "combined delay out of bounds")
                 when = k * PERIOD + RELEASE - stim["tx"][i] + delays[end]
                 pending[end].append((when, i, j, packet))
+    # The physical latch includes arrivals exactly at the cutoff. Defer
+    # every later copy to a subsequent decision, even if its OT12 timestamp
+    # would be valid. In legacy mode use the whole half-open frame.
+    cutoff = k * PERIOD + (latch_us or PERIOD - 1)
     messages = []
     for end in ENDS:
         queue = pending[end]
         queue.sort()
         ready = []
         for when, i, j, packet in queue:
-            if when >= (k + 1) * PERIOD:
+            if when > cutoff:
                 break
-            ready.append(HELLO.pack(i, j, when + stim["rx"][end]) + packet)
+            # A copy deferred across the boundary was stamped when it
+            # arrived, before the receiver's next clock update.
+            offsets = prior_rx if when < k * PERIOD else stim["rx"]
+            ready.append((when + offsets[end], i, j, packet))
         del queue[:len(ready)]
-        messages.append(struct.pack("=2I", k, len(ready)) + b"".join(ready))
+        # A negative offset step at a frame boundary can reverse the
+        # local time order of two delayed copies. Give the inbox a stable
+        # order by its own timestamps after physical availability filtering.
+        ready.sort(key=lambda copy: copy[0])
+        encoded = (HELLO.pack(i, j, stamp) + pkt for stamp, i, j, pkt in ready)
+        messages.append(struct.pack("=2I", k, len(ready)) + b"".join(encoded))
     return messages
 
 
@@ -93,11 +105,13 @@ def simulate(binary, case):
     clock = Stimulus(case)
     generation = [1] * 3
     pending = [[] for _ in ENDS]
+    latch_us = case.get("latch_us", 0)
+    prior_rx = [0] * 10
     with ExitStack() as stack:
-        plant = Worker(stack, binary, "plant", case["frames"])
+        plant = Worker(stack, binary, "plant", case["frames"], latch_us)
         state = plant.read(PLANT)
         starts = [Worker(stack, binary, "lane", i, 1, 0) for i in LANES]
-        bridge = int(case.get("gap_policy") == "one-frame")
+        bridge = ("strict", "one-frame", "two-clean").index(case.get("gap_policy", "strict"))
         receivers = [Worker(stack, binary, "end", i, bridge) for i in ENDS]
         for k in range(case["frames"]):
             stim = clock.frame(k)
@@ -137,7 +151,8 @@ def simulate(binary, case):
                     raw.append(down)
                     filters.append([p, v] if code != 1 else [0., 0.])
                     sent.append(() if code else (a, b))
-            messages = route(k, stim, sent, pending)
+            messages = route(k, stim, sent, pending, latch_us, prior_rx)
+            prior_rx = stim["rx"]
             for receiver, message in zip(receivers, messages):
                 receiver.send(message)
             replies = [END.unpack(r.read(END)) for r in receivers]

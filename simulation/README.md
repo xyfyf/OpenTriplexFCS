@@ -14,9 +14,9 @@ python3 -B simulation/lab.py --out ../triplex-lab
 
 Open `../triplex-lab/review/english.html` in a browser. Compare the divergent propulsion station and surface receiver at frame 200. Under “Loss during climb” click the diagnostic bands to compare the first near-bound request, allocation threshold and aircraft motion limits.
 
-- The default builds `triplex_node` and runs 31 short cases. Add `--full` for 34 cases including three 138 s conversions. Choose a fresh output directory outside the checkout. Windows users can add `--zig zig` or specify the full path to `zig.exe`.
+- The default builds `triplex_node` and runs 38 short cases. Add `--full` for 42 cases including four 138 s conversions. Choose a fresh output directory outside the checkout. Windows users can add `--zig zig` or specify the full path to `zig.exe`.
 - Reuse a build with `--build ../ot-host`. Add `--from-run ../triplex-lab/records` to verify existing records and regenerate reports. Use the original build, the same `--full` selection and a new `--out` directory.
-- The lab audits the records, checks hazard cases and compares moments for four scenarios. New runs also [replay all three lanes](distributed/replay_lanes.py) with the selected engine. `--from-run` checks records without launching that engine. It rejects linked inputs and checks for file changes before publishing the local index. Full run data under `records` takes about 533 MiB. Keep builds, records and replays local.
+- The lab audits the records, checks hazard cases and compares moments for four scenarios. New runs also [replay all three lanes](distributed/replay_lanes.py) with the selected engine. `--from-run` checks records without launching that engine. It rejects linked inputs and checks for file changes before publishing the local index. Full run data under `records` takes about 687 MiB. Keep builds, records and replays local.
 
 Open `review/compare.html` for nine synchronized comparisons. In the first pair, jump to frame 282 to see the effect of adding a second window. Compare the alert masks, the measurements used and the height actually flown.
 
@@ -24,7 +24,10 @@ Open `review/compare.html` for nine synchronized comparisons. In the first pair,
 
 | Question | Executable entry point | What to check |
 |---|---|---|
-| What reaches the aircraft when ten receivers vote locally? | [Distributed closed loop](distributed/README.md) | Reconstruct packets, votes, holds and allocation residuals in 31 short cases and three full missions |
+| What reaches the aircraft when ten receivers vote locally? | [Distributed closed loop](distributed/README.md) | Reconstruct packets, votes, holds and allocation residuals in 38 short cases and four full missions |
+| Can two timely timestamps still miss the vote? | [Physical cutoff](distributed/Timing.md) | Compare the five rows in `review/timing.html` at frames 200–203 |
+| Can a rate discrepancy identify the bad source? | [Observability](observability/README.md) | Reproduce ambiguous observations and the false alerts from tighter thresholds |
+| Do two builds agree? | [Compare recorded runs](comparison/README.md) | Check 94 exact columns and ten numeric differences across all frames |
 | What happens if both height sources drift? | [Position, speed and inertial evidence](distributed/Height.md) | Compare detection, substitution and trajectory changes under the same faults |
 | Does hover leave any control reserve? | [Static control authority](authority/README.md) | Compare trim, one-axis and simultaneous three-axis moment demands after a station loss |
 | Where does the aircraft move after a refused frame? | [Post-refusal motion](continuation/README.md) | Compare three open-loop assumptions from three terminal prefixes |

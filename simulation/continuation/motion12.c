@@ -86,17 +86,34 @@ static void crossing(C12Run *next, const O10Truth *before)
 C12Status c12_step(C12Run *run, const F11World *world,
                    const F11Actuators *command, unsigned substeps)
 {
+    return c12_latched_step(run, world, command, command, 0u, substeps);
+}
+
+C12Status c12_latched_step(C12Run *run, const F11World *world,
+                           const F11Actuators *previous, const F11Actuators *command,
+                           unsigned latch_us, unsigned substeps)
+{
     if (!run) return C12_INVALID;
     if (run->status != C12_RUNNING) return run->status;
     F11Loads check;
-    if (!substeps || substeps > 16u || !f11_bounds(command) ||
+    const double *force = run->plant.body.specific_force;
+    if (latch_us > F11_FRAME_US || !substeps || substeps > 16u ||
+        !f11_bounds(previous) || !f11_bounds(command) ||
+        run->steps >= run->horizon_steps || !isfinite(run->ground_down_m) ||
+        run->ground_crossed || run->plant.body.p[2] >= run->ground_down_m ||
+        !isfinite(force[0]) || !isfinite(force[1]) || !isfinite(force[2]) ||
         !f11_loads(&run->plant, world, &check)) {
         run->status = C12_INVALID;
         return run->status;
     }
+    /* Only the local copy sees the latch state. Do not report a partial
+     * frame even when the second segment leaves the numerical domain. */
     C12Run next = *run;
     ++next.steps;
-    if (!f11_integrate(&next.plant, world, command, substeps) || !observe(&next, world)) {
+    if ((latch_us && !f11_integrate_us(&next.plant, world, previous, latch_us, substeps)) ||
+        (latch_us < F11_FRAME_US &&
+         !f11_integrate_us(&next.plant, world, command, F11_FRAME_US - latch_us, substeps)) ||
+        !observe(&next, world)) {
         run->status = C12_NUMERIC;
         return run->status;
     }

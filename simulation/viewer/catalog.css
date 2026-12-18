@@ -21,7 +21,8 @@ aside div { white-space:nowrap; color:#48616b; font-size:13px }
 aside strong { display:block; color:#00675f; font-size:23px; line-height:1.4; font-weight:650; font-variant-numeric:tabular-nums }
 aside div + div { padding-left:20px; border-left:1px solid #bdd3d7 }
 .note { color:#704418; background:#fff8e9; border-left:3px solid #d89231; padding:10px 14px; font-size:14px }
-.compare { display:flex; gap:5px 20px; flex-wrap:wrap; color:#075753; background:#dff3f0; border:1px solid #b3ded5; border-radius:9px; padding:13px 16px; margin-top:16px; align-items:center }
+.shortcuts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-top:16px }
+.compare { display:grid; gap:4px; color:#075753; background:#dff3f0; border:1px solid #b3ded5; border-radius:9px; padding:13px 16px }
 .compare:hover { background:#cfede7 }
 .compare strong { font-size:17px }
 .compare span { font-size:14px }
@@ -39,6 +40,7 @@ small { display:block; margin-top:4px; color:#546d78; font:12px/1.2 "Consolas",m
 .GROUND, .NUMERIC { color:#aa3900; font-weight:700 }
 .go { font-size:20px; color:#00766c }
 @media (max-width:850px) {
+    .shortcuts { grid-template-columns:1fr; gap:10px }
     section { display:block; padding:22px 0 17px }
     aside { margin-top:14px }
     .grid { grid-template-columns:1fr; gap:14px; margin-top:15px }

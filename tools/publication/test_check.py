@@ -37,7 +37,14 @@ class RuleTests(unittest.TestCase):
                       "baseline_down_mps,feedforward_down_mps,baseline_limits_frames,feedforward_limits_frames,"
                       "baseline_allocation_limited_frames,feedforward_allocation_limited_frames,"
                       "baseline_thrust_bound_frames,feedforward_thrust_bound_frames")
+        timing = ("onset_frame,onset_s,profile,latch_us,legacy_attempts,latched_attempts,"
+                  "legacy_crossing_s,latched_crossing_s,delta_crossing_s,legacy_held_frames,"
+                  "latched_held_frames,delta_held_frames")
+        observability = ("case,peak_down_error_m,max_abs_height_error_m,pair_frames,first_unavailable,"
+                         "alarm_45_frames,alarm_12_frames,alarm_2_frames,first_alarm_45,"
+                         "first_alarm_12,first_alarm_2,trace_sha256")
         for header, rule in ((",".join(columns), "distributed-summary"),
+                             (timing, "timing-comparison"), (observability, "observability-comparison"),
                              (",".join(with_inertial), "distributed-summary"),
                              (comparison, "sensitivity-comparison")):
             data = (header + "\r\n").encode("utf-8-sig")
@@ -91,6 +98,10 @@ class RuleTests(unittest.TestCase):
         page = viewer.replace("/*DATA*/", "[-1,2,[[0,1]]]").encode()
         self.assertIn((1, "local-lab"), list(check.inspect("index.bak", lab)))
         compare = lab.replace(b"local-lab", b"local-comparison")
+        timing = lab.replace(b"local-lab", b"local-timing")
+        self.assertEqual(list(check.inspect("timing.html.in", timing)), [])
+        self.assertIn((1, "local-timing"), list(check.inspect(
+            "chart.txt", timing + b"const runs = [[[9]]];")))
         self.assertEqual(list(check.inspect("contrast.html.in", compare)), [])
         self.assertIn((1, "local-comparison"), list(check.inspect(
             "summary.htm", compare + b"const cases = [[[1,2]]];")))
@@ -125,6 +136,7 @@ class RuleTests(unittest.TestCase):
                 (".env.local", "credential-file"), ("id_ed25519", "credential-file"),
                 ("out/trace.csv", "run-output"), ("out/receipt.json", "run-output"),
                 ("out/trace.jsonl", "run-output"),
+                ("out/observability.csv", "run-output"),
                 ("out/stderr.txt", "run-output"), ("other/run.log", "raw-log"),
                 ("runtime/scenarios.log", "raw-log"), ("runtime/trace.csv", "run-output"),
                 ("renamed/" + ADDRESS, "email")):

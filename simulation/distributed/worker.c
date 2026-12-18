@@ -93,7 +93,7 @@ static bool state(const C12Run *run)
            WRITE(summary);
 }
 
-static bool integrate(C12Run *run, uint32_t frame)
+static bool integrate(C12Run *run, uint32_t frame, F11Actuators *previous, unsigned latch_us)
 {
     uint32_t mask;
     F11Actuators cmd;
@@ -103,7 +103,10 @@ static bool integrate(C12Run *run, uint32_t frame)
         !take(&mask, sizeof mask) || mask > 63u ||
         !READ(cmd.thrust) || !READ(cmd.tilt) || !READ(cmd.surface)) return false;
     world.failed = mask;
-    return c12_step(run, &world, &cmd, 2) != C12_INVALID && state(run);
+    C12Status status = c12_latched_step(run, &world, previous, &cmd, latch_us, 2);
+    if (status == C12_INVALID) return false;
+    if (status != C12_NUMERIC) *previous = cmd;
+    return state(run);
 }
 
 static int worker(const char *role)
@@ -112,32 +115,36 @@ static int worker(const char *role)
     D13Lane lane;
     D13End end;
     C12Run motion;
+    F11Actuators previous;
     /* Couple both ends of this local pipe to the same record layout.
      * Keep the hello length fixed. A stale worker must fail before either
      * end can block waiting for a longer binary reply. */
-    if (!READ(hello) || (hello[0] >> 16) != 0xD304u) return 2;
+    if (!READ(hello) || (hello[0] >> 16) != 0xD305u) return 2;
     hello[0] &= 0xffffu;
     bool sender = !strcmp(role, "lane");
     bool receiver = !strcmp(role, "end");
     if (sender) {
         if (!d13_start(&lane, hello[0], hello[1], hello[2])) return 2;
     } else if (receiver) {
-        if (hello[1] > 1u || hello[2] || !d13_open(&end, hello[0])) return 2;
-        end.bridge = hello[1] != 0u;
+        if (hello[1] > D13_TWO_CLEAN || hello[2] || !d13_open(&end, hello[0])) return 2;
+        end.bridge = hello[1];
     } else {
         F11World world;
         F11Plant start;
         f11_defaults(&world);
-        if (strcmp(role, "plant") || !hello[0] || hello[0] > M11_FRAMES || hello[1] || hello[2] ||
+        if (strcmp(role, "plant") || !hello[0] || hello[0] > M11_FRAMES || hello[2] ||
+            (hello[1] && (hello[1] < N12_RELEASE_US || hello[1] >= N12_PERIOD_US)) ||
             !f11_reset(&start, &world) || !c12_init(&motion, &start, &world, C12_GROUND_DOWN_M, hello[0]) ||
             !state(&motion) || fflush(stdout)) return 2;
+        previous = start.actual; /* The first interval has only the initial trim in memory. */
     }
     for (;;) {
         uint32_t frame;
         size_t n = fread(&frame, 1, sizeof frame, stdin);
         if (!n && feof(stdin) && !ferror(stdin)) return 0;
         if (n != sizeof frame || frame >= M11_FRAMES) return 2;
-        bool ok = sender ? lane_tick(&lane, frame) : receiver ? decide(&end, frame) : integrate(&motion, frame);
+        bool ok = sender ? lane_tick(&lane, frame) : receiver ? decide(&end, frame) :
+                  integrate(&motion, frame, &previous, hello[1]);
         if (!ok || fflush(stdout)) return 2;
     }
 }

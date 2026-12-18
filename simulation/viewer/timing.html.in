@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="opentriplex-output" content="local-timing">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-@CSSHASH@'; script-src 'sha256-@JSHASH@'; connect-src 'none'">
+<title>OpenTriplexFCS · Timing</title>
+<style>@CSS@</style>
+</head>
+<body>
+<header><div class="mast">
+  <strong><svg viewBox="0 0 34 30" aria-hidden="true"><path d="M2 25 16 3l15 22M9 25l7-11 8 11M2 25h29"/></svg>OpenTriplexFCS</strong>
+  <a id="home" href="index.html"></a><button type="button" id="lang"></button>
+</div></header>
+<main>
+  <nav id="modes"></nav>
+  <h1 id="title"></h1><p id="lede"></p>
+  <section class="card">
+    <div class="seek">
+      <div><button type="button" id="prev">−</button><label id="frameLabel" for="frame"></label>
+      <input type="number" id="frame" step="1"><button type="button" id="next">+</button></div>
+      <input type="range" id="scrub" step="1">
+      <output id="clock"></output>
+    </div>
+    <div id="stops"></div>
+    <div id="grid"></div>
+    <div id="plots" hidden>
+      <div class="legend"><span id="whole"></span><span id="split"></span>
+      <button type="button" id="delta"></button></div>
+      <div class="plotRow">
+        <figure><figcaption id="capH"></figcaption><canvas id="h"></canvas></figure>
+        <figure><figcaption id="capV"></figcaption><canvas id="v"></canvas></figure>
+      </div>
+    </div>
+    <p id="reading" aria-live="polite"></p>
+  </section>
+  <section class="card">
+    <h2 id="at"></h2><div id="detail"></div><p class="tip" id="legend"></p>
+  </section>
+  <section id="outcome"></section>
+  <p class="limit" id="limit"></p>
+</main>
+<noscript>需要启用本地 JavaScript。 Enable local JavaScript to inspect the report.</noscript>
+<script>@JS@</script>
+</body></html>

@@ -20,7 +20,7 @@ python -B assurance/simulation/cutsets.py
 
 The read-only [checker](verify.py) runs independently of the scenario runner and never executes the arguments in a receipt. Expect **2,093 commits in 2,096 attempted frames**. The three refusals must remain visible. A pass means that the host results were reproduced. All 53 requirements and 12 gates stay `OPEN`. All 13 physical trials stay `NOT_RUN`. This analysis assigns no failure probabilities, severities, assurance levels, compliance findings or release authority.
 
-## 34 comparisons with local decisions
+## 42 comparisons with local decisions
 
 ```sh
 cmake --build ../ot-sim --target triplex_node
@@ -34,7 +34,9 @@ python -B assurance/simulation/test_distributed.py --run ../ot-local --full
 python -B simulation/reference/effects.py --review ../ot-local
 ```
 
-Omit every `--full` for the 31 short cases. The [review catalog](distributed.csv) lists input hashes, hazard IDs, terminal outcomes and frame counts. New cases can first run in [distributed simulation](../../simulation/distributed/README.md) before separate review for inclusion. The [independent checker](distributed.py) inspects raw traces, 104 summary columns, tool hashes, receipts and contrasts across 109,398 frames. It requires a consistent engine hash within the batch. Run `--verify` above to check the actual binary, CRC, clocks, allocation arithmetic and integration. [Lane replay](../../simulation/distributed/replay_lanes.py) executes only the original trusted local build to compare silent lanes, raw estimates and wire bytes. It shares the C code and cannot establish algorithm correctness. See [mutation and boundary tests](test_distributed.py).
+Omit every `--full` for the 38 short cases. The [review catalog](distributed.csv) lists input hashes, hazard IDs, terminal outcomes and frame counts. New cases can first run in [distributed simulation](../../simulation/distributed/README.md) before separate review for inclusion. The [independent checker](distributed.py) inspects raw traces, 104 summary columns, tool hashes, receipts and contrasts across 141,178 frames. It requires a consistent engine hash within the batch. Run `--verify` above to check the actual binary, CRC, clocks, allocation arithmetic and integration. [Lane replay](../../simulation/distributed/replay_lanes.py) executes only the original trusted local build to compare silent lanes, raw estimates and wire bytes. It shares the C code and cannot establish algorithm correctness. See [mutation and boundary tests](test_distributed.py).
+
+The [latch experiments](../../simulation/distributed/Timing.md) compare a common physical cutoff with applying the new vector for a full frame. Hold duration, residuals and time of crossing change. An alternative recovery can also accept a common bias. The [observability study](../../simulation/observability/README.md) checks when the available measurements cannot identify a bad source.
 
 | Hazard | Observation | Remaining question |
 |---|---|---|

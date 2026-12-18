@@ -71,7 +71,7 @@ def replay(binary, case, stream):
     terminal = TERMINAL[case["expect"]["status"]]
     trace = hashlib.sha256()
     with ExitStack() as stack:
-        plant = Worker(stack, binary, "plant", case["frames"])
+        plant = Worker(stack, binary, "plant", case["frames"], case.get("latch_us", 0))
         state = plant.read(PLANT)
         generation = [1] * 3
         lanes = [Worker(stack, binary, "lane", i, 1, 0) for i in LANES]

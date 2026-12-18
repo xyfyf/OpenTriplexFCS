@@ -133,7 +133,7 @@ def main():
     mode.add_argument("--verify", type=Path, help="recheck an existing run without launching the simulator")
     select = parser.add_mutually_exclusive_group()
     select.add_argument("--case", action="append", type=Path, help="repeat to select individual cases")
-    select.add_argument("--full", action="store_true", help="add all three 138 s conversion missions")
+    select.add_argument("--full", action="store_true", help="add all 138 s conversion missions")
     args = parser.parse_args()
     try:
         binary = args.build.resolve() / ("triplex_node.exe" if os.name == "nt" else "triplex_node")

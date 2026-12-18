@@ -328,6 +328,64 @@ static void single_gap(void)
     }
 }
 
+/* One surviving source, two missing sources and an in-flight copy.
+ * Exercise the disposable inbox separately from the actual vote. */
+static void two_clean(void)
+{
+    enum trial {DEFER, NO_TAIL, EMPTY, EARLY, OLD_BOOT, BAD_CRC, TOO_OLD, LATE,
+                NOT_MISSING, REPEAT, CONTRADICT, AGAIN, LOST, REBOOT, SHIFT, FAST,
+                NO_FRESH, FUTURE, AGE, COUNT};
+    for (unsigned trial = 0; trial < COUNT; ++trial) {
+        D13End end;
+        D13Decision d;
+        D13Copy queue[5];
+        assert(d13_open(&end, 4));
+        end.bridge = D13_TWO_CLEAN;
+        unsigned gap = trial == EARLY ? 19u : 20u;
+        for (unsigned k = 0; k < gap; ++k) {
+            trio(queue, k, 1);
+            assert(d13_decide(&end, k, queue, 3, &d) && d.votes == 7);
+        }
+        trio(queue, gap, 1);
+        assert(d13_decide(&end, gap, queue, trial == EMPTY ? 0u : 1u, &d));
+        assert(!d.votes && end.holds == 1);
+        for (unsigned n = 1; n <= 5; ++n) {
+            unsigned k = gap + n, count = 0;
+            if ((n == 1 && trial != NO_TAIL && trial != FUTURE) || (n == 2 && trial == AGAIN)) {
+                unsigned src = trial == NOT_MISSING ? 0u : 1u;
+                unsigned frame = trial == TOO_OLD ? gap - 1u : gap;
+                queue[count++] = packet(frame, src, 0, trial == OLD_BOOT ? 2u : 1u, 3200, 0.);
+                if (trial == BAD_CRC) queue[0].wire.b[21] ^= 1u;
+                if (trial == LATE) queue[0].arrival += 101u;
+                if (trial == REPEAT) queue[count++] = queue[0];
+                if (trial == CONTRADICT) queue[count++] = packet(gap, src, 1, 1, 3200, .001);
+            }
+            double x = trial == FAST ? .31 * (n + 1u) : trial == SHIFT && n == 3 ? .36 : .01;
+            for (unsigned i = 0; i < N12_LANES; ++i) {
+                if (i == 1 && ((n == 1 && trial == NO_FRESH) || (n == 2 && trial == LOST))) continue;
+                uint32_t boot = trial == REBOOT && n >= 2 && i == 2 ? 2u : 1u;
+                queue[count++] = packet(k, i, 0, boot, 3200, x);
+            }
+            if (n == 1 && trial == FUTURE) queue[count++] = packet(k + 1u, 1, 0, 1, 3200, 0.);
+            if (n == 2 && trial == AGE) {
+                queue[count] = packet(k, 2, 1, 1, 3200, x);
+                queue[count++].arrival += 101u;
+            }
+            assert(d13_decide(&end, k, queue, count, &d));
+            if (trial == DEFER && n == 1)
+                assert(d.late == 1 && d.rejected == 1 && d.seen == 7 && d.eligible == 1);
+            if (trial == NO_FRESH && n == 1) assert(d.seen == 5 && d.late == 1);
+            if ((trial == DEFER || trial == NO_TAIL) && n >= 3) {
+                assert(d.votes == 7 && end.holds == 0 && end.blocked == 0);
+                assert(end.full == n - 2u && end.last.nav.p[0] == .01);
+            } else {
+                assert(!d.votes && end.holds == n + 1u && end.last.nav.p[0] == 0.);
+                check_command(&end, 1);
+            }
+        }
+    }
+}
+
 int main(void)
 {
     order_and_loss();
@@ -339,6 +397,7 @@ int main(void)
     local_hold();
     incompatible_offers();
     single_gap();
+    two_clean();
     puts("Local receiver: 1957 ordered subsets x 10 endpoints, timing, replay, conflict, rejoin and hold passed");
     return 0;
 }

@@ -23,22 +23,25 @@ finally:
     sys.path.pop(0)
 TOOLS = ("profile13.py", "execute.py", "ballot.py", "audit.py", "run.py",
          "reference/check.py", "reference/dynamics.py", "simulation/records.py")
-MISSIONS = {"conversion", "conversion-feedforward", "conversion-monitor"}
+MISSIONS = {"conversion", "conversion-feedforward", "conversion-monitor", "conversion-latched"}
+LATCHED = {"latch-edge", "latch-miss", "latch-recover", "latch-reboot", "latch-common"}
 REFERENCE_DRIFT = {"reference-drift", "reference-guarded", "reference-inertial",
                    "slow-inertial", "shared-inertial", "gradual-inertial", "gradual-dual",
                    "stepped-reference", "successive-faults"}
 # F05 is a dependency question. Shared references and clock effects are proxies,
 # with no installation, power, wiring or physical isolation evidence.
 LINKS = {
-    "F01": {"loss-during-climb", "loss-feedforward"},
-    "F02": MISSIONS | {"loss-feedforward"},
+    "F01": {"loss-during-climb", "loss-feedforward", "loss-latched", "loss-latched-feedforward"},
+    "F02": MISSIONS | {"loss-feedforward", "loss-latched-feedforward"},
     "F03": REFERENCE_DRIFT | {"common-bias", "common-bias-reference", "common-bias-tracker-lost",
             "single-bias", "gap-small-common-error", "clean-inertial", "primary-drift",
-            "primary-guarded", "primary-inertial", "abrupt-then-gap-inertial", "conversion-monitor"},
-    "F04": {"gap-strict", "gap-revalidate", "gap-reboot", "gap-small-common-error", "abrupt-then-gap-inertial",
+            "primary-guarded", "primary-inertial", "abrupt-then-gap-inertial", "conversion-monitor",
+            "latch-common"},
+    "F04": LATCHED | {"gap-strict", "gap-revalidate", "gap-reboot", "gap-small-common-error",
+            "abrupt-then-gap-inertial", "conversion-latched", "loss-latched", "loss-latched-feedforward",
             "in-flight-copy", "late-task", "pause-reboot", "isolated-view", "station-split",
             "receiver-drift", "sender-drift"},
-    "F05": REFERENCE_DRIFT | {"common-bias-tracker-lost", "receiver-drift", "sender-drift"},
+    "F05": REFERENCE_DRIFT | LATCHED | {"common-bias-tracker-lost", "receiver-drift", "sender-drift"},
 }
 NODES = range(10)
 CHANNELS = ("seen", "eligible", "votes", "winner", "blocked", "holds", "new_boot")
@@ -300,6 +303,9 @@ def frame_data(item, k, case, prior, holds):
     revalidated = 0
     if case.get("gap_policy") == "one-frame" and prior:
         revalidated = applied & flags(end[9] == 1 for end in prior["end"])
+    if case.get("gap_policy") == "two-clean" and prior:
+        revalidated = applied & flags(end[9] == 3 and end[8].bit_count() == 2
+                                     for end in prior["end"])
     fields.update(
         frame=k, sent=sent, paused=flags(s == 5 for s in item["status"]),
         reboot=sum(1 << i for i in range(3) if any(e[7] & (1 << i) for e in ends)),
@@ -371,7 +377,7 @@ def measure(case, summary, stream, receipt):
         prior = item
         if k > 200 and return_frame is None and all(values[f"votes{n}"] == 7 for n in NODES):
             return_frame = k
-        if k in (200, 201, 202, 219, 282, 288, 289, 302, 320, 340, 399, 629, 691, 1044):
+        if k in (200, 201, 202, 203, 219, 282, 288, 289, 302, 320, 340, 399, 629, 691, 1043, 1044):
             samples[k] = values
     require(not points and next(reader, None) is None and not stream.read(1), "extra or missing evidence")
     require(trace_hash.hexdigest() == receipt["trace_sha256"], "trace hash")
@@ -402,6 +408,22 @@ def compare(results, full):
         return results[name]["final"]["height_m"]
 
     # A change in source need not change the complete vector.
+    require(counts("latch-edge", held=0, revalidated=0) and
+            at("latch-edge", 200)["votes4"] == 7 and
+            counts("latch-miss", held=25, revalidated=0) and
+            all(at(name, 200)["pending"] == 2 and at(name, 200)["seen4"] == 4 and
+                at(name, 201)["late"] == 2 and at(name, 201)["votes4"] == 0 and
+                results[name]["late_copies"] == 2 for name in LATCHED - {"latch-edge"}),
+            "F04/F05 physical cutoff and delayed copies")
+    require(counts("latch-recover", held=3, revalidated=1, off_vector=3) and
+            results["latch-recover"]["return_frame"] == 203 and
+            at("latch-recover", 203)["revalidated"] == 16 and
+            counts("latch-reboot", held=25, revalidated=0) and
+            at("latch-reboot", 202)["new_boot4"] == 2 and
+            counts("latch-common", held=3, revalidated=1) and
+            at("latch-common", 203)["votes4"] == 7 and
+            at("latch-common", 203)["peak_down_error_m"] > .09,
+            "F03/F04 local recovery and undetected common error")
     require(counts("isolated-view", different_view=20, different_source=16, off_vector=0, held=0) and
             counts("station-split", different_view=20, different_source=17, off_vector=17, held=0),
             "F04 source vs command split")
@@ -492,8 +514,25 @@ def compare(results, full):
             other["max_hold_frames"] > loss["max_hold_frames"] and
             other["frames"]["tracking_alert"] < loss["frames"]["tracking_alert"],
             "F01/F02 loss with feedforward")
+    a, b = results["loss-latched"], results["loss-latched-feedforward"]
+    require(counts("loss-latched", limits=0, held=5, allocation_limited=432) and
+            counts("loss-latched-feedforward", limits=0, held=5, allocation_limited=437) and
+            a["attempts"] == loss["attempts"] - 2 and b["attempts"] == other["attempts"] - 1 and
+            a["first"]["thrust_bound"] == 1038 and b["first"]["allocation_limited"] == 1043 and
+            at("loss-latched", 1043)["allocation_limited"] == 7 and
+            at("loss-latched-feedforward", 1043)["allocation_limited"] == 3 and
+            a["max_thrust_step_n"] > b["max_thrust_step_n"] and
+            b["final"]["down_mps"] > a["final"]["down_mps"] > 2.5,
+            "F01/F02/F04 loss with mid-frame latching")
     if full:
         plain, ff = results["conversion"], results["conversion-feedforward"]
+        require(not same_path("conversion", "conversion-latched") and
+                counts("conversion-latched", tracking_alert=1017, held=0, allocation_limited=0,
+                       thrust_bound=428) and
+                results["conversion-latched"]["height_peaks_m"]["conversion"] <
+                plain["height_peaks_m"]["conversion"] and
+                results["conversion-latched"]["max_thrust_step_n"] > plain["max_thrust_step_n"],
+                "F02/F04 latching changes nominal tracking and thrust steps")
         require(same_path("conversion", "conversion-monitor") and
                 counts("conversion-monitor", reference=0, unavailable=0, pair_used=0,
                        primary_step=0, doppler_step=0), "F03 nominal monitoring interference")

@@ -22,13 +22,13 @@
 
 在本地运行[这个场景](simulation/distributed/cases/station-split.json)，用[离线回放](simulation/viewer/README.zh-CN.md)逐帧查看收到的来源、投票、分配残差和机体响应。也可以[重新计算混合指令产生的力矩](simulation/reference/README.zh-CN.md)，检查两种选源造成的差别。
 
-安装 Python 3.10+、CMake 3.20+、Ninja 和 C11 编译器后，从仓库根目录运行下面一条命令。[仿真实验室](simulation/lab.py)会自动构建、运行 31 个场景，核对结果后生成双语回放。
+安装 Python 3.10+、CMake 3.20+、Ninja 和 C11 编译器后，从仓库根目录运行下面一条命令。[仿真实验室](simulation/lab.py)会自动构建、运行 38 个场景，核对结果后生成双语回放。
 
 ```sh
 python3 -B simulation/lab.py --out ../triplex-lab
 ```
 
-打开 `../triplex-lab/review/index.html`。选择**同步对照两条轨迹**，可逐帧比较 9 组导航实验。加 `--full` 可再运行三条 138 秒任务。Windows 可将 `python3` 换成 `py -3`，若已将 Zig 加入环境变量，可加 `--zig zig`。每次运行另选新目录。
+打开 `../triplex-lab/review/index.html`。选择**报文晚到 1 微秒**，查看截止时间怎样改变表决。选择**同步对照两条轨迹**，可逐帧比较 9 组导航实验。加 `--full` 可再运行四条 138 秒任务。Windows 可将 `python3` 换成 `py -3`，若已将 Zig 加入环境变量，可加 `--zig zig`。每次运行另选新目录。
 
 ### 先看已有的台架演示
 
@@ -44,6 +44,7 @@ python3 -B simulation/lab.py --out ../triplex-lab
 
 - **想先看结果**　阅读[42 个台架仿真工况](docs/v012/Results.zh-CN.md)和[倾转、共因失效研究记录](docs/v011/Review.zh-CN.md)。
 - **想组合故障**　用[公开场景入口](simulation/README.zh-CN.md)在 JSON 中声明事件和预期，运行后保存逐帧轨迹。
+- **想研究时序**　打开[截止与恢复实验](simulation/distributed/Timing.zh-CN.md)。第 203 帧，即使存在共同高度偏差，接收端也可能恢复投票。
 - **想研究共同漂移**　从[高度与垂速实验](simulation/distributed/Height.zh-CN.md)的第 282 帧开始。长窗口发现了异常，两组飞机仍沿同一轨迹运动。
 - **想研究失效后的运动**　比较[拒绝指令后的 9 条轨迹](simulation/continuation/README.zh-CN.md)和[13 个失站时刻的前馈对照](simulation/sensitivity/README.zh-CN.md)。这些对照都无法维持高度。可用[剩余推力与三轴控制储备分析](simulation/authority/README.zh-CN.md)检查哪些条件下已无法悬停。
 - **使用 Windows**　按 [PowerShell 构建指南](docs/v012/Guide.zh-CN.md)编译，或构建[倾转离线实验室](tools/winlab11/README.zh-CN.md)。

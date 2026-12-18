@@ -77,4 +77,4 @@ python3 -B simulation/distributed/replay_lanes.py --build ../triplex-height/buil
 python3 -B assurance/simulation/distributed.py --run ../triplex-height/records
 ```
 
-三个命令对默认实验室有效。完整运行请给每条命令都加 `--full`。第一条用 [Python 复算](audit.py)核对校时、报文、判决和轨迹，不启动 C 进程。第二条[重新执行本地引擎](replay_lanes.py)，检查未发送通道的原始估计、替代前的滤波状态和实际报文，必须使用可信的原构建。第三条[跨场景检查](../../assurance/simulation/distributed.py)验证上述反例仍能复现。引擎重放共享同一实现，校验和也不能认证来源。旧构建的私有进程协议与 D304 不兼容，请从同一版本重新构建和生成记录。
+三个命令对默认实验室有效。完整运行请给每条命令都加 `--full`。第一条用 [Python 复算](audit.py)核对校时、报文、判决和轨迹，不启动 C 进程。第二条[重新执行本地引擎](replay_lanes.py)，检查未发送通道的原始估计、替代前的滤波状态和实际报文，必须使用可信的原构建。第三条[跨场景检查](../../assurance/simulation/distributed.py)验证上述反例仍能复现。引擎重放共享同一实现，校验和也不能认证来源。旧构建的私有进程协议与 D305 不兼容，请从同一版本重新构建和生成记录。

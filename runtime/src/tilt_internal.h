@@ -5,6 +5,11 @@
 #include <math.h>
 #include "replay_math11.h"
 
+enum { F11_FRAME_US = 1000000 / F11_HZ };
+/* Internal, transactional RK4 over a nonempty part of one plant frame. */
+bool f11_integrate_us(F11Plant *p, const F11World *w, const F11Actuators *cmd,
+                      unsigned duration_us, unsigned substeps);
+
 static const double station_x[]={.7,.7,-1.4,.7,.7,-1.4};
 static const double station_y[]={-4.,-1.7,-1.1,4.,1.7,1.1};
 static const double reaction[]={.08,-.08,.08,-.08,.08,-.08};

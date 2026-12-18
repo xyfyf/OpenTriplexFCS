@@ -22,13 +22,13 @@ At frame 200 of the [distributed simulation](simulation/distributed/README.md), 
 
 Run [this case](simulation/distributed/cases/station-split.json) locally. Inspect sources, votes, allocation residuals and aircraft response in the [offline viewer](simulation/viewer/README.md). [Recompute the moment from the assembled requests](simulation/reference/README.md) to see how much the choice matters.
 
-With Python 3.10+, CMake 3.20+, Ninja and a C11 compiler installed, run one command from the repository root. It builds the simulator, runs 31 cases and checks the results before writing a [bilingual lab](simulation/lab.py).
+With Python 3.10+, CMake 3.20+, Ninja and a C11 compiler installed, run one command from the repository root. It builds the simulator, runs 38 cases and checks the results before writing a [bilingual lab](simulation/lab.py).
 
 ```sh
 python3 -B simulation/lab.py --out ../triplex-lab
 ```
 
-Open `../triplex-lab/review/english.html`. Select **Compare two runs in sync** to see nine pairs of navigation experiments. Add `--full` for three 138 s missions. On Windows use `py -3` in place of `python3` and add `--zig zig` for a Zig installation on the command path. Choose a fresh output directory for each run.
+Open `../triplex-lab/review/english.html`. Select **One microsecond late** to see how a missed deadline affects a vote, or **Compare two runs in sync** for nine navigation comparisons. Add `--full` for four 138 s missions. On Windows use `py -3` in place of `python3` and add `--zig zig` for a Zig installation on the command path. Choose a fresh output directory for each run.
 
 ### Explore an existing bench replay
 
@@ -44,6 +44,7 @@ The reference aircraft has six tilting propulsors, a wing and four control surfa
 
 - **Explore the results** from [42 simulated bench scenarios](docs/v012/Results.md) and the [tilt and common-cause study](docs/v011/Review.md).
 - **Combine faults** with the [public scenario runner](simulation/README.md). Declare events and expectations in JSON and retain the frame-level trace.
+- **Investigate latency** in the [cutoff and recovery trials](simulation/distributed/Timing.md). At frame 203, one receiver resumes voting even with a shared height error.
 - **Investigate common drift** in the [height and vertical speed experiment](simulation/distributed/Height.md). At frame 282 the longer window detects an inconsistency. Both aircraft still follow the same path.
 - **Study motion after a failure** with [nine post-refusal branches](simulation/continuation/README.md) and [paired feedforward trials at 13 loss times](simulation/sensitivity/README.md). None of those station-loss pairs maintain altitude. Check the [remaining thrust and three-axis control reserve](simulation/authority/README.md) to see why a hover can become infeasible.
 - **On Windows** follow the [PowerShell guide](docs/v012/Guide.md) or build the [offline tilt lab](tools/winlab11/README.md).

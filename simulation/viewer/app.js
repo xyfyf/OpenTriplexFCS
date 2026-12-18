@@ -39,7 +39,15 @@ const titles = [
   ["低速参考漂移漏检", "Missed slow reference drift"],
   ["完整倾转任务 · 双窗监视", "Conversion with both time windows"],
   ["辅助参考分段漂移", "Stepped drift in the reference"],
-  ["主故障恢复后辅助源漂移", "Reference drift after a primary fault"]
+  ["主故障恢复后辅助源漂移", "Reference drift after a primary fault"],
+  ["4 号站恰好赶上锁存", "Station 4 meets the cutoff"],
+  ["4 号站晚到 1 µs", "Station 4 misses the cutoff by 1 µs"],
+  ["晚到后连续两帧复核", "Two clean checks after a late arrival"],
+  ["P2 重启打断复核", "A P2 restart interrupts recovery"],
+  ["复核漏过共同偏差", "Shared bias during revalidation"],
+  ["3.5 ms 锁存 · 爬升中失站", "Station loss with a 3.5 ms latch"],
+  ["3.5 ms 锁存 · 失站与前馈", "Station loss with feedforward and a 3.5 ms latch"],
+  ["3.5 ms 锁存 · 完整倾转任务", "Full conversion with a 3.5 ms latch"]
 ];
 const labels = {
   viewer:["分布式仿真回放","Distributed simulation replay"],

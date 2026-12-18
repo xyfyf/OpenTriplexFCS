@@ -120,10 +120,17 @@ def load(data):
     case.setdefault("inertial_guard", False)
     case.setdefault("dual_window", False)
     case.setdefault("climb_feedforward", False)
-    exact(case, ("schema", "id", "frames", "events", "expect", "gap_policy",
-                 "height_check", "climb_feedforward", "rate_guard", "inertial_guard", "dual_window"))
+    fields = ("schema", "id", "frames", "events", "expect", "gap_policy",
+              "height_check", "climb_feedforward", "rate_guard", "inertial_guard", "dual_window")
+    if "latch_us" in case:
+        # Physical microseconds from the common sampling boundary. This
+        # optional clock is independent of the drifted packet timestamps.
+        check_int(case["latch_us"], RELEASE, PERIOD - 1)
+        fields += ("latch_us",)
+    exact(case, fields)
     require(type(case["climb_feedforward"]) is bool, "unknown climb profile")
-    require(case["gap_policy"] in ("strict", "one-frame") and
+    require(case["gap_policy"] in ("strict", "one-frame", "two-clean") and
+            (case["gap_policy"] != "two-clean" or "latch_us" in case) and
             type(case["height_check"]) is bool, "unknown revalidation or height policy")
     require(type(case["rate_guard"]) is bool and (not case["rate_guard"] or case["height_check"]),
             "rate guard requires height checking")

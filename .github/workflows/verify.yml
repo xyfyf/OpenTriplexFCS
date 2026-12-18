@@ -103,6 +103,8 @@ jobs:
           python3 -B simulation/authority/authority_check.py "$RUNNER_TEMP/reserve"
           python3 -B -m unittest discover -s simulation/authority -v
           python3 -B -m unittest discover -s simulation/feedback -v
+          python3 -B simulation/observability/test_observability.py
+          python3 -B simulation/comparison/test_compare.py
           python3 -B -m unittest discover -s simulation/sensitivity -v
           python3 -B -m unittest discover -s simulation/reference -v
           python3 -B -m unittest discover -s simulation/viewer -v
@@ -163,13 +165,19 @@ jobs:
           python3 -B simulation/feedback/run.py --run "$s/records"
           python3 -B simulation/viewer/build.py "$s/records/loss-feedforward" --out "$RUNNER_TEMP/loss.html" --lang en
           test -s "$s/review/index.html" && test -s "$s/review/english.html" && test -s "$s/review/compare.html"
+          test -s "$s/review/timing.html"
       - name: Retain favorable and adverse station-loss onset comparisons
         if: matrix.cc == 'gcc' && matrix.mode == 'Release'
         run: |
           flags=()
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then flags+=(--full); fi
-          python3 -B simulation/sensitivity/run.py --build "$RUNNER_TEMP/host" --out "$RUNNER_TEMP/onsets" "${flags[@]}"
-          python3 -B simulation/sensitivity/run.py --build "$RUNNER_TEMP/host" --verify "$RUNNER_TEMP/onsets" "${flags[@]}"
+          python3 -B simulation/sensitivity/run.py --timing --build "$RUNNER_TEMP/host" --out "$RUNNER_TEMP/onsets" "${flags[@]}"
+          python3 -B simulation/sensitivity/run.py --timing --build "$RUNNER_TEMP/host" --verify "$RUNNER_TEMP/onsets" "${flags[@]}"
+      - name: Recheck ambiguous vertical observations with independent thresholds
+        if: matrix.cc == 'gcc' && matrix.mode == 'Release'
+        run: |
+          python3 -B simulation/observability/run.py --build "$RUNNER_TEMP/host" --out "$RUNNER_TEMP/navigation"
+          python3 -B simulation/observability/run.py --build "$RUNNER_TEMP/host" --verify "$RUNNER_TEMP/navigation"
       - name: Verify endpoint and partition behavior
         run: |
           python3 -B hardware/analysis/network.py --binary "$RUNNER_TEMP/host/triplex_wire"

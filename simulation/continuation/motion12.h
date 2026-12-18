@@ -36,6 +36,16 @@ bool c12_init(C12Run *run, const F11Plant *start, const F11World *world,
  * A first limit does not stop the run. Terminal calls are idempotent. */
 C12Status c12_step(C12Run *run, const F11World *world,
                    const F11Actuators *command, unsigned substeps);
+
+/* One 5000 us frame. Use previous up to latch_us, then command. Both
+ * requests must be valid even at 0 (all new) and 5000 (all previous).
+ * The same physical faults apply from frame start. Each nonempty part
+ * takes 1..16 RK4 substeps. Failure preserves the last valid sample.
+ * Limits and plane crossing use only 5 ms endpoints. Excursions inside
+ * the frame can be missed. The caller retains the command history. */
+C12Status c12_latched_step(C12Run *run, const F11World *world,
+                           const F11Actuators *previous, const F11Actuators *command,
+                           unsigned latch_us, unsigned substeps);
 const char *c12_status(C12Status status);
 
 #endif

@@ -71,7 +71,7 @@ def path_rules(path, raw):
         yield "credential-file"
     if name.endswith(".log") and ARCHIVES.get(path) != sha256(raw).hexdigest():
         yield "raw-log"
-    if name in {"receipt.json", "stderr.txt", "trace.jsonl", "certificates.json"} or (
+    if name in {"receipt.json", "stderr.txt", "trace.jsonl", "certificates.json", "observability.csv"} or (
             name == "trace.csv" and (path not in REGISTERS or not raw.startswith(REGISTERS[path]))):
         yield "run-output"
 
@@ -98,6 +98,12 @@ COMPARISON = {"onset_frame", "onset_s", "delta_down_mps", "delta_crossing_s"} | 
                    "allocation_limited_frames", "thrust_bound_frames")}
 LAB_MARK = '<meta name="opentriplex-output" content="local-lab">'
 COMPARISON_MARK = '<meta name="opentriplex-output" content="local-comparison">'
+TIMING_MARK = '<meta name="opentriplex-output" content="local-timing">'
+TIMING = {"onset_frame", "profile", "latch_us", "legacy_crossing_s", "latched_crossing_s",
+          "delta_crossing_s", "legacy_held_frames", "latched_held_frames", "delta_held_frames"}
+OBSERVABILITY = {"case", "peak_down_error_m", "max_abs_height_error_m", "pair_frames",
+                 "first_unavailable", "alarm_45_frames", "alarm_12_frames", "alarm_2_frames",
+                 "first_alarm_45", "first_alarm_12", "first_alarm_2", "trace_sha256"}
 VIEWER_DATA = re.compile(r"const \[caseIndex, result, rows\] = JSON\.parse\('\[-?\d+,[012],\[\[")
 
 
@@ -142,6 +148,8 @@ def generated(body):
             return "local-lab"
         if COMPARISON_MARK in prefix and 'const cases = [[[' in body:
             return "local-comparison"
+        if TIMING_MARK in prefix and "const runs = [[[" in body:
+            return "local-timing"
         if ('data-t="viewer"' in prefix and "<title>OpenTriplexFCS</title>" in prefix
                 and VIEWER_DATA.search(body)):
             return "local-viewer"
@@ -150,7 +158,7 @@ def generated(body):
         if (header == "rating_N,total,trim,axis,box"
                 or header.startswith("cg,x_m,y_m,lost,max_trim_N,max_axis_N,max_box_N,trim_rating_N,")):
             return "static-reserve"
-        if "off_vector" in header or "delta_crossing_s" in header:
+        if any(key in header for key in ("off_vector", "delta_crossing_s", "alarm_45_frames")):
             try:
                 fields = set(next(csv.reader([header], strict=True)))
             except csv.Error:
@@ -159,6 +167,10 @@ def generated(body):
                 return "distributed-summary"
             if COMPARISON <= fields:
                 return "sensitivity-comparison"
+            if TIMING <= fields:
+                return "timing-comparison"
+            if OBSERVABILITY <= fields:
+                return "observability-comparison"
     return None
 
 

@@ -185,6 +185,14 @@ class Integration(unittest.TestCase):
         with self.assertRaisesRegex(replay.ReplayError, "frame 202 lane 0 inertial"):
             replay.replay(self.binary, dict(case, dual_window=False), io.BytesIO(data))
 
+    def test_replay_requires_original_latch_time(self):
+        case = load((HERE / "cases/latch-recover.json").read_bytes())
+        data = lines(simulate(self.binary, case))
+        self.assertEqual(replay.replay(self.binary, case, io.BytesIO(data)), digest(data))
+        for latch in (3401, 3500, 0):
+            with self.subTest(latch=latch), self.assertRaisesRegex(replay.ReplayError, "frame 0 plant"):
+                replay.replay(self.binary, dict(case, latch_us=latch), io.BytesIO(data))
+
     def test_restarts_dropouts_and_sensor_inputs(self):
         config = dict(schema=SCHEMA, id="sensors", frames=48, height_check=True,
                       climb_feedforward=True, rate_guard=True, inertial_guard=True, events=[

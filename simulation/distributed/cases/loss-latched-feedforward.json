@@ -1,0 +1,22 @@
+{
+  "schema": "opentriplex-distributed-1",
+  "id": "loss-latched-feedforward",
+  "frames": 1700,
+  "climb_feedforward": true,
+  "events": [
+    {"kind": "station-loss", "start": 1000, "end": 1700, "stations": 1}
+  ],
+  "expect": {
+    "status": "GROUND",
+    "attempts": 1529,
+    "checkpoints": [
+      {"frame": 999, "check": {"applied": 1023, "limits": 0}},
+      {"frame": 1000, "check": {"applied": 1023, "limits": 0}},
+      {"frame": 1039, "check": {"thrust_bound": 1, "allocation_limited": 0}},
+      {"frame": 1043, "check": {"allocation_limited": 3, "peak_force_residual_n": [160,165]}},
+      {"frame": 1432, "check": {"held": 1023, "limits": 0}},
+      {"frame": 1528, "check": {"height_m": [-0.78,-0.75], "down_mps": [2.61,2.63]}}
+    ]
+  },
+  "latch_us": 3500
+}

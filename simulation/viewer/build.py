@@ -44,7 +44,9 @@ PUBLIC = ("station-split", "isolated-view", "gap-strict", "gap-revalidate", "gap
           "loss-feedforward", "clean-inertial", "reference-drift", "reference-guarded",
           "reference-inertial", "primary-drift", "primary-guarded", "primary-inertial",
           "abrupt-then-gap-inertial", "shared-inertial", "gradual-inertial", "gradual-dual",
-          "slow-inertial", "conversion-monitor", "stepped-reference", "successive-faults")
+          "slow-inertial", "conversion-monitor", "stepped-reference", "successive-faults",
+          "latch-edge", "latch-miss", "latch-recover", "latch-reboot", "latch-common",
+          "loss-latched", "loss-latched-feedforward", "conversion-latched")
 
 
 def require(condition):

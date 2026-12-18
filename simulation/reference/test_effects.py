@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 import math
 import unittest
+from unittest.mock import patch
 
 if __package__:
     from . import effects as fx
@@ -46,6 +47,52 @@ class Effects(unittest.TestCase):
         self.assertAlmostEqual(moment, analytical, delta=1.e-5)
         self.assertGreater(rate, 0.)
         self.assertLess(rate, .005 * analytical / 4800.)
+
+    def test_alternative_changes_only_the_tail_of_the_frame(self):
+        arm = math.hypot(4., .7, .08)
+        for latch in (3200, 3400, 4999):
+            with self.subTest(latch=latch):
+                tail = (5000-latch) / 1e6
+                force, moment, rate = fx.difference(self.body, self.hold, {1: self.up}, 0,
+                                                    latch_us=latch, previous_command=self.hold)
+                self.assertEqual(force, 100.)
+                expected = -100. * math.expm1(-tail/.045) * arm
+                self.assertAlmostEqual(moment, expected, delta=1.e-7)
+                self.assertGreater(rate, 0.)
+                self.assertLess(rate, tail * expected / 4800.)
+                self.assertEqual(fx.difference(self.body, self.hold, {1: self.up}, 1,
+                                               latch_us=latch, previous_command=self.up),
+                                 (100., 0., 0.))
+
+    def test_report_preserves_previous_target_across_a_hold(self):
+        # Isolate the report's history from the separate ballot decoder.
+        # A held request and the thrust reached so far are deliberately distinct.
+        timing = 3400
+        case = dict(id="held", frames=3, events=[], latch_us=timing,
+                    expect=dict(attempts=3, status="HORIZON"))
+        rows, state, old = [], self.body, self.hold
+        for k, target in enumerate((self.up, self.up, self.hold)):
+            state = fx.model.predict(state, target, 0, latch_us=timing, previous_command=old)
+            ends = [[0]*13 + [target[j], target[6+j]] for j in range(6)]
+            ends += [[0]*13 + [value, 0.] for value in target[12:]]
+            rows.append(dict(frame=k, command=target, end=ends, wire=[""]*3,
+                             plant=[k+1, 4 if k == 2 else 1, fx.model.limit_mask(state), *state]))
+            old = target
+        data = BytesIO(b"".join(json.dumps(row).encode("ascii") + b"\n" for row in rows))
+        with patch.object(fx, "Observer") as observed, \
+                patch.object(fx, "decode", return_value=(0.,)*15 + self.hold), \
+                patch.object(fx, "difference", wraps=fx.difference) as compare:
+            observer = observed.return_value
+            observer.status = "HORIZON"
+            observer.network.epoch = [1]*3
+            observer.frame.side_effect = [dict(sent=1, off_vector=1, held=0, different_source=0),
+                                          dict(sent=0),
+                                          dict(sent=1, off_vector=0, held=0, different_source=0)]
+            result = fx.report(case, data)
+        self.assertEqual(result["no_offers"], 1)
+        self.assertEqual([call.kwargs for call in compare.call_args_list],
+                         [dict(latch_us=timing, previous_command=cmd) for cmd in (self.hold, self.up)])
+        self.assertNotEqual(rows[1]["plant"][19], self.up[0])
 
     def test_different_nearest_sources(self):
         # Source 0 has the closest thrust. Source 1 changes only a

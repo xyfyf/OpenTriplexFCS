@@ -14,9 +14,9 @@ python3 -B simulation/lab.py --out ../triplex-lab
 
 在浏览器里打开 `../triplex-lab/review/index.html`。先选择“推进站选源分歧”，切换到第 200 帧，再看“舵面端选源分歧”。在“低空失站”里点击三条诊断色带，可比较推力请求接近边界、分配残差超阈和机体越界的先后。
 
-- 默认构建 `triplex_node` 并运行 31 个短场景。加 `--full` 运行 34 个场景，包括三条 138 秒倾转任务。输出目录必须在仓库外且尚未创建。已安装 Zig 的 Windows 用户可加 `--zig zig` 或指定 `zig.exe` 的完整路径。
+- 默认构建 `triplex_node` 并运行 38 个短场景。加 `--full` 运行 42 个场景，包括四条 138 秒倾转任务。输出目录必须在仓库外且尚未创建。已安装 Zig 的 Windows 用户可加 `--zig zig` 或指定 `zig.exe` 的完整路径。
 - 可用 `--build ../ot-host` 复用已有构建。加 `--from-run ../triplex-lab/records` 可从已有结果重新核验并生成报告。必须指定原构建和相同的 `--full` 选项，并另选新的 `--out` 目录。
-- 入口核对记录、危险场景和四项力矩对照。新建实验室还会用选定的引擎[逐帧重放三条通道](distributed/replay_lanes.py)。`--from-run` 核对记录时不会启动该引擎。它拒绝输入链接，并在生成本地目录前检查文件是否变化。完整运行数据约 533 MiB，保存在 `records` 下。构建、记录和回放均留在本地。
+- 入口核对记录、危险场景和四项力矩对照。新建实验室还会用选定的引擎[逐帧重放三条通道](distributed/replay_lanes.py)。`--from-run` 核对记录时不会启动该引擎。它拒绝输入链接，并在生成本地目录前检查文件是否变化。完整运行数据约 687 MiB，保存在 `records` 下。构建、记录和回放均留在本地。
 
 打开 `review/compare.html` 可同步比较 9 组实验。选第一组并跳到第 282 帧，观察增加第二个时间窗口后，报警掩码、实际用到的测量和飞机高度各有什么变化。
 
@@ -24,7 +24,10 @@ python3 -B simulation/lab.py --out ../triplex-lab
 
 | 问题 | 可执行入口 | 检查结果 |
 |---|---|---|
-| 十端各自表决时，飞机实际收到哪条指令？ | [分布式闭环](distributed/README.zh-CN.md) | 31 个短场景和三条完整任务，重建报文、票组、保持和分配残差 |
+| 十端各自表决时，飞机实际收到哪条指令？ | [分布式闭环](distributed/README.zh-CN.md) | 38 个短场景和四条完整任务，重建报文、票组、保持和分配残差 |
+| 包龄合格还能错过表决吗？ | [物理截止与恢复](distributed/Timing.zh-CN.md) | 在 `review/timing.html` 第 200–203 帧同时查看五组结果 |
+| 速差能判定哪个来源有故障吗？ | [可观测性](observability/README.zh-CN.md) | 复现观测歧义，查看收紧门槛后的误警与漏检 |
+| 两套构建结果一致吗？ | [跨平台逐帧比较](comparison/README.zh-CN.md) | 检查 94 个精确字段与 10 项实数误差 |
 | 两组高度源同时漂移会怎样？ | [位置、垂速与惯性核对](distributed/Height.zh-CN.md) | 在同样的故障下，比较异常检测、测量替代与轨迹变化 |
 | 悬停时还剩多少控制储备？ | [静态控制余度](authority/README.zh-CN.md) | 比较失站后配平、逐轴以及三轴同时要求力矩时的推力上限 |
 | 拒绝指令后飞机往哪里运动？ | [拒绝后续算](continuation/README.zh-CN.md) | 三个终止前缀，各比较三种开环假设 |
