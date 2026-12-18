@@ -1,7 +1,5 @@
 # Simulation development entry point
 
-| How does yaw balance affect lift? | [Yaw and force bounds](authority/Yaw.md) | Inspect a verified polygon for each of 30 CG and loss combinations |
-| Can the response to a loss make things worse? | [Descent comparison](descent/README.md) | Run 29 or 339 synthetic cases. Compare confirmation, command limits, loss of votes and motion |
 [简体中文](README.zh-CN.md) · [Architecture and community roadmap](../docs/references/Simulation-Ecosystem.md)
 
 Run the six-tilt aircraft model, three logical lanes and ten receivers from source. Combine faults, declare expected outcomes and review frame-level evidence. The quick regression uses a C11 compiler, CMake and the Python 3.10+ standard library.
@@ -26,6 +24,10 @@ Open `review/compare.html` for nine synchronized comparisons. In the first pair,
 
 | Question | Executable entry point | What to check |
 |---|---|---|
+| How does yaw balance affect lift? | [Yaw and force bounds](authority/Yaw.md) | Inspect a verified polygon for each of 30 CG and loss combinations |
+| Can the response to a loss make things worse? | [Descent comparison](descent/README.md) | Run 29 or 339 synthetic cases. Compare confirmation, command limits, loss of votes and motion |
+| Does the response persist after thrust returns? | [Derating and recovery](descent/Recovery.md) | Compare confirmation, false latches, rate backup and delivered requests in 62 or 290 cases |
+| Does the virtual processor reproduce local decisions? | [Loss detection](peripheral/Loss.md) and [rate backup](peripheral/Rate.md) | Replay selected C functions on a big-endian Cortex-R5F instruction model |
 | What reaches the aircraft when ten receivers vote locally? | [Distributed closed loop](distributed/README.md) | Reconstruct packets, votes, holds and allocation residuals in 38 short cases and four full missions |
 | Can two timely timestamps still miss the vote? | [Physical cutoff](distributed/Timing.md) | Compare the five rows in `review/timing.html` at frames 200–203 |
 | Can a rate discrepancy identify the bad source? | [Observability](observability/README.md) | Reproduce ambiguous observations and the false alerts from tighter thresholds |

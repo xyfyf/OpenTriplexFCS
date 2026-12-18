@@ -208,6 +208,26 @@ class Integration(unittest.TestCase):
             with self.subTest(latch=latch), self.assertRaisesRegex(replay.ReplayError, "frame 0 plant"):
                 replay.replay(self.binary, dict(case, latch_us=latch), io.BytesIO(data))
 
+    def test_trace_only_backup_and_derate_inputs_are_bound(self):
+        from test_distributed import rate_case
+        case = rate_case()
+        case["events"].append(dict(kind="station-cap", start=77, end=90, stations=2, thrust_n=500))
+        case = load(json.dumps(case).encode())
+        raw = lines(simulate(self.binary, case))
+        self.assertEqual(replay.replay(self.binary, case, io.BytesIO(raw)), digest(raw))
+        rows = [json.loads(row) for row in raw.splitlines()]
+        for k, i, j in ((59, 1, 1), (60, 2, 7), (65, 1, 3), (66, 0, 4), (70, 2, 8), (85, 0, 6)):
+            copy = deepcopy(rows)
+            copy[k]["rate_backup"][i][j] += 1
+            with self.subTest(slot=j), self.assertRaisesRegex(
+                    replay.ReplayError, f"frame {k} lane {i} rate backup"):
+                replay.replay(self.binary, case, io.BytesIO(lines(copy)))
+        with self.assertRaisesRegex(replay.ReplayError, "frame 0 descent policy"):
+            replay.replay(self.binary, dict(case, rate_backup=False), io.BytesIO(raw))
+        case["events"][-1]["thrust_n"] += 1
+        with self.assertRaisesRegex(replay.ReplayError, "frame 77 plant"):
+            replay.replay(self.binary, case, io.BytesIO(raw))
+
     def test_restarts_dropouts_and_sensor_inputs(self):
         config = dict(schema=SCHEMA, id="sensors", frames=48, height_check=True,
                       climb_feedforward=True, rate_guard=True, inertial_guard=True, events=[

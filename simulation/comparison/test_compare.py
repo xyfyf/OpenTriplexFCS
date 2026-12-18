@@ -73,7 +73,7 @@ def experiment(k, coast, silent):
 
 
 def fixture(root, engine="1", name="fixture", height=0., *, descent=False, coast=False,
-            silent=False, control=False, change=None):
+            silent=False, control=False, backup=False, change=None):
     folder = root / name
     folder.mkdir(parents=True, exist_ok=True)
     case = dict(schema="opentriplex-distributed-1", id=name, frames=3, events=[
@@ -100,6 +100,11 @@ def fixture(root, engine="1", name="fixture", height=0., *, descent=False, coast
                 item["wire"] = packets(k, item["command"], item["primary_down"])
                 item["coast"][0] = [1, k, 0, 0., 0.]
                 item["coast_control"] = [.03, None, None]
+        if backup:
+            case.update(coast_control=True, rate_backup=True)
+            for k, item in enumerate(records):
+                item["coast_control"] = [None]*3
+                item["rate_backup"] = [[1, k+1, 0, 0, 0, 0, 0, 0., 0.] for _ in range(3)]
     else:
         records = [sample(k, 3, height) for k in range(3)]
     if change is not None:
@@ -372,6 +377,17 @@ class Comparison(unittest.TestCase):
         fixture(self.right, "2", descent=True, coast=True, control=True, change=offset(-8e-11))
         self.assertIn("coast_control_down_m", self.cli(1))
 
+    def test_optional_rate_backup_and_cross_engine_limits(self):
+        def perturb(item):
+            item["rate_backup"][2][7] += 2e-11
+        fixture(self.left, descent=True, coast=True, backup=True)
+        fixture(self.right, "2", descent=True, coast=True, backup=True)
+        report = self.cli(0)["descent"]
+        self.assertEqual((report["rate_backup_frames"], report["rate_backup_uses"]), (3, 0))
+        self.assertEqual(report["max_abs"]["backup_mps"], 0.)
+        fixture(self.right, "2", descent=True, coast=True, backup=True, change=perturb)
+        self.assertIn("lane 2 rate_backup absolute limit exceeded integrated_mps", self.cli(1))
+
     @unittest.skipIf(os.name == "nt", "POSIX links")
     def test_link_to_another_record_is_never_followed(self):
         trace = self.second / "trace.jsonl"
@@ -383,11 +399,12 @@ class Comparison(unittest.TestCase):
 class DetailLimits(unittest.TestCase):
     def setUp(self):
         self.row = dict(frame=7, descent=[[0]*9 for _ in range(3)],
-                        coast=[[0]*5 for _ in range(3)], command=[0.]*16, plant=[0.]*39)
+                        coast=[[0]*5 for _ in range(3)], command=[0.]*16, plant=[0.]*39,
+                        coast_control=[None]*3, rate_backup=[[0]*9 for _ in range(3)])
 
     def compare(self, other):
         result = cmp.DescentComparison()
-        result.frame(self.row, other, 7, True)
+        result.frame(self.row, other, 7, True, True, True)
         return result.max_abs
 
     def test_every_integer_and_null_position(self):
@@ -428,7 +445,7 @@ class DetailLimits(unittest.TestCase):
                     self.compare(other)
 
     def test_swaps_cannot_hide_behind_equal_peaks(self):
-        for group, index in (("descent", 5), ("coast", 3), ("command", None)):
+        for group, index in (("descent", 5), ("coast", 3), ("rate_backup", 8), ("command", None)):
             self.setUp()
             if index is None:
                 self.row[group][0] = .01
@@ -452,6 +469,7 @@ class DetailLimits(unittest.TestCase):
             self.compare(other)
 
     def test_optional_control_height_placement_and_limit(self):
+        del self.row["rate_backup"], self.row["coast_control"]
         name, limit = cmp.COAST_CONTROL
         for lane in range(3):
             one = dict(self.row, coast_control=[None]*3)
@@ -478,6 +496,23 @@ class DetailLimits(unittest.TestCase):
         for other in (self.row, dict(self.row, coast_control=[None]*2)):
             with self.assertRaises(cmp.Rejected):
                 cmp.DescentComparison().frame(one, other, 7, True, True)
+
+    def test_rate_backup_shape_dependencies_and_sample_count(self):
+        self.row["rate_backup"][2][4] = 1
+        for bad in (None, [], [[0]*9]*2, [[0]*8]*3):
+            with self.assertRaises(cmp.Rejected):
+                self.compare(dict(self.row, rate_backup=bad))
+        partial = dict(self.row)
+        del partial["rate_backup"]
+        check = cmp.DescentComparison()
+        with self.assertRaises(cmp.Rejected):
+            self.compare(partial)
+        with self.assertRaises(cmp.Rejected):
+            check.frame(self.row, self.row, 7, True, True)
+        with self.assertRaises(cmp.Rejected):
+            check.frame(self.row, self.row, 7, True, False, True)
+        check.frame(self.row, self.row, 7, True, True, True)
+        self.assertEqual(check.report()["rate_backup_uses"], 1)
 
 if __name__ == "__main__":
     unittest.main()

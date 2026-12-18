@@ -20,7 +20,7 @@ finally:
     del sys.path[:2]
 
 
-TOOLS = {"profile13.py", "execute.py", "ballot.py", "descent_check.py", "audit.py", "run.py",
+TOOLS = {"profile13.py", "execute.py", "ballot.py", "descent_check.py", "rate_check.py", "audit.py", "run.py",
          "reference/check.py", "reference/dynamics.py", "simulation/records.py"}
 RECEIPT = {"schema", "id", "layer", "passed", "observed", "engine_sha256", "tools_sha256",
            "summary_sha256", "scenario_sha256", "trace_sha256", "motion_reference"}
@@ -45,6 +45,8 @@ DIAGNOSTICS = {
                  ("predicted_roll_rate_change_radps", 1e-12),
                  ("observed_roll_rate_change_radps", 1e-12), ("reference_mps", 1e-11))),
     "coast": (("valid", "age", "used"), (("coast_down_m", 1e-10), ("coast_velocity_mps", 1e-11))),
+    "rate_backup": (("anchored", "clean", "age", "ready", "used", "refusal", "recovered"),
+                    (("integrated_mps", 1e-11), ("backup_mps", 1e-11))),
 }
 COMMAND = ((("command_thrust_n", 1e-8),)*6 + (("command_tilt_rad", 1e-12),)*6
            + (("command_surface_rad", 1e-12),)*4)
@@ -195,6 +197,7 @@ class DescentComparison:
     def __init__(self):
         self.cases = self.frames = self.lane_samples = self.coast_frames = 0
         self.coast_control_frames = self.coast_control_samples = 0
+        self.rate_frames = self.rate_uses = 0
         self.max_abs = {}
 
     def real(self, left, right, spec, where):
@@ -206,18 +209,22 @@ class DescentComparison:
             raise Rejected(f"{where} absolute limit exceeded {name}")
         self.max_abs[name] = max(self.max_abs.get(name, 0.), difference)
 
-    def frame(self, left, right, k, coast, coast_control=False):
+    def frame(self, left, right, k, coast, coast_control=False, rate_backup=False):
         check(not coast_control or coast, f"frame {k} invalid coast control mode")
+        check(not rate_backup or coast_control, f"frame {k} invalid rate backup mode")
         for record in (left, right):
             check(type(record) is dict and type(record.get("frame")) is int and record["frame"] == k
                   and ("coast" in record) == coast and ("coast_control" in record) == coast_control,
                   f"frame {k} trace order or coast mode")
-            for key, width in (("command", 16), ("plant", 39), ("descent", 3), ("coast", 3)):
-                if key != "coast" or coast:
-                    check(type(record.get(key)) is list and len(record[key]) == width,
-                          f"frame {k} invalid vector {key}")
+            check(("rate_backup" in record) == rate_backup, f"frame {k} rate backup mode")
+            for key, width in (("command", 16), ("plant", 39), ("descent", 3),
+                               ("coast", 3), ("rate_backup", 3)):
+                if key in ("coast", "rate_backup") and key not in record:
+                    continue
+                check(type(record.get(key)) is list and len(record[key]) == width,
+                      f"frame {k} invalid vector {key}")
         for group, (exact, reals) in DIAGNOSTICS.items():
-            if group == "coast" and not coast:
+            if group not in left:
                 continue
             for lane, (a, b) in enumerate(zip(left[group], right[group], strict=True)):
                 where = f"frame {k} lane {lane} {group}"
@@ -232,6 +239,8 @@ class DescentComparison:
                 for j, spec in enumerate(reals, len(exact)):
                     self.real(a[j], b[j], spec, where)
                 self.lane_samples += int(group == "descent")
+                if group == "rate_backup":
+                    self.rate_uses += a[4]
         if coast_control:
             first, second = left["coast_control"], right["coast_control"]
             check(type(first) is list and type(second) is list and len(first) == len(second) == 3,
@@ -249,6 +258,7 @@ class DescentComparison:
         self.real(left["plant"][38], right["plant"][38], YAW, f"frame {k} plant")
         self.frames += 1
         self.coast_frames += int(coast)
+        self.rate_frames += int(rate_backup)
 
     def pair(self, first, second, case, x, y):
         # Recheck both digests on this bounded second pass, including the
@@ -259,7 +269,8 @@ class DescentComparison:
             two = trace_lines(g, attempts, y["trace_sha256"])
             for k, (a, b) in enumerate(zip(one, two, strict=True)):
                 self.frame(json.loads(a, object_pairs_hook=unique), json.loads(b, object_pairs_hook=unique),
-                           k, "coast_ms" in case, case.get("coast_control", False))
+                           k, "coast_ms" in case, case.get("coast_control", False),
+                           case.get("rate_backup", False))
         self.cases += 1
 
     def report(self):
@@ -268,6 +279,8 @@ class DescentComparison:
         if self.coast_control_frames:
             result.update(coast_control_frames=self.coast_control_frames,
                           coast_control_samples=self.coast_control_samples)
+        if self.rate_frames:
+            result.update(rate_backup_frames=self.rate_frames, rate_backup_uses=self.rate_uses)
         return result
 
 

@@ -89,7 +89,9 @@ def main():
     compiler = shutil.which(selected)
     if not compiler:
         parser.error(f"Compiler unavailable: {selected}")
-    cc = [str(Path(compiler).resolve())]
+    # Keep the driver name for compiler wrappers selected through symlinks.
+    # The absolute path remains valid inside the temporary build directory.
+    cc = [str(Path(compiler).absolute())]
     if not opts.cc:
         cc.append("cc")
     cc += ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-UNDEBUG", "-fno-fast-math", "-ffp-contract=off"]

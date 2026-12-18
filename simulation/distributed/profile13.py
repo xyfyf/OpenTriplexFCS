@@ -16,8 +16,11 @@ def lane_index(case, lane):
     code |= 16 if "coast_ms" in case else 0
     code |= NOISE.index(case.get("feedback_noise_n", 0)) << 5
     code |= 128 if case.get("evidence_policy") == "windowed" else 0
-    mode = 128 if case.get("evidence_policy") == "integrated" else 0
+    mode = 128 if case.get("evidence_policy") in ("integrated", "sustained", "compensated") else 0
     mode |= 64 if case.get("coast_control") else 0
+    mode |= 32 if case.get("evidence_policy") in ("sustained", "compensated") else 0
+    mode |= 16 if case.get("rate_backup") else 0
+    mode |= 8 if case.get("evidence_policy") == "compensated" else 0
     return lane | (code << 8) | mode
 
 
@@ -28,6 +31,7 @@ SIZES = {"imu-drop": "lanes", "monitor-veto": "lanes", "task-late": "lanes",
          "primary-drift": "lanes mmps", "tracker-drift": "lanes mmps",
          "doppler-bias": "lanes mmps",
          "lane-pause": "lanes", "restart": "lanes", "station-loss": "stations",
+         "station-cap": "stations thrust_n",
          "path-drop": "lanes path", "receiver-cut": "lanes path receiver",
          "delay": "lanes path receiver extra_us", "down-bias": "lanes mm",
          "lane-drift": "lanes ppm", "receiver-drift": "receiver ppm"}
@@ -95,9 +99,12 @@ def validate_timeline(events, n):
     paused = 0
     for start, stop in zip(times, times[1:]):
         active = [e for e in events if e["start"] <= start < e["end"]]
-        restart, waiting = 0, 0
+        restart, waiting, stations = 0, 0, 0
         delay = {}
         for e in active:
+            if e["kind"] in ("station-loss", "station-cap"):
+                require(not stations & e["stations"], "overlapping station events")
+                stations |= e["stations"]
             if e["kind"] == "restart":
                 restart |= e["lanes"]
             if e["kind"] == "lane-pause":
@@ -149,8 +156,10 @@ def load(data):
         require(case["descent"] in DESCENT, "unsupported descent experiment")
         fields += ("descent",)
         if "evidence_policy" in case:
-            require(case["evidence_policy"] in ("sample", "windowed", "integrated") and
-                    (case["evidence_policy"] != "integrated" or case.get("confirm_frames") == 6),
+            require(case["evidence_policy"] in ("sample", "windowed", "integrated", "sustained",
+                                                "compensated") and
+                    (case["evidence_policy"] not in ("integrated", "sustained", "compensated")
+                     or case.get("confirm_frames") == 6),
                     "unsupported diagnostic evidence policy")
             fields += ("evidence_policy",)
         if "confirm_frames" in case:
@@ -165,6 +174,10 @@ def load(data):
             if "coast_control" in case:
                 require(type(case["coast_control"]) is bool, "invalid extrapolation policy")
                 fields += ("coast_control",)
+            if "rate_backup" in case:
+                require(type(case["rate_backup"]) is bool and case.get("coast_control") is True,
+                        "rate backup requires the local height constraint")
+                fields += ("rate_backup",)
     if "latch_us" in case:
         # Physical microseconds from the common sampling boundary. This
         # optional clock is independent of the drifted packet timestamps.
@@ -203,6 +216,7 @@ def load(data):
         if "path" in event:
             require(event["path"] in ("a", "b"), "invalid path")
         for field, low, high in (("lanes", 1, 7), ("receiver", 0, 9), ("stations", 1, 63),
+                                 ("thrust_n", 1, 6999),
                                  ("extra_us", 1, 10000), ("mm", -10000, 10000),
                                  ("ppm", -10000, 10000), ("mmps", -1000, 1000)):
             if field in event:
@@ -273,10 +287,15 @@ class Stimulus:
                 self.tx_ns[i] += 5 * sum(e["ppm"] for e in active
                                           if e["kind"] == "lane-drift" and e["lanes"] & bit)
         rx = [ns // 1000 for ns in self.rx_ns]
+        caps = [7000] * 6
         for e in active:
+            if e["kind"] == "station-cap":
+                for j in range(6):
+                    if e["stations"] & (1 << j):
+                        caps[j] = e["thrust_n"]
             if e["kind"] == "receiver-drift":
                 self.rx_ns[e["receiver"]] += 5 * e["ppm"]
         require(all(abs(ns) <= 1000000 for ns in self.tx_ns + self.rx_ns),
                 "clock excursion exceeds 1 ms")
         return dict(paused=paused, start=start, flags=flags, bias=bias, tx=tx, rx=rx,
-                    failed=mask("station-loss"), routes=[e for e in active if "path" in e])
+                    failed=mask("station-loss"), caps=caps, routes=[e for e in active if "path" in e])

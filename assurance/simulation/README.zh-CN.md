@@ -1,9 +1,12 @@
 # 三余度飞控仿真的系统安全评审
 
+[English](README.md) · [运行场景](../../simulation/README.zh-CN.md) · [危险假设](../Basis.zh-CN.md) · [需求追溯](../../runtime/TRACE.md)
+
 ## 外侧推进站失效后的下降
 
 [下降安全复核](Descent.zh-CN.md)从轨迹重建 29 个固定场景的 70 列报告，保留两例数值终止。可检查另两路表决掩盖的误判、换源时的推力跳变与共同高度偏差下的偏航代价。[运行对照](../../simulation/descent/README.zh-CN.md)。
-[English](README.md) · [运行场景](../../simulation/README.zh-CN.md) · [危险假设](../Basis.zh-CN.md) · [需求追溯](../../runtime/TRACE.md)
+
+[恢复与共同故障复核](Recovery.zh-CN.md)覆盖另 62 或 290 个场景。逐例重算 94 项指标，追踪三路诊断、实际选源和恢复后的推力，并检查两个场景在第 936 帧之前报文完全相同的原因。
 
 **十个接收端各自有多数票，仍可能选出不同的指令来源。** 在 `combined-split` 第 200 帧，接收端 0–8 选择 P1，接收端 9 选择 P2。集中式台架拒绝整帧，飞行模型随即停止。另一组分布式试验取消全局否决，逐端检查实际输出与后续运动。两组试验分别保留证据，共同追溯到[七个危险假设](allocation.csv)。
 

@@ -1,6 +1,6 @@
 # What happens after a propulsion station fails?
 
-[简体中文](README.zh-CN.md) · [Simulation guide](../README.md) · [Test matrix](conditions.csv) · [Independent safety review](../../assurance/simulation/Descent.md)
+[简体中文](README.zh-CN.md) · [Simulation guide](../README.md) · [Test matrix](conditions.csv) · [Transient loss, derating and rate backup](Recovery.md) · [Independent safety review](../../assurance/simulation/Descent.md)
 
 **Isolation alone made this descent faster.** At five seconds in a synthetic climb, station 0 loses thrust. Removing it from the allocation cuts peak roll but increases the down speed at the reference plane from 2.53 to 3.58 m/s. A separate active descent experiment brings the speed to 1.10 m/s. It still exceeds allocation residual thresholds for 405 frames. A lower crossing speed cannot establish a safe landing.
 

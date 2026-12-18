@@ -34,10 +34,12 @@ def documents():
                  "docs/v012/Assurance", "docs/references/Simulation-Ecosystem",
                  "simulation/README", "simulation/authority/README", "simulation/authority/Yaw",
                  "simulation/comparison/README", "simulation/continuation/README", "simulation/descent/README",
+                 "simulation/descent/Recovery",
                  "simulation/distributed/README", "simulation/distributed/Height",
                  "simulation/feedback/README", "simulation/reference/README", "simulation/sensitivity/README",
                  "simulation/viewer/README",
                  "simulation/peripheral/README", "simulation/peripheral/IRQ", "assurance/simulation/README",
+                 "simulation/peripheral/Loss", "simulation/peripheral/Rate", "assurance/simulation/Recovery",
                  "assurance/simulation/Descent", "tools/publication/README"):
         first, second = (links(ROOT / (name + suffix)) for suffix in (".md", ".zh-CN.md"))
         require(first[0] == second[0], (name, first[0]-second[0], second[0]-first[0]))

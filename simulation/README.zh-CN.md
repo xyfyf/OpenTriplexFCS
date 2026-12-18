@@ -1,7 +1,5 @@
 # 全仿真开发入口
 
-| 平衡偏航力矩会怎样影响升力？ | [偏航与升力边界](authority/Yaw.zh-CN.md) | 检查 30 种重心和失站组合的可行域与边界证书 |
-| 失站处置会让后果更严重吗？ | [失站下降对照](descent/README.zh-CN.md) | 运行 29 或 339 个合成场景，对照确认、限幅、缺票与机体运动 |
 [English](README.md) · [底座与社区路线](../docs/references/Simulation-Ecosystem.zh-CN.md)
 
 从源码运行六倾转飞机、三条逻辑通道和十个接收端。用 JSON 组合故障、声明预期并复核逐帧结果。快速回归只需 C11 编译器、CMake 和 Python 3.10+ 标准库。
@@ -26,6 +24,10 @@ python3 -B simulation/lab.py --out ../triplex-lab
 
 | 问题 | 可执行入口 | 检查结果 |
 |---|---|---|
+| 平衡偏航力矩会怎样影响升力？ | [偏航与升力边界](authority/Yaw.zh-CN.md) | 检查 30 种重心和失站组合的可行域与边界证书 |
+| 失站处置会让后果更严重吗？ | [失站下降对照](descent/README.zh-CN.md) | 运行 29 或 339 个合成场景，对照确认、限幅、缺票与机体运动 |
+| 短暂失推后能恢复吗？ | [降额与恢复试验](descent/Recovery.zh-CN.md) | 逐帧比较 62 或 290 个场景中的确认、误判、垂速备份与实际请求 |
+| 虚拟处理器与主机一致吗？ | [失站判据](peripheral/Loss.zh-CN.md)和[垂速备份](peripheral/Rate.zh-CN.md) | 在大端 Cortex-R5F 指令仿真中运行局部 C 函数，核对主机轨迹 |
 | 十端各自表决时，飞机实际收到哪条指令？ | [分布式闭环](distributed/README.zh-CN.md) | 38 个短场景和四条完整任务，重建报文、票组、保持和分配残差 |
 | 包龄合格还能错过表决吗？ | [物理截止与恢复](distributed/Timing.zh-CN.md) | 在 `review/timing.html` 第 200–203 帧同时查看五组结果 |
 | 速差能判定哪个来源有故障吗？ | [可观测性](observability/README.zh-CN.md) | 复现观测歧义，查看收紧门槛后的误警与漏检 |

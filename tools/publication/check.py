@@ -72,7 +72,7 @@ def path_rules(path, raw):
     if name.endswith(".log") and ARCHIVES.get(path) != sha256(raw).hexdigest():
         yield "raw-log"
     if name in {"receipt.json", "stderr.txt", "trace.jsonl", "certificates.json",
-                "observability.csv", "descent.csv"} or (
+                "observability.csv", "descent.csv", "recovery.csv"} or (
             name == "trace.csv" and (path not in REGISTERS or not raw.startswith(REGISTERS[path]))):
         yield "run-output"
 
@@ -101,6 +101,9 @@ LAB_MARK = '<meta name="opentriplex-output" content="local-lab">'
 COMPARISON_MARK = '<meta name="opentriplex-output" content="local-comparison">'
 TIMING_MARK = '<meta name="opentriplex-output" content="local-timing">'
 DESCENT_MARK = '<meta name="opentriplex-output" content="local-descent">'
+RECOVERY_MARK = '<meta name="opentriplex-output" content="local-recovery">'
+RECOVERY = {"id", "family", "terminal", "fault", "cap_n", "rate_backup", "off_vector_frames",
+            "first_rate_use", "rate_used_lane_frames", "post_clear_zero_frames", "derated_steps"}
 DESCENT = {"id", "family", "terminal", "descent", "onset_frame", "thrust_tau_ms", "off_vector_frames",
            "lane0_confirm_frame", "peak_request_step_n", "clipped_station_frames"}
 YAW = {"lost", "cg", "trim_max_N", "fixed_yaw_Nm", "limited_yaw_Nm", "nearest_weight_yaw_Nm"}
@@ -126,7 +129,8 @@ def generated(body):
         if ('"opentriplex-static-yaw-1"' in body and '"cases"' in body
                 and '"inputs"' in body and '"cg0-loss0"' in body):
             return "static-yaw"
-        if ('"opentriplex-receiver-instructions-1"' in body and '"synthetic-instruction"' in body
+        if (any(f'"opentriplex-{unit}-instructions-1"' in body for unit in ("receiver", "loss", "rate"))
+                and '"synthetic-instruction"' in body
                 and all(key in body for key in ('"source_sha256"', '"elf_sha256"', '"records"'))):
             return "simulation-receipt"
         try:
@@ -164,6 +168,8 @@ def generated(body):
             return "local-timing"
         if DESCENT_MARK in prefix and "const [lead, pairs, cases, samples] = [" in body:
             return "local-descent"
+        if RECOVERY_MARK in prefix and "@JS@" not in body:
+            return "local-recovery"
         if ('data-t="viewer"' in prefix and "<title>OpenTriplexFCS</title>" in prefix
                 and VIEWER_DATA.search(body)):
             return "local-viewer"
@@ -188,6 +194,8 @@ def generated(body):
                 return "observability-comparison"
             if DESCENT <= fields:
                 return "descent-comparison"
+            if RECOVERY <= fields:
+                return "recovery-comparison"
             if YAW <= fields or YAW_SWEEP <= fields:
                 return "static-yaw"
     return None

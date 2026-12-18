@@ -19,7 +19,7 @@ import struct
 import subprocess
 import sys
 
-from execute import ACT, COAST, EVIDENCE, HELLO, LANE, LOCAL, PLANT, SAMPLE, Worker
+from execute import ACT, COAST, EVIDENCE, HELLO, LANE, LOCAL, PLANT, RATE, SAMPLE, Worker
 from profile13 import LANES, Stimulus, lane_index, load, unique
 from run import HERE, RECEIPT, digest, file_hash, records
 
@@ -99,7 +99,8 @@ def replay(binary, case, stream):
                     lanes[i].send(SAMPLE.pack(k, flags, *stimulus["bias"][i]) + sensors)
             check(("descent" in case) == ("descent" in row) and
                   ("coast_ms" in case) == ("coast" in row) and
-                  case.get("coast_control", False) == ("coast_control" in row), f"frame {k} descent policy")
+                  case.get("coast_control", False) == ("coast_control" in row) and
+                  case.get("rate_backup", False) == ("rate_backup" in row), f"frame {k} descent policy")
             for i in LANES:
                 worker = None if stimulus["paused"] & (1 << i) else lanes[i]
                 for field, expected in zip(FIELDS, telemetry(worker), strict=True):
@@ -122,11 +123,15 @@ def replay(binary, case, stream):
                           and used in (0, 1) and (used or value == 0.)
                           and identical(row["coast_control"][i], value if used else None),
                           f"frame {k} lane {i} selected height")
+                if case.get("rate_backup"):
+                    values = list(RATE.unpack(worker.read(RATE))) if worker else [0]*7+[0., 0.]
+                    check(type(row["rate_backup"]) is list and len(row["rate_backup"]) == 3
+                          and identical(row["rate_backup"][i], values), f"frame {k} lane {i} rate backup")
 
             command = row.get("command")
             check(type(command) is list and len(command) == 16 and
                   all(type(x) is float and math.isfinite(x) for x in command), f"frame {k} command")
-            plant.send(ACT.pack(k, stimulus["failed"], *command))
+            plant.send(ACT.pack(k, stimulus["failed"], *stimulus["caps"], *command))
             state = plant.read(PLANT)
             actual = list(PLANT.unpack(state))
             check(identical(row.get("plant"), actual), f"frame {k} plant")

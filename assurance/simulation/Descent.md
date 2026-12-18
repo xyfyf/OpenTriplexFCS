@@ -49,6 +49,12 @@ Commands and aircraft states match through frame 1,002 for the five `-1000` case
 
 At frame 917 in the last pair, pre-confirmation correction reduces the largest request increment among the five healthy stations from about 696 N to 39 N. At the end of that step, actual thrust at the failed station is identical and total actual thrust at the five healthy stations differs by over 80 N. This links the local height correction to a response at the working stations.
 
+## Review the motion stops
+
+For a verified descent study run `python3 -I -B -S assurance/simulation/stops.py --study ../ot-descent`. The standard selection has two stops in 29 cases. The full selection has five in 339. The tool checks the entire termination list and reassesses every frame of each stop. See the [method, counts and mutation tests](Recovery.md).
+
+In `imu-1003-strict` all ten receivers hold from frame 1,003. The roll angle alert begins at 1,106 and the second substep of frame 1,246 is rejected. The other four cases combine the `windowed` policy with 50 N feedback noise and slower thrust response. They affect station 0 at 200 ms and station 3 at 175, 200 and 225 ms. In all five cases the trial roll rate is finite but leaves the model domain of ±4 rad/s.
+
 ## Evidence and open requirements
 
 The checker pins canonical default scenarios and discrete expectations. It checks source copies, tool hashes, one engine digest per batch, receipts, traces and summaries. It reuses the [pure Python lane and endpoint audit](../../simulation/distributed/audit.py) to reconstruct the 104-column summary. It independently derives the 70 study columns from the traces without importing the study statistics module. An analytic first-order actuator check uses the existing [motion reference](../../simulation/reference/check.py) one-step tolerance of 0.0002 N at all six stations. Only coverage and limits of the motion reports are checked here. The six-degree-of-freedom integration is separate. Digests and unsigned receipts cannot authenticate origin. The remaining full-study cases receive input and layout checks only.

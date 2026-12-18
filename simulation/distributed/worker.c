@@ -72,7 +72,14 @@ static bool lane_tick(D13Lane *lane, uint32_t frame)
     if (!c->control) return true;
     uint32_t adjusted = status == D13_SENT && c->adjusted;
     double local = adjusted ? c->local_down : 0.;
-    return put(&adjusted, sizeof adjusted) && put(&local, sizeof local);
+    if (!put(&adjusted, sizeof adjusted) || !put(&local, sizeof local)) return false;
+    if (!lane->rate_enabled) return true;
+    const D13RateBackup *r = &lane->backup;
+    uint32_t applied = status == D13_SENT && e.active && lane->descent.use_rate;
+    uint32_t rate_flags[] = {r->anchored, r->clean, r->age, r->ready, applied,
+                             r->refusal, r->recovered};
+    double rates[] = {r->integrated, r->output};
+    return WRITE(rate_flags) && WRITE(rates);
 }
 
 static bool decide(D13End *end, uint32_t frame)
@@ -110,16 +117,24 @@ static bool state(const C12Run *run)
 static bool integrate(C12Run *run, uint32_t frame, F11Actuators *previous,
                       unsigned latch_us, unsigned thrust_tau_ms)
 {
-    uint32_t mask;
+    uint32_t mask, caps[F11_STATIONS];
     F11Actuators cmd;
     F11World world;
     f11_defaults(&world);
     if (run->steps != frame || run->status != C12_RUNNING ||
-        !take(&mask, sizeof mask) || mask > 63u ||
-        !READ(cmd.thrust) || !READ(cmd.tilt) || !READ(cmd.surface)) return false;
+        !take(&mask, sizeof mask) || mask > 63u || !READ(caps) ||
+        !READ(cmd.thrust) || !READ(cmd.tilt) || !READ(cmd.surface) || !f11_bounds(&cmd)) return false;
+    /* The physical ceiling changes at the frame boundary, even with a
+     * delayed latch. Keep the original request for the following frame. */
+    F11Actuators old = *previous, next = cmd;
+    for (unsigned j = 0; j < F11_STATIONS; ++j) {
+        if (!caps[j] || caps[j] > 7000u || (caps[j] < 7000u && (mask & (1u << j)))) return false;
+        if (old.thrust[j] > caps[j]) old.thrust[j] = caps[j];
+        if (next.thrust[j] > caps[j]) next.thrust[j] = caps[j];
+    }
     world.failed = mask;
     if (thrust_tau_ms) world.thrust_tau = (double)thrust_tau_ms/1000.;
-    C12Status status = c12_latched_step(run, &world, previous, &cmd, latch_us, 2);
+    C12Status status = c12_latched_step(run, &world, &old, &next, latch_us, 2);
     if (status == C12_INVALID) return false;
     if (status != C12_NUMERIC) *previous = cmd;
     return state(run);
@@ -135,7 +150,7 @@ static int worker(const char *role)
     /* Couple both ends of this local pipe to the same record layout.
      * Keep the hello length fixed. A stale worker must fail before either
      * end can block waiting for a longer binary reply. */
-    if (!READ(hello) || (hello[0] >> 16) != 0xD306u) return 2;
+    if (!READ(hello) || (hello[0] >> 16) != 0xD307u) return 2;
     hello[0] &= 0xffffu;
     bool sender = !strcmp(role, "lane");
     bool receiver = !strcmp(role, "end");
@@ -148,11 +163,17 @@ static int worker(const char *role)
         bool windowed = (options & 128u) != 0;
         bool integral = (hello[0] & 128u) != 0;
         bool control = (hello[0] & 64u) != 0;
+        bool sustained = (hello[0] & 32u) != 0;
+        bool backup = (hello[0] & 16u) != 0;
+        bool compensate = (hello[0] & 8u) != 0;
         if (policy > D13_ENDPOINT || ((persistent || windowed) && !policy) ||
             (coast && policy < D13_DIRECT) ||
             (integral && (windowed || !persistent)) ||
             (control && !coast) ||
-            !d13_start(&lane, hello[0] & 63u, hello[1], hello[2]))
+            (sustained && !integral) ||
+            (compensate && !sustained) ||
+            (backup && !control) ||
+            !d13_start(&lane, hello[0] & 7u, hello[1], hello[2]))
             return 2;
         lane.policy = policy;
         lane.noise_n = noise[(options >> 5) & 3u];
@@ -161,6 +182,9 @@ static int worker(const char *role)
         lane.descent.coast.control = control;
         lane.descent.windowed = windowed;
         lane.descent.integral.enabled = integral;
+        lane.descent.integral.sustained = sustained;
+        lane.descent.integral.compensated = compensate;
+        lane.rate_enabled = backup;
     } else if (receiver) {
         if (hello[1] > D13_TWO_CLEAN || hello[2] > 1 || !d13_open(&end, hello[0])) return 2;
         end.bridge = hello[1];

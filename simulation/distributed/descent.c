@@ -72,7 +72,9 @@ static bool declining(double measured, double last, double lower_request, bool g
  * error. No knowledge of the injected plant time constant enters the test. */
 enum { POINTS = D13_EXTRA + 2 };
 
-static bool deficient(const D13Interval *window[POINTS], unsigned side)
+static double response_fraction(double ratio, unsigned n);
+
+static bool deficient(const D13Interval *window[POINTS], unsigned side, bool compensate)
 {
     const double eps = 50.25;
     double initial = window[1]->reading[side], lower = initial - eps;
@@ -85,13 +87,100 @@ static bool deficient(const D13Interval *window[POINTS], unsigned side)
         if (i == 2) {
             double alpha = demand > p ? .019 : .222;
             double deficit = p + alpha*(demand - p) - q;
-            if (current->accel - before->accel <= .015 &&
-                deficit <= 32. + (2. - alpha)*eps) return false;
+            double delta = current->accel - before->accel;
+            if (compensate) {
+                /* At the beginning of the completed window, estimate what
+                 * the other five stations delivered by the midpoint of
+                 * adjacent requests. This can overestimate lift. The two
+                 * final tests below instead take the smaller request. */
+                double old = window[0]->total - window[0]->sent[side];
+                double recent = before->total - before->sent[side];
+                double ratio = window[POINTS-2]->reading[side]/initial;
+                double step = response_fraction(ratio, POINTS-3);
+                delta += step*((.5*(old + recent) + p)/2400. - (F11_G - before->accel));
+            }
+            if (delta <= .015 && deficit <= 32. + (2. - alpha)*eps) return false;
         }
         lower += (demand - lower)*(demand > lower ? .019 : .222);
     }
     double last = window[POINTS-1]->reading[side];
     return initial - last > 2.*eps + 32. && lower - last > eps + 32.;
+}
+
+/* Positive, bounded ratios and integer exponents in [1, 6]. Compare
+ * endpoints without logarithms or a platform-dependent fractional pow. */
+static double power_n(double ratio, unsigned n)
+{
+    double value = ratio;
+    for (unsigned i = 1; i < n; ++i) value *= ratio;
+    return value;
+}
+
+static bool common_decay(const D13Interval *w[POINTS], unsigned side)
+{
+    const double eps = 50.25;
+    double lower[D13_EXTRA+1] = {0.}, upper[D13_EXTRA+1] = {0.};
+    for (unsigned n = 1; n <= D13_EXTRA; ++n) {
+        lower[n] = power_n(.775, n);
+        upper[n] = power_n(.982, n);
+        for (unsigned j = n+1; j < POINTS; ++j) {
+            double a = w[j-n]->reading[side], b = w[j]->reading[side];
+            if (!(a > eps && b > eps)) return false;
+            lower[n] = fmax(lower[n], (b-eps)/(a+eps));
+            upper[n] = fmin(upper[n], (b+eps)/(a-eps));
+        }
+        if (lower[n] > upper[n]) return false;
+    }
+    /* Intersect the implied per-step ratios across all 21 point pairs.
+     * lower[p]^(1/p) <= upper[q]^(1/q) is equivalent for positive bounds. */
+    for (unsigned p = 1; p <= D13_EXTRA; ++p)
+        for (unsigned q = 1; q <= D13_EXTRA; ++q)
+            if (power_n(lower[p], q) > power_n(upper[q], p)) return false;
+    return true;
+}
+
+/* Clamp the inferred response fraction to [.018,.225]. The decay estimate
+ * spans four or five intervals already in the local history. */
+static double response_fraction(double ratio, unsigned n)
+{
+    double lo = .775, hi = .982;
+    for (unsigned i = 0; i < 48; ++i) {
+        double mid = .5*(lo+hi);
+        if (power_n(mid, n) < ratio) lo = mid;
+        else hi = mid;
+    }
+    return 1. - .5*(lo+hi);
+}
+
+/* A brief loss can leave a cumulative deficit after recovery. Require
+ * two recent increases in downward acceleration. Also abstain if the
+ * opposite rotor contradicts the lane's own demand history. Both are
+ * consistency tests, not independent observations of receiver output. */
+static bool still_declining(const D13Interval *w[POINTS], unsigned other, bool compensate)
+{
+    unsigned side = 1u - other;
+    if (compensate && !common_decay(w, side)) return false;
+    for (unsigned i = POINTS-2; i < POINTS; ++i) {
+        const D13Interval *p = w[i-2], *q = w[i-1];
+        double increment = w[i]->accel - q->accel;
+        if (compensate) {
+            /* Approximate how the five remaining stations might mask a
+             * loss. The total is this lane's published request. Neither
+             * delivery nor equal actuator time constants are observed. */
+            double other_n = fmin(p->total - p->sent[side], q->total - q->sent[side]);
+            double ratio = q->reading[side]/w[1]->reading[side];
+            double delta = (other_n + q->reading[side])/2400. - (F11_G - q->accel);
+            increment += response_fraction(ratio, i-2)*delta;
+        }
+        if (!(increment > .015)) return false;
+    }
+    const double eps = 50.25;
+    double bound_n = w[1]->reading[other] - eps;
+    for (unsigned i = 2; i < POINTS; ++i) {
+        double sent_n = fmin(w[i-2]->sent[other], w[i-1]->sent[other]);
+        bound_n += (sent_n - bound_n)*(sent_n > bound_n ? .019 : .222);
+    }
+    return w[POINTS-1]->reading[other] + eps >= bound_n;
 }
 
 static void accumulated(D13Integral *h, D13Evidence *e, const F11Sense *m,
@@ -114,8 +203,9 @@ static void accumulated(D13Integral *h, D13Evidence *e, const F11Sense *m,
         impulse += w[i-1]->moment + w[i]->moment;
     }
     if (fabs(sum) > .070 * D13_EXTRA) return;
-    bool left = deficient(w, 0), right = deficient(w, 1);
+    bool left = deficient(w, 0, h->compensated), right = deficient(w, 1, h->compensated);
     if (left == right) return;
+    if (h->sustained && !still_declining(w, left ? 1u : 0u, h->compensated)) return;
     e->candidate = left ? 1u : 8u;
     e->count = D13_EXTRA;
     e->predicted = .5*F11_DT*impulse/inertia[0];
@@ -139,7 +229,7 @@ static void confirm(D13Descent *state, unsigned policy, const F11Sense *m)
         down = bound(down, c->down - .03, c->down + .03);
         c->used = true;
     }
-    e->reference = descent_rate(down, m->nav.v[2]);
+    e->reference = descent_rate(down, state->use_rate ? state->local_rate : m->nav.v[2]);
 }
 
 void d13_observe_loss(D13Descent *state, unsigned policy, const F11Sense *m,
@@ -213,6 +303,11 @@ void d13_published(D13Descent *state, const F11Action *action)
     if (h->enabled && !state->evidence.active) {
         for (unsigned k = 0; k < 2; ++k)
             h->points[h->cursor].sent[k] = action->command.thrust[outer[k]];
+        if (h->compensated) {
+            double total = 0.;
+            for (unsigned j = 0; j < F11_STATIONS; ++j) total += action->command.thrust[j];
+            h->points[h->cursor].total = total;
+        }
         h->cursor = (h->cursor + 1) % POINTS;
         if (h->count < POINTS-1) h->count++;
     }
@@ -266,7 +361,9 @@ bool d13_control(D13Descent *state, unsigned policy, F11Law *law, F11Sense *m,
     double yaw = inertia[2]*(-(1.08 + 2.72*direction)*rpy[2]
                              - (1.8 + 1.4*direction)*rate[2])
                  + (inertia[1] - inertia[0])*rate[0]*rate[1];
-    double az = bound(2.*(m->nav.v[2] - reference), -2., 0.);
+    const double speed = state->use_rate ? state->local_rate : m->nav.v[2];
+    if (state->use_rate && !valid(speed, -15., 15.)) return false;
+    double az = bound(2.*(speed - reference), -2., 0.);
     double sign = lost == 1u ? 1. : -1.;
     F11Effort w = {.divisor = {1., .4, .4, 200.}};
     w.demand[0] = bound(m->mass*(F11_G + az), 0., 23500.);

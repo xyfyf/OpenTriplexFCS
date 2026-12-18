@@ -28,7 +28,7 @@ SCRIPT = "simulation/peripheral/virtual.ld"
 HOST = ("simulation/peripheral/receiver.py", "simulation/peripheral/receiver_cases.py",
         "simulation/peripheral/receiver_trace.py", "simulation/records.py",
         "simulation/distributed/run.py", "simulation/distributed/audit.py",
-        "simulation/distributed/descent_check.py",
+        "simulation/distributed/descent_check.py", "simulation/distributed/rate_check.py",
         "simulation/peripheral/replay.py", "simulation/peripheral/model.py",
         "simulation/distributed/ballot.py", "simulation/distributed/profile13.py")
 LIBM = ("musl/src/math/fabs.c", "musl/src/math/fmax.c")

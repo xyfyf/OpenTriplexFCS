@@ -20,7 +20,7 @@ try:
 finally:
     sys.path.pop(0)
 
-TOOLS = ("profile13.py", "execute.py", "ballot.py", "descent_check.py", "audit.py", "run.py")
+TOOLS = ("profile13.py", "execute.py", "ballot.py", "descent_check.py", "rate_check.py", "audit.py", "run.py")
 REFERENCE = HERE.parent / "reference"
 RECEIPT = "opentriplex-distributed-receipt-1"
 

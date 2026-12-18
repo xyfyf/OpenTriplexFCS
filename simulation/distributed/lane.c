@@ -96,7 +96,19 @@ static bool observe(D13Lane *lane, const D13Sample *sample, F11Sense *sense)
         if (measured && (sample->flags & D13_INERTIAL_GUARD) &&
             o11_down_accel(a, &lane->accel)) lane->quality = D13_ACCEL_VALID;
         unsigned options = sample->flags & (D13_RATE_GUARD | D13_DUAL_WINDOW);
+        const double primary = nav->v[2];
         d13_height(lane, options, tick, measured, &pair, nav);
+        if (lane->rate_enabled) {
+            const V11Sample *z = &pair.local_down_m, *v = &pair.doppler_down_mps;
+            const uint64_t stamp = (uint64_t)tick*V11_PERIOD_US;
+            bool fresh = measured && lane->generation == 1u && (lane->quality & D13_ACCEL_VALID) &&
+                         (options & D13_DUAL_WINDOW) && z->valid && v->valid &&
+                         z->domain == 1u && v->domain == 2u && z->frame == tick && v->frame == tick &&
+                         z->time_us == stamp && v->time_us == stamp;
+            bool trusted = lane->height_source == D13_PRIMARY && lane->quality == D13_ACCEL_VALID;
+            D13RateSample observation = {tick, fresh, trusted, primary, v->value, z->value, lane->accel};
+            d13_rate_backup(&lane->backup, observation);
+        }
         if (lane->descent.coast.enabled)
             d13_coast(&lane->descent.coast,
                       lane->generation == 1u && measured && (lane->quality & D13_ACCEL_VALID),
@@ -139,6 +151,7 @@ unsigned d13_tick(D13Lane *lane, const D13Sample *sample, N12Packet out[2])
         (lane->noise_n && lane->noise_n != 5 && lane->noise_n != 25 && lane->noise_n != 50) ||
         (lane->descent.coast.enabled &&
          (lane->policy < D13_DIRECT || !(sample->flags & D13_DUAL_WINDOW))) ||
+        (lane->rate_enabled && (!lane->descent.coast.control || !lane->descent.coast.enabled)) ||
         sample->frame >= M11_FRAMES || lane->next != sample->frame || sample->flags > 511u ||
         ((sample->flags & D13_DUAL_WINDOW) && !(sample->flags & D13_INERTIAL_GUARD)) ||
         ((sample->flags & D13_INERTIAL_GUARD) && !(sample->flags & D13_RATE_GUARD)) ||
@@ -171,6 +184,11 @@ unsigned d13_tick(D13Lane *lane, const D13Sample *sample, N12Packet out[2])
     F11Law trial = lane->law;
     bool measured = observe(lane, sample, &sense);
     D13Descent attempt = lane->descent;
+    /* Keep the original velocity in the published packet and in the
+     * allocation recheck. Only the active vertical demands may use it. */
+    attempt.use_rate = lane->rate_enabled && lane->backup.ready && measured &&
+                       lane->height_source == D13_UNAVAILABLE;
+    attempt.local_rate = attempt.use_rate ? lane->backup.output : 0.;
     if (measured && lane->policy) {
         double accel = 0.;
         bool fresh = o11_down_accel(&lane->devices, &accel);

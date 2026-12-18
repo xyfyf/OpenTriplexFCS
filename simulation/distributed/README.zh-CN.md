@@ -1,11 +1,14 @@
 # 三通道、十个接收端和一架模拟飞机
 
+[English](README.md) · [仿真入口](../README.zh-CN.md) · [交互回放](../viewer/README.zh-CN.md) · [安全评审](../../assurance/simulation/README.zh-CN.md)
+
 ## 可选低速下降试验
 
 [失站下降对照](../descent/README.zh-CN.md)单独生成场景，默认控制仍按原航线跟踪。将 `descent` 设为 `isolate`、`direct`、`local` 或 `endpoint`，可对 0、3 号站启用[通道本地判据](descent.c)。`confirm_frames` 取 3 或 6。`sample` 和 `windowed` 支持两种长度，`integrated` 需要 6。`feedback_noise_n` 取 5、25 或 50 N。`thrust_tau_ms` 在 45 至 250 间取整数，只传给机体。省略时沿用原始量化和 45 ms 的时间常数。
 
 四项高度检查均启用后，主动下降可将 `coast_ms` 设为 500。`coast_control: true` 还会在确认前约束用于控制的本地高度副本。辅助源不可用的告警保留。私有轨迹可增加 `descent`、`coast` 和 `coast_control`，OT12 格式及 104 列摘要保持不变。[独立复算](descent_check.py)从历史观测和已发提案重建证据。事件不能在运行中切换策略。
-[English](README.md) · [仿真入口](../README.zh-CN.md) · [交互回放](../viewer/README.zh-CN.md) · [安全评审](../../assurance/simulation/README.zh-CN.md)
+
+[恢复试验](../descent/Recovery.zh-CN.md)增加两种六区间证据。`sustained` 检查末段加速度与对侧推力，`compensated` 另估计其他五站的响应。`rate_backup: true` 需要启用 `coast_control`。三路分别维护从静止开始的惯性历史，只有失站确认后才能采用备份垂速。该试验在私有轨迹中增加 `rate_backup`，每路依次为起始积分有效、连续可信数、持续区间数、就绪、已用、拒绝、恢复、惯性积分垂速、备份垂速。拒绝与恢复只在退出当帧置位。详见[实现](rate_backup.c)和[逐帧复核](rate_check.py)。
 
 **第 200 帧，十个接收端都有多数票，飞机收到的整组指令却可能没有任何一条通道提出过。** 这是 [station-split](cases/station-split.json) 的可复现结果。在本实验中，各接收端只更新自己的执行器。即使选源不一致，飞机也会按实际拼出的指令继续运动。
 
@@ -36,7 +39,7 @@ python -B assurance/simulation/test_distributed.py --run ../ot-all --full
 
 省略上面所有 `--full` 可仅跑 38 个短场景，共 30,778 帧。完整回归增加四条 138 s 任务，共 **42 例、141,178 帧**，输出约 687 MiB。可重复指定 `--case` 选择自定义文件。复核时使用相同输入集合、工具和可执行文件。
 
-每例写出原始 `scenario.json`、逐帧 `trace.jsonl`、104 列 `summary.csv`、`receipt.json` 和本机诊断 `stderr.txt`。`--verify` 只读复核已有记录，不重启 C 仿真。它解析报文、重建选源和指令、复算运动，并核对程序、脚本和记录的摘要。[通道重放](replay_lanes.py)另外执行可信本地构建的三条通道和机体，精确比较报文字节、未发送通道的输出、原始与替代估计、惯性证据、控制分配和机体状态。它用记录的请求驱动机体，仍需独立核对表决。D306 私有进程协议需配套构建并重新生成记录。回执无签名。请将运行目录、生成的 HTML 和日志放在仓库外。
+每例写出原始 `scenario.json`、逐帧 `trace.jsonl`、104 列 `summary.csv`、`receipt.json` 和本机诊断 `stderr.txt`。`--verify` 只读复核已有记录，不重启 C 仿真。它解析报文、重建选源和指令、复算运动，并核对程序、脚本和记录的摘要。[通道重放](replay_lanes.py)另外执行可信本地构建的三条通道和机体，精确比较报文字节、未发送通道的输出、原始与替代估计、惯性证据、控制分配和机体状态。它用记录的请求驱动机体，仍需独立核对表决。D307 私有进程协议需配套构建并重新生成记录。回执无签名。请将运行目录、生成的 HTML 和日志放在仓库外。
 
 ## 每 5 ms 发生什么
 
@@ -111,6 +114,7 @@ flowchart LR
 | `delay` | `lanes`、`path`、`receiver`、`extra_us` | 增加 1–10,000 µs，总延迟上限 10,200 µs |
 | `lane-drift` / `receiver-drift` | `lanes` 或 `receiver`，加 `ppm` | 速率 ±10,000 ppm，下一帧生效，累积时差限制 ±1 ms |
 | `station-loss` | `stations` | 失效站目标推力归零，实际作动器有滞后 |
+| `station-cap` | `stations`、`thrust_n` | 指定站限推至 1–6999 N 的整数上限，锁存前后均适用。原始请求保留，同站同帧的失效和降额互斥 |
 
 `height_check` → `rate_guard` → `inertial_guard` → `dual_window` 默认关闭。按顺序启用，可比较位置、垂速分歧、惯性增量和增加 1 秒窗口后的效果。每条通道的位置与垂速合计偏差限制为 ±10 m 与 ±1 m/s。斜坡从零开始，`end` 时移除整个误差项。
 

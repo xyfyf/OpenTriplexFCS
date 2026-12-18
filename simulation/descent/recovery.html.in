@@ -1,0 +1,92 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="opentriplex-output" content="local-recovery">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-@CSSHASH@'; script-src 'sha256-@JSHASH@'; connect-src 'none'">
+<title>OpenTriplexFCS · Recovery</title>
+<style>@CSS@</style>
+</head>
+<body>
+<header>
+ <div class="bar">
+  <strong><svg viewBox="0 0 34 30" aria-hidden="true"><path d="M2 25 16 3l15 22M9 25l7-11 8 11M2 25h29"/></svg>OpenTriplexFCS</strong>
+  <a id="jump" href="#matrix"></a>
+  <button id="lang" type="button"></button>
+ </div>
+</header>
+<main>
+ <div class="intro">
+  <div><p id="eyebrow"></p><h1 id="title"></h1></div>
+  <p id="scope"></p>
+ </div>
+ <section id="review" aria-labelledby="choice">
+  <div class="pick">
+   <label id="choice" for="pair"></label>
+   <button type="button" id="back">‹</button>
+   <select id="pair"></select>
+   <button type="button" id="forth">›</button>
+   <output id="position"></output>
+  </div>
+  <p id="question"></p>
+  <div class="ruler">
+   <div class="group">
+    <button type="button" id="prev">−</button>
+    <input type="number" id="frame" step="1">
+    <button type="button" id="next">+</button>
+   </div>
+   <input type="range" id="scrub" step="1">
+   <output id="clock" for="frame scrub"></output>
+   <button type="button" id="zoom"></button>
+  </div>
+  <div id="events"></div>
+  <div class="chartbar">
+   <div class="group"><select id="metric"></select><select id="station"></select></div>
+   <div id="legend"></div>
+  </div>
+  <div class="compare">
+   <article>
+    <div class="titlebar"><span class="letter">A</span><select id="caseA"></select><strong id="outA"></strong></div>
+    <div id="stateA" class="state"></div>
+    <canvas id="plotA" role="img"></canvas>
+    <dl class="signals" id="signalsA"></dl>
+    <div id="channelsA" class="channels"></div>
+    <div id="graphA" class="graph"></div>
+    <div id="statsA" class="stats"></div>
+   </article>
+   <article class="second">
+    <div class="titlebar"><span class="letter">B</span><select id="caseB"></select><strong id="outB"></strong></div>
+    <div id="stateB" class="state"></div>
+    <canvas id="plotB" role="img"></canvas>
+    <dl class="signals" id="signalsB"></dl>
+    <div id="channelsB" class="channels"></div>
+    <div id="graphB" class="graph"></div>
+    <div id="statsB" class="stats"></div>
+   </article>
+  </div>
+  <div id="overlap"></div>
+  <p id="guide"></p>
+  <details><summary id="glossary"></summary><div id="terms"></div></details>
+ </section>
+ <section id="matrix" aria-labelledby="matrixTitle">
+  <div class="line"><h2 id="matrixTitle"></h2><output id="count"></output></div>
+  <div class="filters">
+   <input id="search" type="search" autocomplete="off" maxlength="48">
+   <select id="family"></select><select id="terminal"></select><select id="filter"></select>
+   <button type="button" id="reset"></button>
+  </div>
+  <table><thead id="head"></thead><tbody id="rows"></tbody></table>
+  <div class="paginate">
+   <button type="button" id="prior">‹</button><span id="page"></span><button type="button" id="later">›</button>
+  </div>
+  <p id="note"></p>
+ </section>
+ <footer id="footer"></footer>
+</main>
+<noscript>需要启用本地 JavaScript。 Enable JavaScript for the offline comparison.</noscript>
+<script>@JS@</script>
+</body>
+</html>

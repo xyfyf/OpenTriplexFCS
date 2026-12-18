@@ -113,10 +113,10 @@ def report_rows(data, selected, all_cases):
     return vectors, {row[0]: dict(zip(HEADER, row)) for row in rows}
 
 
-def check_fields(row, values):
+def check_fields(row, values, header=HEADER):
     """Integers and absent values are exact. Check every reported real separately."""
-    require(row.keys() == values.keys() == set(HEADER), "missing review field")
-    for name in HEADER:
+    require(row.keys() == values.keys() == set(header), "missing review field")
+    for name in header:
         cell, value = row[name], values[name]
         if type(value) is float:
             limit = 1e-9 if name.endswith(("_n", "_nm")) else 1e-11
@@ -143,14 +143,15 @@ def crossing(prior, current):
     return (prior[0]+fraction)*.005, down, math.hypot(n, e)
 
 
-def actuator_check(before, after, old, new, failed, tau, latch):
+def actuator_check(before, after, old, new, failed, tau, latch, cap=None):
     """Exact scalar lag with the old request applied up to the optional latch."""
     a = math.exp(-5./tau)
     b = math.exp((latch/1000.-5.)/tau)
     for j in STATIONS:
         expected = a*before[j]
         if not failed & (1 << j):
-            expected += (b-a)*old[j] + (1.-b)*new[j]
+            ceiling = cap["thrust_n"] if cap and cap["stations"] & (1 << j) else 7000.
+            expected += (b-a)*min(old[j], ceiling) + (1.-b)*min(new[j], ceiling)
         # The plant integrates numerically. Retain the reference model's
         # pre-existing one-step thrust tolerance rather than fitting a trace.
         require(abs(expected-after[j]) <= GROUPS["thrust_N"][1], "request to thrust response")
@@ -168,10 +169,13 @@ def packets(wire):
     return result
 
 
-def measure(v, lines):
+def measure(v, lines, observer=None):
     """Stream only audited samples. Retain short event windows and trajectory digests."""
     case = v.case
-    loss, = (e for e in case["events"] if e["kind"] == "station-loss")
+    faults = [e for e in case["events"] if e["kind"] in ("station-loss", "station-cap")]
+    require((len(faults) == 1 and faults[0]["kind"] == "station-loss") or
+            (observer is not None and len(faults) <= 1), "unexpected propulsion event")
+    loss = faults[0] if faults else dict(start=case["frames"]+1, end=0, stations=0)
     onset = loss["start"]
     good = [j for j in STATIONS if not loss["stations"] & (1 << j)]
     result = dict.fromkeys(HEADER, 0)
@@ -202,9 +206,13 @@ def measure(v, lines):
         if state[1] == 3:
             require(previous is not None and state[2:] == previous[2:], "numeric state advanced")
         else:
-            failed = loss["stations"] if onset <= k < loss["end"] else 0
+            active_fault = onset <= k < loss["end"]
+            cap = loss if active_fault and loss["kind"] == "station-cap" else None
+            failed = loss["stations"] if active_fault and not cap else 0
             actuator_check(prior_actual, actual, prior_command, cmd, failed,
-                           case["thrust_tau_ms"], case.get("latch_us", 0))
+                           case["thrust_tau_ms"], case.get("latch_us", 0), cap)
+        if observer is not None:
+            observer(item, previous, prior_command)
         if state[1] == 2:
             result["crossing_s"], result["down_mps"], result["horizontal_mps"] = crossing(previous, state)
         result["limits_frames"] += int(bool(state[2]))
@@ -457,7 +465,7 @@ def compare(results):
             "F01/F02/F03/F05 pre-confirmation control and remaining common bias")
 
 
-def assess(folder, vector, row, tools):
+def assess(folder, vector, row, tools, observer=None):
     # The runner can also leave diagnostic logs. Never open those files.
     source, case, receipt = host.metadata(folder, vector.name)
     require(source == vector.source and receipt["tools_sha256"] == tools, "scenario or tool hashes")
@@ -473,8 +481,11 @@ def assess(folder, vector, row, tools):
     require(sha256(summary).hexdigest() == receipt["summary_sha256"], "summary digest")
     with (folder / "trace.jsonl").open("rb") as stream:
         lines = host.trace_lines(stream, case["expect"]["attempts"], receipt["trace_sha256"])
-        result = measure(vector, lines)
-    check_fields(row, result["values"])
+        result = measure(vector, lines, observer)
+    if observer is None:
+        check_fields(row, result["values"])
+    else:
+        observer.finish(row, result["values"])
     require(all(result["values"][key] == value for key, value in vector.expected.items()),
             "public regression expectation")
     return result, receipt["engine_sha256"]

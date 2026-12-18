@@ -338,15 +338,24 @@ class Observer:
         self.ends = [Witness(i, case.get("gap_policy", "strict"), case.get("descent") == "endpoint")
                      for i in ENDS]
         self.coast = "coast_ms" in case
+        self.rate_backup = case.get("rate_backup", False)
+        require(type(self.rate_backup) is bool and
+                (not self.rate_backup or ("descent" in case and case.get("coast_control") is True)),
+                "rate backup requires coast control")
         self.descent = (DescentCheck(case["descent"], case.get("confirm_frames", 3), self.coast,
                                      case.get("feedback_noise_n", 0),
                                      case.get("evidence_policy") == "windowed",
-                                     case.get("evidence_policy") == "integrated",
-                                     case.get("coast_control", False))
+                                     case.get("evidence_policy") in ("integrated", "sustained", "compensated"),
+                                     case.get("coast_control", False),
+                                     sustained=case.get("evidence_policy") in ("sustained", "compensated"),
+                                     rate_backup=self.rate_backup,
+                                     compensated=case.get("evidence_policy") == "compensated")
                         if "descent" in case else None)
         self.keys = KEYS + (("descent",) if self.descent else ()) + (("coast",) if self.coast else ())
         if case.get("coast_control"):
             self.keys += ("coast_control",)
+        if self.rate_backup:
+            self.keys += ("rate_backup",)
         self.height_check = case.get("height_check", False)
         self.rate_guard = case.get("rate_guard", False)
         self.inertial_guard = case.get("inertial_guard", False)
@@ -367,6 +376,7 @@ class Observer:
         active = [e for e in self.network.events if e["start"] <= k < e["end"]]
         measured = mask(i for i in LANES if item["status"][i] in (0, 2, 3))
         pairs = [] if self.coast else None
+        rate_inputs = [] if self.rate_backup else None
         for i in LANES:
             bit = 1 << i
             shape(nav[i], 2)
@@ -375,6 +385,11 @@ class Observer:
             primary, v, reference, rate = vertical_instruments(k, local, down, speed, *nav[i])
             if self.coast:
                 pairs.append((reference, rate))
+            tracker_valid = not any(e["kind"] == "tracker-drop" for e in local)
+            if self.rate_backup:
+                # Only the post-injection primary speed and device validity
+                # supplement the same two synchronous quantized readings.
+                rate_inputs.append((v, tracker_valid))
             if measured & bit:
                 require(raw[i] == primary, "primary altitude injection mismatch")
             else:
@@ -388,7 +403,7 @@ class Observer:
                      if quality & 8 else quality == accel == 0), "bad local acceleration")
             source = 0
             if self.height_check and item["status"][i] != 5:
-                lost = (reset & bit) or any(e["kind"] == "tracker-drop" for e in local)
+                lost = (reset & bit) or not tracker_valid
                 source = self.checks[i].select(k, lost, measured & bit, self.rate_guard,
                                                raw[i], v, reference, rate, accel if quality & 8 else None)
                 require(quality == self.checks[i].expected, "inertial evidence mismatch")
@@ -398,7 +413,7 @@ class Observer:
                 require((offers[i][2], offers[i][5]) == (want, rate if quality & 4 else v),
                         "packet differs from chosen vertical instruments")
         if self.descent:
-            self.descent.frame(item, offers, reset, self.prior, pairs)
+            self.descent.frame(item, offers, reset, self.prior, pairs, rate_inputs)
         return max((abs(raw[i] - down) for i in LANES if measured & (1 << i)), default=0.), measured
 
     def frame(self, k, item):

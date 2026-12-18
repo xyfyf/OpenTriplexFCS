@@ -147,13 +147,17 @@ def limit_mask(state):
 
 
 def predict(previous, command, failed, substeps=2, *, latch_us=0, previous_command=None,
-            thrust_tau_ms=DEFAULT_THRUST_TAU_MS):
+            thrust_tau_ms=DEFAULT_THRUST_TAU_MS, caps=None):
     """One 5 ms attempt. A delayed update needs the old target, separately
     from the actual actuator positions. None signals a body domain exit."""
     if type(substeps) is not int or substeps < 1:
         raise ValueError("expected a positive integer number of substeps")
     if type(latch_us) is not int or (latch_us != 0 and not 3200 <= latch_us < 5000):
         raise ValueError("invalid command latch time")
+    if caps is not None and (not isinstance(caps, (tuple, list)) or len(caps) != 6 or
+                             any(type(v) is not int or not 1 <= v <= 7000 or
+                                 (v < 7000 and failed & (1 << i)) for i, v in enumerate(caps))):
+        raise ValueError("invalid or conflicting thrust caps")
     if latch_us:
         if previous_command is None or len(previous_command) != 16:
             raise ValueError("missing previous command")
@@ -163,6 +167,10 @@ def predict(previous, command, failed, substeps=2, *, latch_us=0, previous_comma
         segments = ((command, DT),)
     body, start = previous[:13], previous[16:32]
     for target, duration in segments:
+        # Apply this frame's limits even to the prior latch. Never replace
+        # the caller's request or clip the physical state instantaneously.
+        if caps is not None:
+            target = tuple(min(target[i], caps[i]) for i in range(6)) + tuple(target[6:])
         # Restart the analytic actuator solution at the continuous state
         # reached at the latch. The same physical losses apply to both parts.
         actual = start

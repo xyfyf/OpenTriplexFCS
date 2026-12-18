@@ -84,7 +84,8 @@ if __name__ == "__main__":
         wrapper = root/"values11.c"
         wrapper.write_text(WRAPPER, encoding="ascii")
         result = root/("replay.dll" if os.name == "nt" else "replay.so")
-        cc = [str(Path(compiler).resolve())]+([] if opts.cc else ["cc"])
+        # Resolving a gcc symlink to ccache would drop its compiler selection.
+        cc = [str(Path(compiler).absolute())]+([] if opts.cc else ["cc"])
         subprocess.run([*cc, "-std=c11", "-O2", "-fno-fast-math", "-ffp-contract=off", "-shared", "-fPIC",
                         "-I"+str(ROOT/"runtime/src"), str(wrapper), "-lm", "-o", str(result)],
                        cwd=root, check=True, timeout=90)

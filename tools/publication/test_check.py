@@ -98,10 +98,16 @@ class RuleTests(unittest.TestCase):
                  "lane0_confirm_frame,peak_request_step_n,clipped_station_frames")
         self.assertIn((1, "descent-comparison"), list(check.inspect("matrix.dat", title.encode())))
         self.assertIn((0, "run-output"), list(check.inspect("run/descent.csv", b"")))
+        self.assertIn((0, "run-output"), list(check.inspect("output/recovery.csv", b"")))
+        report = (",".join(sorted(check.RECOVERY)) + "\n").encode()
+        self.assertIn((1, "recovery-comparison"), list(check.inspect("renamed.dat", report)))
         large = dict(records=[0]*60000, source_sha256={}, elf_sha256="1"*64,
                      layer="synthetic-instruction", schema="opentriplex-receiver-instructions-1")
-        self.assertIn((1, "simulation-receipt"),
-                      list(check.inspect("cpu.dat", json.dumps(large).encode())))
+        for unit in ("receiver", "loss", "rate"):
+            large["schema"] = f"opentriplex-{unit}-instructions-1"
+            with self.subTest(unit=unit):
+                self.assertIn((1, "simulation-receipt"),
+                              list(check.inspect("cpu.dat", json.dumps(large).encode())))
 
     def test_rendered_html_but_not_source_templates(self):
         head = '<!doctype html>\n<html><head><title>OpenTriplexFCS</title>'
@@ -114,6 +120,9 @@ class RuleTests(unittest.TestCase):
         compare = lab.replace(b"local-lab", b"local-comparison")
         timing = lab.replace(b"local-lab", b"local-timing")
         descent = lab.replace(b"local-lab", b"local-descent")
+        recovery = lab.replace(b"local-lab", b"local-recovery")
+        self.assertEqual(list(check.inspect("recovery.html.in", recovery + b"@JS@")), [])
+        self.assertIn((1, "local-recovery"), list(check.inspect("renamed", recovery)))
         self.assertEqual(list(check.inspect("review.html.in", descent)), [])
         self.assertIn((1, "local-descent"), list(check.inspect(
             "renamed", descent + b"const [lead, pairs, cases, samples] = [100,[],[],{}];")))

@@ -16,6 +16,7 @@ enum { D13_CHECK_HEIGHT = 8, D13_NO_TRACKER = 16, D13_FEED_FORWARD = 32 };
 enum { D13_RATE_GUARD = 64, D13_RATE_FRAMES = 20 };
 enum { D13_INERTIAL_GUARD = 128, D13_DUAL_WINDOW = 256 };
 enum { D13_SPAN = 20, D13_LONG_SPAN = 200 };
+enum { D13_RATE_WINDOW = 40, D13_RATE_LIMIT = 1600 };
 enum { D13_PRIMARY_STEP = 1, D13_DOPPLER_STEP = 2,
        D13_PAIR_USED = 4, D13_ACCEL_VALID = 8 };
 enum { D13_PRIMARY, D13_REFERENCE, D13_UNAVAILABLE };
@@ -34,6 +35,24 @@ typedef struct {
     bool pair, veto, renewal_required, positive;
 } D13History;
 
+/* Experimental backup for a simultaneous step on both vertical rates.
+ * A continuous IMU history starts at the synthetic stationary origin. */
+typedef struct {
+    unsigned tick;
+    bool valid, trusted;
+    double primary, doppler, down, accel;
+} D13RateSample;
+
+typedef struct {
+    D13RateSample last;
+    unsigned clean, age;
+    double velocity, down, correction, initial_error, output;
+    double residual[D13_RATE_WINDOW];
+    bool ready, refusal, recovered, anchored;
+    double integrated, last_accel;
+    unsigned last_tick;
+} D13RateBackup;
+
 /* Independent lane memory. No remote decision or fault-injection fields.
  * Record evidence only for a completed publication. */
 typedef struct {
@@ -50,14 +69,14 @@ typedef struct {
 } D13Coast;
 
 typedef struct {
-    double reading[2], sent[2], rate, moment, accel, error;
+    double reading[2], sent[2], total, rate, moment, accel, error;
     bool fresh, low_speed;
 } D13Interval;
 
 typedef struct {
     D13Interval points[D13_EXTRA + 2];
     unsigned cursor, count;
-    bool enabled;
+    bool enabled, sustained, compensated;
 } D13Integral;
 
 typedef struct {
@@ -67,7 +86,8 @@ typedef struct {
     D13Integral integral;
     double published[F11_STATIONS], older[2], measured[2];
     double rate, moment, error_sum;
-    bool windowed;
+    bool windowed, use_rate;
+    double local_rate;
 } D13Descent;
 
 typedef struct {
@@ -79,6 +99,8 @@ typedef struct {
     unsigned index, next, ticks, height_source, limited, quality;
     double primary_down, accel;
     D13History history;
+    D13RateBackup backup;
+    bool rate_enabled;
     unsigned policy, noise_n;
     D13Descent descent;
     double path, support, local_n, climb_accel;
@@ -116,6 +138,7 @@ typedef struct {
 } D13Decision;
 
 bool d13_start(D13Lane *lane, unsigned index, uint32_t generation, unsigned first);
+void d13_rate_backup(D13RateBackup *state, D13RateSample current);
 void d13_coast(D13Coast *state, bool fresh, bool paired, const V11Pair *pair, double accel);
 void d13_observe_loss(D13Descent *state, unsigned policy, const F11Sense *sense,
                       bool accel_valid, double accel);

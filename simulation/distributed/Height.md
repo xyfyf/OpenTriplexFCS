@@ -77,4 +77,17 @@ python3 -B simulation/distributed/replay_lanes.py --build ../triplex-height/buil
 python3 -B assurance/simulation/distributed.py --run ../triplex-height/records
 ```
 
-These commands target the default lab. Add `--full` to each for a full run. The first uses [Python recomputation](audit.py) to check timing, packets, decisions and motion without launching C processes. The second [reruns the local engine](replay_lanes.py) to check silent lanes, pre-substitution filter outputs and transmitted packets. Use a trusted copy of the original build. The third [checks across scenarios](../../assurance/simulation/distributed.py) that the counterexamples above remain reproducible. Engine replay shares the original implementation. Checksums cannot authenticate the source. Older private process protocols are incompatible with D306. Build the engine and regenerate the records from the same revision.
+These commands target the default lab. Add `--full` to each for a full run. The first uses [Python recomputation](audit.py) to check timing, packets, decisions and motion without launching C processes. The second [reruns the local engine](replay_lanes.py) to check silent lanes, pre-substitution filter outputs and transmitted packets. Use a trusted copy of the original build. The third [checks across scenarios](../../assurance/simulation/distributed.py) that the counterexamples above remain reproducible. Engine replay shares the original implementation. Checksums cannot authenticate the source. Older private process protocols are incompatible with D307. Build the engine and regenerate the records from the same revision.
+
+## Check the backup for simultaneous vertical rate steps
+
+The [frame comparison](rate_grid.py) builds and loads the [C implementation](rate_backup.c) in a temporary directory and feeds the same samples to the [Python implementation](rate_check.py). Use trusted source and a trusted local compiler. Run from the repository root.
+
+```sh
+python3 -B simulation/distributed/rate_grid.py --cc gcc
+python3 -B simulation/distributed/rate_grid.py --cc clang --full
+```
+
+For Zig, replace `--cc gcc` with `--zig zig`. Seed 307041 drives 128 trials of 256 frames by default. `--full` runs 4096 trials, or 1,048,576 samples. Sixteen input families cover shared steps, single-source errors, quantization, drift, missing samples, restarts and changes close to the thresholds. Even the short run exercises the 0.205 m/s step threshold exactly and at adjacent floating-point values on both rates. Failures report the trial, family and tick.
+
+Every tick must agree exactly on the cold anchor, clean count, backup age, readiness, refusal and recovery. Both velocities must be finite. Live results must agree within 1e-11 m/s absolute error. Inactive values must be exactly zero. Math libraries can produce slightly different inputs across hosts, so the check compares both computations at each tick. The [C boundary test](test_rate_backup.c) exercises the 1600-interval limit beyond these short trials. The generator sets the trust flag directly. The [closed-loop recovery study](../descent/Recovery.md) separately checks whether the controller used a ready backup and how the plant responded.

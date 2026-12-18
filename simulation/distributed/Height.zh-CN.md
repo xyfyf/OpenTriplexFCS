@@ -77,4 +77,17 @@ python3 -B simulation/distributed/replay_lanes.py --build ../triplex-height/buil
 python3 -B assurance/simulation/distributed.py --run ../triplex-height/records
 ```
 
-三个命令对默认实验室有效。完整运行请给每条命令都加 `--full`。第一条用 [Python 复算](audit.py)核对校时、报文、判决和轨迹，不启动 C 进程。第二条[重新执行本地引擎](replay_lanes.py)，检查未发送通道的原始估计、替代前的滤波状态和实际报文，必须使用可信的原构建。第三条[跨场景检查](../../assurance/simulation/distributed.py)验证上述反例仍能复现。引擎重放共享同一实现，校验和也不能认证来源。旧构建的私有进程协议与 D306 不兼容，请从同一版本重新构建和生成记录。
+三个命令对默认实验室有效。完整运行请给每条命令都加 `--full`。第一条用 [Python 复算](audit.py)核对校时、报文、判决和轨迹，不启动 C 进程。第二条[重新执行本地引擎](replay_lanes.py)，检查未发送通道的原始估计、替代前的滤波状态和实际报文，必须使用可信的原构建。第三条[跨场景检查](../../assurance/simulation/distributed.py)验证上述反例仍能复现。引擎重放共享同一实现，校验和也不能认证来源。旧构建的私有进程协议与 D307 不兼容，请从同一版本重新构建和生成记录。
+
+## 单独核对两路垂速同时突变时的备份算法
+
+[逐帧对照工具](rate_grid.py)用指定的本机编译器在临时目录编译并加载 [C 实现](rate_backup.c)，将同一组输入也交给 [Python 实现](rate_check.py)。使用可信的源码和编译器。命令在仓库根目录运行。
+
+```sh
+python3 -B simulation/distributed/rate_grid.py --cc gcc
+python3 -B simulation/distributed/rate_grid.py --cc clang --full
+```
+
+使用 Zig 时，将 `--cc gcc` 换成 `--zig zig`。种子为 307041，默认 128 组，每组 256 帧。`--full` 运行 4096 组，共 1,048,576 个样本。16 类输入覆盖主辅同时突变、单源错误、量化、漂移、漏读、重启和阈值附近的变化。短测试也固定覆盖两路突变量各自恰好等于 0.205 m/s 及其相邻浮点数的情形。报错会给出组号、输入类别和帧号。
+
+每帧严格核对初始积分基准是否有效、可信样本数、备份持续时间、就绪、拒绝和恢复标记。两项速度结果必须有限，有效时绝对误差不超过 1e-11 m/s，无效时严格为零。不同平台的数学库可能使个别输入略有差异，因此依据每帧的两种计算结果判定。单次短序列无法覆盖 1600 个区间的上限，另见 [C 边界测试](test_rate_backup.c)。测试直接指定可信标记。备份就绪不代表已被飞控采用，[整机恢复场景](../descent/Recovery.zh-CN.md)单独核对实际采用情况和机体响应。

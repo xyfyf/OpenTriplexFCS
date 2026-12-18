@@ -1,6 +1,6 @@
 # 失去推进站后，飞行器如何下降？
 
-[English](README.md) · [仿真指南](../README.zh-CN.md) · [试验矩阵](conditions.csv) · [独立安全复核](../../assurance/simulation/Descent.zh-CN.md)
+[English](README.md) · [仿真指南](../README.zh-CN.md) · [试验矩阵](conditions.csv) · [短时失推、降额与垂速备份](Recovery.zh-CN.md) · [独立安全复核](../../assurance/simulation/Descent.zh-CN.md)
 
 **仅隔离故障站，这次下降反而更快。** 合成爬升开始 5 秒后，0 号站失推。分配时去掉该站，峰值滚转减小，穿越参考面时的下沉速度却从 2.53 增至 3.58 m/s。另一种主动下降策略把速度降到 1.10 m/s，仍有 405 帧分配残差超限。速度降低不能证明安全着陆。
 

@@ -47,9 +47,10 @@ def source(folder):
     hashes["receipt.json"] = hashlib.sha256(raw).hexdigest()
     for field, name in (("scenario", "scenario.json"), ("trace", "trace.jsonl"), ("summary", "summary.csv")):
         check(receipt[field + "_sha256"] == hashes[name], "distributed file digest mismatch")
-    for name in ("audit.py", "ballot.py", "profile13.py", "descent_check.py", "simulation/records.py"):
+    for name in ("audit.py", "ballot.py", "profile13.py", "descent_check.py", "rate_check.py",
+                 "simulation/records.py"):
         local = SIM / "records.py" if name == "simulation/records.py" else SIM / "distributed" / name
-        check(receipt["tools_sha256"][name] == file_hash(local), "distributed verifier digest mismatch")
+        check(receipt["tools_sha256"].get(name) == file_hash(local), "distributed verifier digest mismatch")
     return before, case, receipt, hashes
 
 

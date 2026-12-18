@@ -5,7 +5,7 @@ All frame counts include the terminal attempt, even NUMERIC. A thrust step
 compares successive samples, with no invented frame before frame 0. For a
 sender, compare its active publication to its last publication in the same
 boot, retaining the anchor across gaps. Holds retain a station's last source.
-The healthy set excludes every station lost anywhere in the scenario.
+The healthy set excludes every station lost or capped anywhere in the scenario.
 Diagnostic activations, wrong-station counts and coast substitutions are
 observable only on transmitted proposals. Continued activation after a
 temporary loss clears is not counted as diagnosis of a different station.
@@ -59,7 +59,7 @@ def healthy_mask(case):
     """Constant evaluation mask, including temporary and future losses."""
     mask = 63
     for event in case["events"]:
-        if event["kind"] == "station-loss":
+        if event["kind"] in ("station-loss", "station-cap"):
             lost = event["stations"]
             require(type(lost) is int and 1 <= lost <= 63, "bad station mask")
             mask &= ~lost
@@ -233,7 +233,7 @@ def _csv(stream):
     return next(csv.reader([_line(stream).decode("ascii")], strict=True))
 
 
-def _measure(trace, summary, case):
+def _measure(trace, summary, case, observe=None):
     attempts = case["expect"]["attempts"]
     terminal = STATUS[case["expect"]["status"]]
     mode = case.get("descent")
@@ -258,6 +258,8 @@ def _measure(trace, summary, case):
         _motion(stats, item, row, prior, code)
         offers = _proposals(stats, item, row, case, lanes, healthy)
         _receivers(stats, item, row, offers, request, winners)
+        if observe is not None:
+            observe(item, row, prior, request)
         _step(stats, STEPS[1], request, item["command"], healthy)
         _step(stats, STEPS[2], request, item["command"], STATIONS)
         if prior is not None and code != 3:
@@ -270,7 +272,7 @@ def _measure(trace, summary, case):
     return stats
 
 
-def measure(folder, case):
+def measure(folder, case, observe=None):
     """Read verified trace.jsonl and summary.csv. Return only FIELDS, never local paths."""
     try:
         folder = Path(folder)
@@ -278,7 +280,7 @@ def measure(folder, case):
         require(all((folder / name).lstat().st_nlink == 1 for name in FILES),
                 "linked metric input")
         with (folder / FILES[0]).open("rb") as trace, (folder / FILES[1]).open("rb") as summary:
-            result = _measure(trace, summary, case)
+            result = _measure(trace, summary, case, observe)
         require(before == records.validate_case(folder, FILES), "metric input changed")
         return result
     except (OSError, ValueError, TypeError, IndexError, KeyError, ArithmeticError, csv.Error,

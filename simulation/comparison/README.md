@@ -42,6 +42,7 @@ After the independent audits, each case with `descent` gets a second bounded pas
 - In all three `descent` slots, publication must agree, including each `null`. For each publication the candidate mask, consecutive count, active mask and acceleration-valid bit must be identical integers.
 - With `coast_ms`, the reader checks all three `coast` slots on every frame, including unpublished samples. Validity, age and the substitution bit must be identical integers. Invalid estimates still have their reported zeros checked.
 - With `coast_control` enabled, each lane must agree on whether the ordinary controller used a temporary down position. The reader compares every non-null pair. The separate `coast` substitution bit describes the one-time descent reference at confirmation. The ordinary controller's override must be null on that frame and while active.
+- The [recovery study](../descent/Recovery.md) checks all seven integer states of `rate_backup` exactly, then compares both rates by frame and lane. `rate_backup_frames` counts frames carrying the field. `rate_backup_uses` counts published lane samples using it.
 - All 16 entries of `command` are checked after endpoint voting, holds and any limiting. These are effector requests. The yaw check uses the direct difference of `plant[38]` in radians without angle wrapping.
 
 | Extra fields in `descent.max_abs` | Inclusive absolute limit |
@@ -49,6 +50,7 @@ After the independent audits, each case with `descent` gets a second bounded pas
 | `accel_mps2`, `abs_accel_residual_mps2` | 1e-11 m/s² |
 | `predicted_roll_rate_change_radps`, `observed_roll_rate_change_radps` | 1e-12 rad/s |
 | `reference_mps`, `coast_velocity_mps` | 1e-11 m/s |
+| `integrated_mps`, `backup_mps` | 1e-11 m/s |
 | `coast_down_m`, `coast_control_down_m` | 1e-10 m |
 | `command_thrust_n` (six stations) | 1e-8 N |
 | `command_tilt_rad` (six stations), `command_surface_rad` (four surfaces), `yaw_rad` | 1e-12 rad |

@@ -131,13 +131,19 @@ class ReceiverTests(unittest.TestCase):
             trace.write_bytes(b"{}\n")
             summary.write_bytes(b"frame\n0\n")
             hashes = {n: file_hash(SIM / "distributed" / n)
-                      for n in ("audit.py", "ballot.py", "profile13.py", "descent_check.py")}
+                      for n in ("audit.py", "ballot.py", "profile13.py", "descent_check.py", "rate_check.py")}
             hashes["simulation/records.py"] = file_hash(SIM / "records.py")
             report = dict(schema=RECEIPT, id="sample", layer="host-process-sil", passed=True,
                           scenario_sha256=file_hash(scenario), trace_sha256=file_hash(trace),
                           summary_sha256=file_hash(summary), engine_sha256="0" * 64, tools_sha256=hashes)
             (root / "receipt.json").write_text(json.dumps(report), encoding="ascii")
             self.assertEqual(source(root)[1]["id"], "sample")
+            rate_hash = hashes.pop("rate_check.py")
+            (root / "receipt.json").write_text(json.dumps(report), encoding="ascii")
+            with self.assertRaisesRegex(TraceError, "verifier digest mismatch"):
+                source(root)
+            hashes["rate_check.py"] = rate_hash
+            (root / "receipt.json").write_text(json.dumps(report), encoding="ascii")
             for path in (trace, summary, scenario):
                 initial = path.read_bytes()
                 path.write_bytes(initial + b" ")

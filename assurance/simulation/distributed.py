@@ -21,7 +21,7 @@ try:
     from records import validate_run
 finally:
     sys.path.pop(0)
-TOOLS = ("profile13.py", "execute.py", "ballot.py", "descent_check.py", "audit.py", "run.py",
+TOOLS = ("profile13.py", "execute.py", "ballot.py", "descent_check.py", "rate_check.py", "audit.py", "run.py",
          "reference/check.py", "reference/dynamics.py", "simulation/records.py")
 MISSIONS = {"conversion", "conversion-feedforward", "conversion-monitor", "conversion-latched"}
 LATCHED = {"latch-edge", "latch-miss", "latch-recover", "latch-reboot", "latch-common"}

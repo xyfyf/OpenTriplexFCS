@@ -31,6 +31,12 @@ jobs:
           cmake --build "$RUNNER_TEMP/trace-host" --target triplex_node --parallel 3
           python3 -B simulation/descent/run.py --build "$RUNNER_TEMP/trace-host" --id endpoint-reset --out "$RUNNER_TEMP/input"
           python3 -B simulation/peripheral/receiver.py --zig "$zig" --trace "$RUNNER_TEMP/input/runs/endpoint-reset" --out "$RUNNER_TEMP/receiver"
+          python3 -B simulation/peripheral/loss.py --zig "$zig" --trace "$RUNNER_TEMP/input/runs/endpoint-reset" --out "$RUNNER_TEMP/loss"
+          python3 -B simulation/descent/recovery.py --build "$RUNNER_TEMP/trace-host" --id common-rate --id cap-asymmetric-comp --id late-detection-comp --out "$RUNNER_TEMP/shared"
+          for name in cap-asymmetric-comp late-detection-comp; do
+            python3 -B simulation/peripheral/loss.py --zig "$zig" --trace "$RUNNER_TEMP/shared/runs/$name" --out "$RUNNER_TEMP/$name"
+          done
+          python3 -B simulation/peripheral/rate.py --zig "$zig" --trace "$RUNNER_TEMP/shared/runs/common-rate" --out "$RUNNER_TEMP/rate"
           test -z "$(git status --porcelain)"
   circuits:
     name: Digital supervision and passive circuit checks
@@ -83,6 +89,7 @@ jobs:
           python3 -B hardware/analysis/levels.py
           python3 -B hardware/analysis/network.py
           python3 -B tools/transition12.py
+          python3 -B tools/test_transition12.py
           python3 -B tools/flow12.py
           python3 -B tools/bench12/replay.py
           python3 -B tools/source_count.py --all
@@ -104,7 +111,10 @@ jobs:
           python3 -B simulation/peripheral/test_model.py
           python3 -B simulation/peripheral/test_irq.py
           python3 -B simulation/peripheral/test_receiver.py
+          python3 -B simulation/peripheral/test_loss.py
+          python3 -B simulation/peripheral/test_rate.py
           python3 -B simulation/distributed/test_descent_check.py
+          python3 -B simulation/distributed/test_rate_check.py
           python3 -B -m unittest discover -s simulation/descent -v
           python3 -B simulation/authority/run.py --out "$RUNNER_TEMP/reserve"
           python3 -B simulation/authority/authority_check.py "$RUNNER_TEMP/reserve"
@@ -146,7 +156,34 @@ jobs:
           python3 -B simulation/descent/run.py --build "$RUNNER_TEMP/build-gcc" --verify "$s" --replay --view "$RUNNER_TEMP/descent.html"
           python3 -B assurance/simulation/descent.py --study "$s"
           python3 -B assurance/simulation/test_descent.py --study "$s"
+          python3 -I -B -S assurance/simulation/test_stops.py --study "$s"
           test -s "$RUNNER_TEMP/descent.html"
+          test -z "$(git status --porcelain)"
+  recovery:
+    name: Transient loss, derating and common-source errors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Reproduce the 62 comparisons on two independent builds
+        run: |
+          for compiler in gcc clang; do
+            b="$RUNNER_TEMP/build-$compiler"
+            cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$compiler"
+            cmake --build "$b" --target triplex_node --parallel 3
+            python3 -B simulation/descent/recovery.py --build "$b" --out "$RUNNER_TEMP/$compiler"
+          done
+          python3 -I -B -S simulation/comparison/compare.py "$RUNNER_TEMP/gcc/runs" "$RUNNER_TEMP/clang/runs"
+      - name: Recompute the 94 fields and compare identical receiver observations
+        run: |
+          s="$RUNNER_TEMP/gcc"
+          python3 -B simulation/descent/recovery.py --build "$RUNNER_TEMP/build-gcc" --verify "$s" --replay --view "$RUNNER_TEMP/recovery.html"
+          python3 -I -B -S assurance/simulation/test_recovery.py --study "$s"
+          python3 -I -B -S assurance/simulation/test_prefix.py --study "$s"
+          python3 -I -B -S assurance/simulation/test_stops.py --study "$s"
+          test -s "$RUNNER_TEMP/recovery.html"
           test -z "$(git status --porcelain)"
   host:
     name: ${{ matrix.cc }} / ${{ matrix.mode }}
@@ -171,6 +208,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Compare vertical rate decisions against the Python model
+        if: matrix.mode == 'Release'
+        run: python3 -B simulation/distributed/rate_grid.py --cc "$CC" --full
       - name: Build C11 simulations with assertions
         run: |
           config=Release
@@ -196,6 +236,8 @@ jobs:
           if [ "$MODE" = Release ] && [ "$CC" = gcc ]; then flags+=(--full); fi
           python3 -B simulation/distributed/test_distributed.py --build "$b"
           python3 -B simulation/distributed/test_replay_lanes.py --build "$b"
+          python3 -B simulation/distributed/test_station_cap.py --build "$b"
+          python3 -B simulation/distributed/test_sustained.py --build "$b"
           python3 -B simulation/lab.py --build "$b" --out "$s" "${flags[@]}"
           python3 -B assurance/simulation/test_distributed.py --run "$s/records" "${flags[@]}"
           python3 -B simulation/feedback/run.py --run "$s/records"
@@ -224,6 +266,18 @@ jobs:
         run: |
           b="$RUNNER_TEMP/host"
           python3 -B runtime/avionics/run.py --cc "$CC" --build "$b"
+          if [ "$CC" = gcc ] && [ "$MODE" = Release ]; then
+            # Model a compiler cache that selects its driver from argv[0].
+            mkdir "$RUNNER_TEMP/alias"
+            cat > "$RUNNER_TEMP/alias/driver" <<'EOF'
+          #!/bin/sh
+          test "${0##*/}" = "host-cc" || exit 64
+          exec "$CC" "$@"
+          EOF
+            chmod +x "$RUNNER_TEMP/alias/driver"
+            ln -s driver "$RUNNER_TEMP/alias/host-cc"
+            python3 -B runtime/avionics/run.py --cc "$RUNNER_TEMP/alias/host-cc" --contract-only
+          fi
           python3 -B runtime/avionics/capture11.py "$b" --out "$RUNNER_TEMP/receipts"
           python3 -B runtime/avionics/paired11.py "$b" --out "$RUNNER_TEMP/paired.csv"
           python3 -B tools/windows11.py "$b" --jobs 2

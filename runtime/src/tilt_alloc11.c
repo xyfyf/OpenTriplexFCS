@@ -28,7 +28,7 @@ static bool solve_free(double b[4][N],const double d[4],const int fixed[N],
     for(unsigned i=0;i<n;i++){
         for(unsigned r=i+1;r<4+n;r++){
             if(a[r][i]==0.)continue;
-            double h=rm11_hypot(a[i][i],a[r][i]);
+            double h=rm11_rotation_norm(a[i][i],a[r][i]);
             if(!(h>0.)||!isfinite(h))return false;
             double c=a[i][i]/h,s=a[r][i]/h;
             a[i][i]=h;

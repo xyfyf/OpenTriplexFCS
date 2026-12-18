@@ -1,9 +1,25 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Optional host replay arithmetic. No general-purpose libm or target use. */
+ * Fixed QR norm for the bounded allocator inputs, plus optional host
+ * replay arithmetic. The trigonometric routines are host experiments. */
 #ifndef REPLAY_MATH11_H
 #define REPLAY_MATH11_H
 #include <math.h>
 #include <float.h>
+
+/* The last rotations of an underdetermined allocation can amplify the
+ * difference between two platform implementations of hypot. Use a single
+ * sequence here, including ordinary SIL builds. Scaling avoids squaring
+ * large entries. The caller checks the result before using it as a divisor. */
+static inline double rm11_rotation_norm(double a,double b)
+{
+    if(!isfinite(a)||!isfinite(b))return NAN;
+    double x=fabs(a),y=fabs(b);
+    double hi=x>y?x:y,lo=x>y?y:x;
+    if(hi==0.)return 0.;
+    double r=lo/hi;
+    return hi*sqrt(1.+r*r);
+}
+
 #if defined(OTF11_REPLAY_MATH)
 #if defined(P11_EXTERNAL)
 #error OTF11_REPLAY_HOST_ONLY
@@ -14,15 +30,7 @@
 _Static_assert(FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 &&
                FLT_EVAL_METHOD == 0, "replay requires direct binary64 evaluation");
 
-static inline double rm11_hypot(double a,double b)
-{
-    if(!isfinite(a)||!isfinite(b))return NAN;
-    double x=fabs(a),y=fabs(b);
-    double hi=x>y?x:y,lo=x>y?y:x;
-    if(hi==0.)return 0.;
-    double r=lo/hi;
-    return hi*sqrt(1.+r*r);
-}
+#define rm11_hypot rm11_rotation_norm
 
 /* The SIL inputs to sin/cos are bounded orientations and one gust cycle.
  * Reduce to [-pi/4,pi/4] in two terms. The integer is deliberately bounded.

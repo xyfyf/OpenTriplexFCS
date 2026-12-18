@@ -16,11 +16,12 @@ LANE = struct.Struct("=4I12d272s272s")
 EVIDENCE = struct.Struct("=4I5d")
 COAST = struct.Struct("=3I2d")
 LOCAL = struct.Struct("=Id")
+RATE = struct.Struct("=7I2d")
 END = struct.Struct("=13I2d")
-ACT = struct.Struct("=2I16d")
+ACT = struct.Struct("=2I6I16d")
 SAMPLE = struct.Struct("=2I4d")
 NODES = ("lane", "end", "plant")
-ABI = 0xD3060000
+ABI = 0xD3070000
 
 
 class Worker:
@@ -139,6 +140,7 @@ def simulate(binary, case):
             diagnostics = [None] * 3
             coast = [(0, 0, 0, 0., 0.)] * 3
             local = [None] * 3
+            backups = [(0, 0, 0, 0, 0, 0, 0, 0., 0.)] * 3
             for i in LANES:
                 if stim["paused"] & (1 << i):
                     statuses.append(5)
@@ -162,6 +164,8 @@ def simulate(binary, case):
                             require(used in (0, 1) and (used or value == 0.), "invalid local bound")
                             if used:
                                 local[i] = value
+                        if case.get("rate_backup"):
+                            backups[i] = RATE.unpack(starts[i].read(RATE))
                     inertial.append([quality, accel])
                     allocation.append([limited, *effort] if code == 0 else None)
                     statuses.append(code)
@@ -178,13 +182,14 @@ def simulate(binary, case):
             # No check of remote ballots can suppress or replace a slice.
             command = [r[-2] for r in replies[:6]] + [r[-1] for r in replies[:6]]
             command.extend(r[-2] for r in replies[6:])
-            plant.send(ACT.pack(k, stim["failed"], *command))
+            plant.send(ACT.pack(k, stim["failed"], *stim["caps"], *command))
             state = plant.read(PLANT)
             result = PLANT.unpack(state)
             yield {"frame": k, "status": statuses,
                    **({"descent": diagnostics} if "descent" in case else {}),
                    **({"coast": coast} if "coast_ms" in case else {}),
                    **({"coast_control": local} if case.get("coast_control") else {}),
+                   **({"rate_backup": backups} if case.get("rate_backup") else {}),
                    "height_source": sources, "primary_down": raw, "nav_down": filters,
                    "wire": [base64.b64encode(b"".join(pair)).decode("ascii") for pair in sent],
                    "allocation": allocation, "inertial": inertial,

@@ -79,3 +79,16 @@ python3 -B tools/transition12.py ../derived --binary "$b/triplex_tilt"
 [Category precedence and thresholds](../v011/Review.md) are unchanged. Compatibility is not transitive. After correcting selection for two compatible pairs and quaternion scaling, 422 summary fields in 38 cases changed under the same GCC toolchain. Categories were unchanged. `loss-mass-166` with `loss4 --mass 2100 --onset 65 --summary` remains `STOP / QUORUM`. It stopped at 25,879 commits instead of 25,896, 85 ms earlier. Reduced votes dropped from 62 to 45.
 
 The [difference table](data/control-changes.csv) also separates 35 differences between the archived host and pre-change GCC from eight plotted values in one `adc-raw` sample. The [migration check](../../tools/transition12.py) rebuilds the reference in a temporary directory, verifies hashes and calls the original comparator. [Historical data](../v011/data) and the [old replay](../v011/Review.html) retain the previous results. Category frequencies have no fleet interpretation.
+
+### Why two plotted values changed
+
+The [allocator](../../runtime/src/tilt_alloc11.c) uses QR rotations to solve for the remaining degrees of freedom. As of D307, ordinary host builds also follow a fixed order when computing the rotation norm. With `h` the larger absolute value and `l` the smaller, evaluate `h × sqrt(1 + (l / h)²)` for `h > 0` and return zero for two zeros. This reduces the sensitivity of the last rotations to host math libraries. Ordinary builds still use the platform trigonometric functions.
+
+The [separate difference table](data/qr-changes.csv) records 40 continuous fields in 19 of 1,939 cases and two plotted values for `rating-actual`. Discrete decisions, stop causes and committed frame counts were unchanged. The host output below has more decimal places than the plot.
+
+| Frame | Measurement | Previous system `hypot` | Fixed evaluation order |
+|---:|---|---:|---:|
+| 23,500 | Cross-track error `cross_m` | −0.0000950 | −0.0000949 |
+| 26,800 | North position `north_m` | 3224.004185 | 3224.004186 |
+
+Both differences cross a five-decimal rounding boundary. Plots still require a byte match. The migration check rebuilds the previous reference against its original hashes before checking the change table, old values, case, frame, field and updated hashes. To check a separate run of the previous version use `python3 -B tools/transition12.py ../previous-derived --legacy-qr`. Keep the versions separate. [Mutation tests](../../tools/test_transition12.py) cover edits to frame numbers and discrete fields, swapped versions and changes hidden by rounding. Printed precision provides no physical error bound.

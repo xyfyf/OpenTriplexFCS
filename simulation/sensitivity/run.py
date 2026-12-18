@@ -67,7 +67,7 @@ REPORT_LIMIT = 131072
 
 
 def cases(full, timing=False):
-    require((SCHEMA, ABI, PERIOD) == ("opentriplex-distributed-1", 0xD3060000, 5000),
+    require((SCHEMA, ABI, PERIOD) == ("opentriplex-distributed-1", 0xD3070000, 5000),
             "unsupported distributed scenario, worker ABI or period")
     result = {}
     for start, baseline, feedforward in ENDPOINTS:

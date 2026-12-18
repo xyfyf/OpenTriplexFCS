@@ -69,7 +69,7 @@ class SummaryHash:
 
 def tools():
     paths = {name: DISTRIBUTED / name for name in
-             ("audit.py", "ballot.py", "descent_check.py", "profile13.py", "execute.py", "run.py")}
+             ("audit.py", "ballot.py", "descent_check.py", "rate_check.py", "profile13.py", "execute.py", "run.py")}
     paths.update({"reference/check.py": SIM / "reference/check.py",
                   "reference/dynamics.py": SIM / "reference/dynamics.py",
                   "simulation/records.py": SIM / "records.py"})
@@ -124,6 +124,8 @@ def read_case(root, name, hashes):
                 json.dumps(computed, sort_keys=True, allow_nan=False), "receipt differs from replay")
     require(reference["compared"] == len(samples) == findings["attempts"] and
             reference["status"] == findings["status"], "incomplete motion check")
+    require(all(e["kind"] != "station-cap" for e in case["events"]),
+            "derating is outside this binary-loss diagnostic")
     losses = tuple(e for e in case["events"] if e["kind"] == "station-loss")
     require(records.validate_case(folder) == before, "record changed during analysis")
     return engine, Trace(commands, tuple(samples), tuple(winners), tuple(applied), losses)

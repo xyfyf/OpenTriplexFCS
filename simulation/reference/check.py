@@ -93,9 +93,23 @@ def failure_mask(events, frame):
     return result
 
 
+def thrust_caps(events, frame):
+    """Reconstruct current physical ceilings independently of Stimulus."""
+    if not events:
+        return None
+    limits = [7000] * 6
+    for event in events:
+        if event["start"] <= frame < event["end"]:
+            for station in range(6):
+                if event["stations"] >> station & 1:
+                    limits[station] = event["thrust_n"]
+    return tuple(limits)
+
+
 def verify(case, stream):
     """Process an ordered binary NDJSON stream with constant storage."""
     station_losses = [e for e in case["events"] if e["kind"] == "station-loss"]
+    deratings = [e for e in case["events"] if e["kind"] == "station-cap"]
     peaks = {mode: {name: {"max_abs": 0., "frame": None, "component": None}
                     for name in GROUPS} for mode in ("single", "window")}
     by_age = {}
@@ -113,13 +127,14 @@ def verify(case, stream):
             row = json.loads(line.decode("utf-8"), object_pairs_hook=unique)
             command, actual, status, bits = parse(row, frame)
             failed = failure_mask(station_losses, frame)
+            caps = thrust_caps(deratings, frame)
             # Reset the rolling state at window boundaries, never the request
             # still driving the actuators at the start of this frame.
-            single = predict(previous, command, failed, latch_us=latch_us,
+            single = predict(previous, command, failed, latch_us=latch_us, caps=caps,
                              previous_command=previous_command, thrust_tau_ms=thrust_tau_ms)
             rolling = single if frame % WINDOW == 0 else predict(
                 rolling, command, failed, latch_us=latch_us, previous_command=previous_command,
-                thrust_tau_ms=thrust_tau_ms)
+                thrust_tau_ms=thrust_tau_ms, caps=caps)
             if status == 3:
                 require(actual == previous and bits == last_bits, "NUMERIC changed the saved sample")
                 require(single is None, "unconfirmed NUMERIC termination")

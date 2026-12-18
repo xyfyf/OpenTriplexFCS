@@ -71,14 +71,19 @@ def invoke(build, runs, sources, inputs, check, replay):
         require(result.returncode == 0, "deterministic replay failed")
 
 
-def study(build, destination, vectors, check, replay=False, page=None):
+def study(build, destination, vectors, check, replay=False, page=None, *, recovery=False):
     verify_location(build, destination)
-    if page:
+    if recovery:
+        import recovery_metrics as analysis
+        if page:
+            import recovery_view as view
+    elif page:
         import view
+    if page:
         view.destination(page, destination, build, vectors)
     sources = destination / "cases"
     runs = destination / "runs"
-    report = destination / REPORT
+    report = destination / (analysis.REPORT if recovery else REPORT)
     inputs = {v.name: v.source for v in vectors}
     require(len(inputs) == len(vectors) and inputs, "empty or duplicate selection")
     if check:
@@ -94,13 +99,13 @@ def study(build, destination, vectors, check, replay=False, page=None):
     invoke(build, runs, sources, inputs, check, replay)
     after = check_runs(runs, inputs)
     require(not check or after == before, "records changed during verification")
-    result = extract(vectors, runs)
+    result = analysis.extract(vectors, runs) if recovery else extract(vectors, runs)
     require(len(result) <= REPORT_LIMIT, "oversized numeric report")
     check_inputs(sources, inputs)
     require(check_runs(runs, inputs) == after, "records changed during measurement")
     if check:
         require(original == result == read_local(report, REPORT_LIMIT),
-                "local descent report differs from the recomputed one")
+                "local study report differs from the recomputed one")
     else:
         with report.open("xb") as stream:
             stream.write(result)

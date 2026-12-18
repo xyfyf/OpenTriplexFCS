@@ -42,6 +42,7 @@ python -B -S simulation/comparison/test_compare.py
 - `descent` 的三个通道逐一核对是否发包，`null` 的位置必须一致。每个已发包样本的候选掩码、连续计数、激活掩码和加速度有效位都须为完全一致的整数。
 - 启用 `coast_ms` 时，每帧核对三路 `coast`，包括未发包的时刻。有效位、外推持续帧数和采用位都须为完全一致的整数。估计无效时，仍核对上报的零值。
 - 启用 `coast_control` 时，逐路核对正常控制是否采用临时向下位置，并比较每对非空值。`coast` 内的采用位单独表示确认当帧是否用外推高度计算下降参考值。确认帧和激活期间，正常控制的临时位置均须为空。
+- [恢复试验](../descent/Recovery.zh-CN.md)的 `rate_backup` 要求逐帧逐路核对全部七个整数状态，另比较两项垂速。`rate_backup_frames` 统计含备份字段的帧，`rate_backup_uses` 统计实发提案中使用备份的通道帧。
 - 逐项比较端侧投票、保持和限幅后的 16 项 `command`。这些值表示执行器请求。偏航角直接比较 `plant[38]` 的弧度值，不对差值做角度折返。
 
 | `descent.max_abs` 附加字段 | 绝对差上限，含边界 |
@@ -49,6 +50,7 @@ python -B -S simulation/comparison/test_compare.py
 | `accel_mps2`、`abs_accel_residual_mps2` | 1e-11 m/s² |
 | `predicted_roll_rate_change_radps`、`observed_roll_rate_change_radps` | 1e-12 rad/s |
 | `reference_mps`、`coast_velocity_mps` | 1e-11 m/s |
+| `integrated_mps`、`backup_mps` | 1e-11 m/s |
 | `coast_down_m`、`coast_control_down_m` | 1e-10 m |
 | `command_thrust_n`（六站推力） | 1e-8 N |
 | `command_tilt_rad`（六站倾角）、`command_surface_rad`（四个舵面）、`yaw_rad` | 1e-12 rad |

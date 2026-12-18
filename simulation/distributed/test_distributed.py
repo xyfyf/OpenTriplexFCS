@@ -59,6 +59,15 @@ def drift(kind, start, end, rate):
     return dict(kind=kind, lanes=7, start=start, end=end, mmps=rate)
 
 
+def rate_case(start=60):
+    case = short_loss()
+    case.update(rate_backup=True, frames=100, thrust_tau_ms=45)
+    case["expect"]["attempts"] = 100
+    case["events"] = [drift(kind, start, 85, 900) for kind in ("primary-drift", "doppler-bias")]
+    case["events"].append(dict(kind="station-loss", start=60, end=100, stations=1))
+    return validated(case)
+
+
 def reference_ramps(end, *starts):
     return [drift(kind, start, end, 39) for start in starts
             for kind in ("tracker-drift", "doppler-bias")]
@@ -73,6 +82,20 @@ def sequence(frames, events, points):
 
 
 class Format(unittest.TestCase):
+    def test_backup_requires_complete_active_descent_configuration(self):
+        case = rate_case()
+        for field in ("coast_ms", "coast_control", "descent", "rate_guard", "height_check",
+                      "inertial_guard", "dual_window"):
+            copy = dict(case)
+            del copy[field]
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                validated(copy)
+        for changes in (dict(coast_control=False), dict(descent="isolate"), dict(rate_backup=1),
+                        dict(rate_backup=None), dict(rate_backup="on"),
+                        dict(evidence_policy="sustained", confirm_frames=3)):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                validated(dict(case, **changes))
+
     def test_descent_configuration_is_explicit(self):
         options = dict(descent="endpoint", confirm_frames=6, evidence_policy="integrated",
                        coast_ms=500, coast_control=True, rate_guard=True, inertial_guard=True,
@@ -195,6 +218,8 @@ class Integration(unittest.TestCase):
         for role, hello in (("lane", (0, 1, 0)), ("end", (1, 0, 0)), ("plant", (10, 0, 0)),
                             ("end", (ABI, 3, 0)), ("plant", (ABI | 10, 3199, 0)),
                             ("plant", (ABI | 10, 5000, 0)), ("plant", (0xD305000A, 0, 0)),
+                            ("plant", (0xD306000A, 0, 0)), ("lane", (0xD3060000, 1, 0)),
+                            ("lane", (ABI | 0x0410, 1, 0)), ("lane", (ABI | 0x0c20, 1, 0)),
                             ("plant", (ABI | 10, 0, 44)), ("plant", (ABI | 10, 0, 251)),
                             ("end", (ABI, 0, 2)), ("lane", (ABI | 0x0500, 1, 0)),
                             ("lane", (ABI | 0x0840, 1, 0)), ("lane", (ABI | 0x0480, 1, 0))):
@@ -260,6 +285,30 @@ class Integration(unittest.TestCase):
         for rows in (self.rows[:-1], self.rows[1:], self.rows + self.rows[:1]):
             with self.assertRaises(ValueError):
                 audit(self.case, stream(rows))
+
+    def test_same_frame_rate_and_loss_cannot_hide_a_missed_confirmation(self):
+        for mode, start, first in (("integrated", 60, 66), ("sustained", 60, None),
+                                   ("sustained", 69, 71)):
+            case = validated(dict(rate_case(start), evidence_policy=mode))
+            rows = records(case)
+            audit(case, stream(rows))
+            for i in range(3):
+                backup = [r["rate_backup"][i] for r in rows]
+                self.assertEqual(backup[start][:7], [1, 40, 1, 0, 0, 0, 0])
+                self.assertEqual(backup[start+2][3], 1)
+                self.assertEqual([k for k, a in enumerate(backup) if a[4]],
+                                 list(range(first, 85)) if first is not None else [])
+                self.assertEqual(backup[85][:7], [1, 0, 0, 0, 0, 0, 1])
+                self.assertEqual(rows[66]["descent"][i][2], int(first is not None))
+            if start == 69:
+                for j in range(9):
+                    bad = deepcopy(rows)
+                    bad[71]["rate_backup"][1][j] += 1
+                    with self.subTest(field=j), self.assertRaisesRegex(ValueError, "frame 71:"):
+                        audit(case, stream(bad))
+                del rows[20]["rate_backup"]
+                with self.assertRaisesRegex(ValueError, "frame 20:"):
+                    audit(case, stream(rows))
 
     def test_allocation_residuals(self):
         for slot in range(9):

@@ -1,11 +1,14 @@
 # Three lanes, ten receivers and one simulated aircraft
 
+[简体中文](README.zh-CN.md) · [Simulation entry point](../README.md) · [Interactive replay](../viewer/README.md) · [Safety review](../../assurance/simulation/README.md)
+
 ## Optional low-speed descent experiment
 
 The [descent study](../descent/README.md) generates a separate selection of scenarios. The default remains normal route tracking. Setting `descent` to `isolate`, `direct`, `local` or `endpoint` enables [lane-local detection](descent.c) on stations 0 and 3. `confirm_frames` accepts 3 or 6. The `sample` and `windowed` evidence policies support either length, `integrated` requires 6. `feedback_noise_n` accepts 5, 25 or 50 N. `thrust_tau_ms` is a plant-only integer in [45, 250]. Omission gives the original quantization and a 45 ms time constant.
 
 With all four height checks enabled, active descent can set `coast_ms` to 500. `coast_control: true` also bounds the controller’s local height copy before confirmation. The unavailable-source warning persists. The private trace adds optional `descent`, `coast` and `coast_control` fields. The OT12 format and the 104 summary columns are unchanged. [Independent checks](descent_check.py) reconstruct local evidence from earlier samples and publications. No case can switch policy through an event.
-[简体中文](README.zh-CN.md) · [Simulation entry point](../README.md) · [Interactive replay](../viewer/README.md) · [Safety review](../../assurance/simulation/README.md)
+
+The [recovery study](../descent/Recovery.md) adds two six-interval policies. `sustained` checks recent acceleration and the opposite station. `compensated` also estimates the other five stations’ response. `rate_backup: true` requires `coast_control`. Each lane integrates from a stationary start and can use that rate only once loss is confirmed. The optional `rate_backup` trace row contains anchor validity, trusted count, age, readiness, use, refusal, recovery, integrated rate and backup rate, in that order. Refusal and recovery mark only the exit frame. See the [implementation](rate_backup.c) and [independent check](rate_check.py).
 
 **At frame 200 all ten receivers have a quorum. The aircraft can still receive a command vector that no lane proposed.** Reproduce this in [station-split](cases/station-split.json). Each receiver updates only its own effector. Motion continues with the assembled requests even when receivers choose different sources.
 
@@ -36,7 +39,7 @@ python -B assurance/simulation/test_distributed.py --run ../ot-all --full
 
 Omit every `--full` to run the 38 short cases with 30,778 frames. The full run adds four 138 s missions for a total of **42 cases and 141,178 frames**, about 687 MiB. Repeat `--case` for custom files. Select the same inputs, tools and executable for verification.
 
-Each case produces the original `scenario.json`, a `trace.jsonl` record per frame, a 104-column `summary.csv`, `receipt.json` and local diagnostics in `stderr.txt`. Read-only `--verify` checks existing records without relaunching the C simulator. It decodes packets, reconstructs decisions and commands, recomputes motion and checks digests of the executable, scripts and records. [Lane replay](replay_lanes.py) also executes the three lanes and plant from a trusted local build. It compares the transmitted bytes, silent lane outputs, raw and substituted estimates, inertial evidence, allocation and plant state exactly. It feeds the plant the recorded requests, so the independent ballot check still matters. The private D306 worker protocol requires a matching build and fresh records. Receipts are unsigned. Keep run directories, generated HTML and logs outside the repository.
+Each case produces the original `scenario.json`, a `trace.jsonl` record per frame, a 104-column `summary.csv`, `receipt.json` and local diagnostics in `stderr.txt`. Read-only `--verify` checks existing records without relaunching the C simulator. It decodes packets, reconstructs decisions and commands, recomputes motion and checks digests of the executable, scripts and records. [Lane replay](replay_lanes.py) also executes the three lanes and plant from a trusted local build. It compares the transmitted bytes, silent lane outputs, raw and substituted estimates, inertial evidence, allocation and plant state exactly. It feeds the plant the recorded requests, so the independent ballot check still matters. The private D307 worker protocol requires a matching build and fresh records. Receipts are unsigned. Keep run directories, generated HTML and logs outside the repository.
 
 ## What happens every 5 ms
 
@@ -111,6 +114,7 @@ Copy [an example](cases/gap-revalidate.json) and keep `schema` set to `opentripl
 | `delay` | `lanes`, `path`, `receiver`, `extra_us` | Add 1–10,000 µs up to a total delay of 10,200 µs |
 | `lane-drift` / `receiver-drift` | `lanes` or `receiver`, plus `ppm` | Rate within ±10,000 ppm, effective next frame, accumulated offset limited to ±1 ms |
 | `station-loss` | `stations` | Zero thrust target at failed stations with actuator lag |
+| `station-cap` | `stations`, `thrust_n` | Integer plant ceiling of 1–6999 N in both latch phases. Original requests persist. Overlapping loss or cap events on the same station are invalid |
 
 The switches `height_check` → `rate_guard` → `inertial_guard` → `dual_window` default to off. Enable them in order to compare position, rate disagreement, inertial increments and an additional one-second window. Combined offsets per lane are limited to ±10 m and ±1 m/s. Ramps start at zero and the full error term disappears at `end`.
 

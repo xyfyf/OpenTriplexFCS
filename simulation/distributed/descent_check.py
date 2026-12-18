@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import math
 
 from profile13 import LANES, check_int, require
+from rate_check import RateCheck
 
 G = 9.80665
 MASS = 2400.
@@ -140,7 +141,34 @@ class _Point:
     tilt: float
 
 
-def _integrated(points):
+def _compensated(points, station, eps):
+    """Independently intersect readback intervals using fractional powers."""
+    low, high = .775, .982
+    for j in range(2, 8):
+        end = points[j].measured[station]
+        for i in range(1, j):
+            start = points[i].measured[station]
+            if min(start, end) <= eps:
+                return False
+            low = max(low, ((end-eps)/(start+eps))**(1./(j-i)))
+            high = min(high, ((end+eps)/(start-eps))**(1./(j-i)))
+    if low > high:
+        return False
+    for k in (6, 7):
+        prev = points[k-1]
+        reading = prev.measured[station]
+        ratio = (reading/points[1].measured[station])**(1./(k-2))
+        step = _clip(1. - ratio, .018, .225)
+        demand = min(math.fsum(p.sent[j] for j in range(6) if j != station)
+                     for p in points[k-2:k])
+        other = MASS*(G-prev.accel) - reading
+        expected = step*(demand-other)/MASS
+        if points[k].accel - prev.accel + expected <= .015:
+            return False
+    return True
+
+
+def _integrated(points, sustained=False, compensated=False):
     """Evaluate six complete intervals plus one older demand sample."""
     empty = (0, 0., 0.)
     if len(points) != 8 or any(p.accel is None for p in points[1:]):
@@ -163,7 +191,12 @@ def _integrated(points):
             if i == 2:
                 alpha = .019 if floor > before else .222
                 deficit = before + alpha*(floor - before) - now
-                if current.accel - prev.accel <= .015 and deficit <= 32. + (2.-alpha)*eps:
+                change = current.accel - prev.accel
+                if compensated:
+                    gain = _clip(1. - (points[6].measured[j]/initial)**.2, .018, .225)
+                    midpoint = .5*math.fsum(p.sent[r] for p in points[:2] for r in range(6) if r != j)
+                    change += gain*((midpoint+before)/MASS + prev.accel - G)
+                if change <= .015 and deficit <= 32. + (2.-alpha)*eps:
                     return False
             lower += (floor-lower) * (.019 if floor > lower else .222)
         final = points[7].measured[j]
@@ -172,6 +205,20 @@ def _integrated(points):
     candidates = [j for j in (0, 3) if plausible(j)]
     if len(candidates) != 1:
         return empty
+    if sustained:
+        tail = [p.accel for p in points[-3:]]
+        if compensated:
+            if not _compensated(points, candidates[0], eps):
+                return empty
+        elif min(tail[2]-tail[1], tail[1]-tail[0]) <= .015:
+            return empty
+        other = 3-candidates[0]
+        bound = points[1].measured[other] - eps
+        for old, recent in zip(points[:6], points[1:7], strict=True):
+            delta = min(old.sent[other], recent.sent[other]) - bound
+            bound += (.222 if delta < 0 else .019)*delta
+        if bound > points[-1].measured[other] + eps:
+            return empty
     # Composite trapezoid. The oldest point supplies a demand only.
     moment = math.fsum(p.moment for p in points[2:7]) + .5*(points[1].moment + points[7].moment)
     return 1 << candidates[0], .005*moment/4800., points[7].rate - points[1].rate
@@ -245,7 +292,7 @@ class _History:
                 point = _Point(sent, thrust, moment, packet[10], accel if valid else None,
                                error, packet[14], tilt)
                 points = self.points[-7:] + (point,)
-                candidate, predicted, observed = _integrated(points)
+                candidate, predicted, observed = _integrated(points, settings.sustained, settings.compensated)
                 count = 6 if candidate else 0
             elif candidate:
                 continuing = candidate == self.candidate
@@ -300,7 +347,8 @@ class _History:
 class DescentCheck:
     """Replay each sender independently. A rejected frame commits no history."""
     def __init__(self, policy, confirm_frames=3, coast=False, noise_n=0, windowed=False,
-                 integrated=False, coast_control=False):
+                 integrated=False, coast_control=False, sustained=False, rate_backup=False,
+                 compensated=False):
         require(policy in ("isolate", "direct", "local", "endpoint"), "bad descent policy")
         require(type(confirm_frames) is int and confirm_frames in (3, 6), "bad confirmation window")
         require(type(coast) is bool and (not coast or policy != "isolate"), "bad coast policy")
@@ -310,18 +358,27 @@ class DescentCheck:
                 "integrated detection requires a separate six-interval window")
         require(type(coast_control) is bool and (not coast_control or coast),
                 "coast control requires inertial extrapolation")
+        require(type(rate_backup) is bool and (not rate_backup or coast_control),
+                "rate backup requires coast control")
         self.policy = policy
         self.confirm_frames = confirm_frames
         self.noise_n = noise_n
         self.windowed = windowed
         self.integrated = integrated
+        require(type(sustained) is bool and (not sustained or integrated),
+                "sustained evidence requires integrated detection")
+        self.sustained = sustained
+        require(type(compensated) is bool and (not compensated or sustained),
+                "compensation requires sustained detection")
+        self.compensated = compensated
         self.coast_control = coast_control
         self.ticks = [0]*3
         self.lanes = [_History() for _ in LANES]
         self.coasts = [None]*3 if coast else None
+        self.rates = [RateCheck() for _ in LANES] if rate_backup else None
         self.restarted = 0
 
-    def frame(self, item, offers, reset, previous, auxiliary=None):
+    def frame(self, item, offers, reset, previous, auxiliary=None, rate_inputs=None):
         check_int(reset, 0, 7)
         require(type(item) is dict and type(offers) is dict and
                 all(type(i) is int and i in LANES for i in offers), "bad descent inputs")
@@ -337,6 +394,13 @@ class DescentCheck:
             _vector(item.get("coast"), 3)
         else:
             require(auxiliary is None and "coast" not in item, "unexpected coast data")
+        if self.rates is not None:
+            _vector(item.get("rate_backup"), 3)
+            _vector(rate_inputs, 3)
+            _vector(item.get("status"), 3)
+            check_int(item.get("frame"), 0, 27599)
+        else:
+            require(rate_inputs is None and "rate_backup" not in item, "unexpected rate backup data")
         if self.noise_n:
             _vector(item.get("status"), 3)
             ticks = [0 if reset & (1 << i) else self.ticks[i] for i in LANES]
@@ -345,7 +409,7 @@ class DescentCheck:
                         (code == 0) == (i in offers), "bad noisy lane status")
         else:
             feedback = _feedback(previous)
-        updated, extrapolated = [], []
+        updated, extrapolated, rates = [], [], []
         restarted = self.restarted | reset
         for i in LANES:
             prior = _History() if reset & (1 << i) else self.lanes[i]
@@ -360,8 +424,32 @@ class DescentCheck:
                 coast = _coast_step(self.coasts[i], restarted & (1 << i), item["height_source"][i],
                                     auxiliary[i], inertial, item["coast"][i])
                 extrapolated.append(coast)
+            backup = None
+            if self.rates is not None:
+                source, code = item["height_source"][i], item["status"][i]
+                check_int(source, 0, 2)
+                require(type(code) is int and code in (0, 1, 2, 3, 5) and
+                        (code == 0) == (i in offers), "bad rate backup lane status")
+                data = rate_inputs[i]
+                require(type(data) in (list, tuple) and len(data) == 2 and type(data[1]) is bool,
+                        "bad rate backup inputs")
+                primary, tracker_valid = data
+                _numbers((primary,))
+                if code == 5 or restarted & (1 << i):
+                    rate = RateCheck()
+                else:
+                    quality, accel = inertial
+                    tracker, doppler = auxiliary[i]
+                    fresh = code in (0, 2, 3) and bool(quality & 8) and tracker_valid
+                    rate = self.rates[i].advance(item["frame"], primary, doppler, tracker, accel,
+                                                 fresh, source == 0 and quality == 8)
+                rates.append(rate)
+                if rate.ready and source == 2:
+                    backup = rate.output
             if i not in offers:
                 require(row is None, "unpublished descent evidence")
+                if self.rates is not None:
+                    rate.verify(item["rate_backup"][i], False)
                 if self.coasts is not None:
                     require(item["coast"][i][2] == 0, "unpublished coast substitution")
                 if self.coast_control:
@@ -381,7 +469,13 @@ class DescentCheck:
             if self.noise_n:
                 feedback = _feedback(previous, i, ticks[i], self.noise_n)
             replacement = _coast_height(packet[2], coast)
+            if backup is not None:
+                # This local copy affects the confirmation reference and
+                # collective only. Allocation and ballots see the original.
+                packet = (*packet[:5], backup, *packet[6:])
             state, used = prior.observe(self, packet, feedback, inertial, row, replacement)
+            if self.rates is not None:
+                rate.verify(item["rate_backup"][i], backup is not None and bool(state.active))
             if self.coasts is not None:
                 require(item["coast"][i][2] == used, "coast substitution mismatch")
             if self.coast_control:
@@ -396,6 +490,8 @@ class DescentCheck:
             state.control(self.policy, packet, item["allocation"][i], prior.last)
             updated.append(state)
         self.lanes = updated
+        if self.rates is not None:
+            self.rates = rates
         if self.noise_n:
             # A release veto or a missing IMU sample still consumes a local tick.
             self.ticks = [ticks[i] + int(item["status"][i] != 5) for i in LANES]

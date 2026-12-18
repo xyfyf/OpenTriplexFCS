@@ -146,6 +146,145 @@ static void rolling_window(unsigned station, bool gap, bool both)
     }
 }
 
+/* The candidate drops by 80 N per frame. Integrate the moment from the
+ * two measured outer rotors independently, including any opposite step.
+ * Center the selected acceleration increment at zero to exercise .015
+ * exactly, without a second rounding from subtracting nonzero samples. */
+static D13Descent tail(unsigned station, bool sustained, unsigned interval, double delta,
+                       double first_sent, double anchor, double final, unsigned skip)
+{
+    D13Descent s = {.confirm = D13_EXTRA,
+                    .integral = {.enabled = true, .sustained = sustained}};
+    F11Sense m = trim();
+    F11Action a = {.command = m.feedback};
+    const unsigned other = 3u - station;
+    const double sign = station == 0 ? 1. : -1.;
+    double previous = 0.;
+    for (unsigned k = 0; k < 8; ++k) {
+        double age = k ? (double)(k-1) : 0.;
+        m.feedback.thrust[station] = 4000. - 80.*age;
+        m.feedback.thrust[other] = k == 1 ? anchor : (k == 7 ? final : 4000.);
+        a.command.thrust[other] = k ? 3949.75 : first_sent;
+        double contrast = m.feedback.thrust[station] - m.feedback.thrust[other];
+        m.nav.omega[0] += sign*4.*.0025*(previous + contrast)/4800.;
+        previous = contrast;
+        double accel = age < interval ? .03125*(age + 1. - interval)
+                                      : delta + .03125*(age - interval);
+        /* A lane can compute a candidate but fail its publication gate. */
+        D13Descent trial = s;
+        d13_observe_loss(&trial, D13_ENDPOINT, &m, true, accel);
+        if (k < 7) assert(!trial.evidence.active);
+        if (k == skip) {
+            if (skip == 7) assert(trial.evidence.active == (1u << station));
+            d13_interrupted(&s);
+            assert(!s.integral.count && !s.integral.cursor && !s.evidence.active);
+            continue;
+        }
+        d13_published(&trial, &a);
+        s = trial;
+    }
+    return s;
+}
+
+static void sustained_limits(unsigned station)
+{
+    unsigned mask = 1u << station;
+    double edge = .015;
+    for (unsigned interval = 5; interval <= 6; ++interval) {
+        double increments[] = {nextafter(edge, 0.), edge, nextafter(edge, 1.)};
+        for (unsigned i = 0; i < 3; ++i) {
+            D13Descent base = tail(station, false, interval, increments[i], 4000., 4000., 4000., 8);
+            D13Descent test = tail(station, true, interval, increments[i], 4000., 4000., 4000., 8);
+            assert(base.evidence.active == mask);
+            assert(test.evidence.active == (i == 2 ? mask : 0));
+            assert(test.evidence.candidate == test.evidence.active);
+            assert(test.evidence.count == (i == 2 ? D13_EXTRA : 0));
+        }
+    }
+
+    /* Opposite reading 4000 minus 50.25 equals the repeated request.
+     * An upper measurement bound of 3899.5 + 50.25 is exactly on it. */
+    assert(tail(station, true, 6, .03, 4000., 4000., 3899.5, 8).evidence.active == mask);
+    assert(!tail(station, true, 6, .03, 4000., 4000., 3899., 8).evidence.active);
+    assert(tail(station, false, 6, .03, 4000., 4000., 3899., 8).evidence.active == mask);
+    /* Change just the earlier readback or just the oldest publication.
+     * The latter contributes solely to the first two-request minimum. */
+    assert(!tail(station, true, 6, .03, 4000., 4000.5, 3899.5, 8).evidence.active);
+    assert(tail(station, true, 6, .03, 3800., 4000., 3899., 8).evidence.active == mask);
+    assert(!tail(station, true, 6, .03, 4000., 4000., 4000., 4).evidence.active);
+    assert(!tail(station, true, 6, .03, 4000., 4000., 4000., 7).evidence.active);
+
+    D13Descent committed = tail(station, true, 6, .03, 4000., 4000., 4000., 8);
+    assert(committed.evidence.active == mask);
+    double reference = committed.evidence.reference;
+    d13_interrupted(&committed);
+    assert(committed.evidence.active == mask && committed.evidence.reference == reference);
+    assert(committed.integral.sustained && !committed.integral.count);
+    D13Lane lane = {.descent = committed};
+    assert(d13_start(&lane, 0, 2, 8));
+    assert(!lane.descent.evidence.active && lane.descent.evidence.reference == 0.);
+    assert(!lane.descent.integral.count && !lane.descent.samples && lane.descent.published[station] == 0.);
+}
+
+/* Change the demand of a single interior station without moving either
+ * outer request. A .024 reduction in one measured acceleration leaves a
+ * .00933 increment. An extra 900 N in the five-station demand is enough
+ * to pass the corrected gate for this trace. */
+static unsigned corrected(unsigned station, bool compensate, unsigned dip,
+                          unsigned publications, double extra, bool kink)
+{
+    D13Descent s = {.confirm = D13_EXTRA, .integral = {
+        .enabled = true, .sustained = true, .compensated = compensate}};
+    F11Sense m = trim();
+    F11Action a = {.command = m.feedback};
+    double prior = 0.;
+    for (unsigned k = 0; k < 8; ++k) {
+        double loss = k ? 80.*(k-1) : 0.;
+        if (kink && k == 7) loss = 700.;
+        m.feedback.thrust[station] = 4000. - loss;
+        double moment = 4.*(m.feedback.thrust[0] - m.feedback.thrust[3]);
+        m.nav.omega[0] += (prior + moment)*.0025/4800.;
+        prior = moment;
+        double accel = F11_G - (24000. - loss)/2400. - (k == dip ? .024 : 0.);
+        d13_observe_loss(&s, D13_ENDPOINT, &m, true, accel);
+        assert(s.integral.points[k].total == 0.);
+        if (k < 7) assert(!s.evidence.active);
+        double change = (publications & (1u << k)) ? extra : 0.;
+        a.command.thrust[1] = 4000. + change;
+        d13_published(&s, &a);
+        if (compensate && !s.evidence.active)
+            assert(s.integral.points[k].total == 24000. + change);
+    }
+    return s.evidence.active;
+}
+
+static void compensation_limits(unsigned station)
+{
+    unsigned mask = 1u << station;
+    /* At the first increment the mean of two adjacent demands matters.
+     * Both orders must work. Taking their minimum or maximum fails one
+     * of the two amplitudes below. */
+    for (unsigned k = 0; k <= 1; ++k) {
+        unsigned one = 1u << k;
+        assert(corrected(station, false, 2, one, 1800., false) == 0);
+        assert(corrected(station, true, 2, one, 1800., false) == mask);
+        assert(corrected(station, true, 2, one, 900., false) == 0);
+    }
+    /* The last two increments require the lower of adjacent requests.
+     * A demand published at the trial point cannot support its own test. */
+    for (unsigned k = 6; k <= 7; ++k) {
+        unsigned old = 1u << (k-2), recent = 1u << (k-1);
+        assert(corrected(station, true, k, old | recent, 900., false) == mask);
+        assert(corrected(station, true, k, old, 1800., false) == 0);
+        assert(corrected(station, true, k, recent, 1800., false) == 0);
+        assert(corrected(station, true, k, 1u << k, 1800., false) == 0);
+    }
+    /* The last drop is individually plausible, but incompatible with the
+     * decay rate over the previous five intervals. */
+    assert(corrected(station, false, 8, 0, 0., true) == mask);
+    assert(corrected(station, true, 8, 0, 0., true) == 0);
+}
+
 static void malformed(void)
 {
     F11Sense m = trim();
@@ -180,6 +319,8 @@ int main(void)
         rolling_window(j, false, false);
         rolling_window(j, true, false);
         rolling_window(j, false, true);
+        sustained_limits(j);
+        compensation_limits(j);
     }
     coast_limits();
     malformed();

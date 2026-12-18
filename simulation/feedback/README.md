@@ -8,7 +8,7 @@ This offline experiment reads existing records. It does not alter the simulation
 
 ## Reproduce
 
-Use Python 3.10+ and the standard library from the repository root. If the current [distributed runner](../distributed/run.py) has already produced a local D306 run, start at the fourth command. Keep all generated evidence outside the repository.
+Use Python 3.10+ and the standard library from the repository root. If the current [distributed runner](../distributed/run.py) has already produced a local D307 run, start at the fourth command. Keep all generated evidence outside the repository.
 
 ```sh
 cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release
