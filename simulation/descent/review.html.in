@@ -1,0 +1,88 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="opentriplex-output" content="local-descent">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-@CSSHASH@'; script-src 'sha256-@JSHASH@'; connect-src 'none'">
+<title>OpenTriplexFCS · Descent</title>
+<style>@CSS@</style>
+</head>
+<body>
+<header>
+ <div class="bar">
+  <strong><svg viewBox="0 0 34 30" aria-hidden="true"><path d="M2 25 16 3l15 22M9 25l7-11 8 11M2 25h29"/></svg>OpenTriplexFCS</strong>
+  <a id="jump" href="#matrix"></a>
+  <button id="lang" type="button"></button>
+ </div>
+</header>
+<main>
+ <div class="intro">
+  <p id="eyebrow"></p>
+  <h1 id="title"></h1>
+  <p id="scope"></p>
+ </div>
+ <section class="study" aria-labelledby="choice">
+  <div class="choose">
+   <label id="choice" for="pair"></label>
+   <button id="back" type="button">‹</button>
+   <select id="pair"></select>
+   <button id="forth" type="button">›</button>
+  </div>
+  <p id="question"></p>
+  <div id="endpoints" class="two"></div>
+  <p id="hint"></p>
+ </section>
+ <section class="workspace" aria-labelledby="time">
+  <div class="line">
+   <h2 id="time"></h2>
+   <div class="group">
+    <label for="station" id="stationLabel"></label>
+    <select id="station"></select>
+    <button type="button" id="zoom"></button>
+   </div>
+  </div>
+  <div class="ruler">
+   <div class="group">
+    <button id="prev" type="button">−</button>
+    <input type="number" id="frame" step="1">
+    <button id="next" type="button">+</button>
+   </div>
+   <input type="range" id="scrub" step="1">
+   <output id="clock" for="frame scrub"></output>
+  </div>
+  <div id="events"></div>
+  <div id="plots" class="two"></div>
+  <div class="line"><h2 id="snapshot"></h2><span id="axis"></span></div>
+  <div id="details" class="two" aria-live="polite"></div>
+  <p id="guide"></p>
+ </section>
+ <section class="workspace" id="matrix" aria-labelledby="matrixTitle">
+  <div class="line">
+   <h2 id="matrixTitle"></h2>
+   <output id="count"></output>
+  </div>
+  <div class="filters">
+   <input type="search" id="search" maxlength="48" autocomplete="off">
+   <select id="family"></select>
+   <select id="terminal"></select>
+   <select id="filter"></select>
+   <button type="button" id="reset"></button>
+  </div>
+  <div class="results">
+   <table><thead id="head"></thead><tbody id="rows"></tbody></table>
+  </div>
+  <div class="paginate">
+   <button type="button" id="prior">‹</button>
+   <span id="page"></span>
+   <button type="button" id="later">›</button>
+  </div>
+  <p id="note"></p>
+ </section>
+ <footer id="footer"></footer>
+</main>
+<noscript>需要启用本地 JavaScript。 Enable local JavaScript for the offline plots.</noscript>
+<script>@JS@</script>
+</body></html>

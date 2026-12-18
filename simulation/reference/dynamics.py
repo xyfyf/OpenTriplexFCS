@@ -8,6 +8,7 @@ and third-order Kutta integration. Actuator trajectories are analytic.
 from math import asin, atan2, copysign, cos, expm1, hypot, sin, sqrt
 
 DT = .005
+DEFAULT_THRUST_TAU_MS = 45
 G = 9.80665
 MASS = 2400.
 RHO = 1.225
@@ -36,8 +37,15 @@ def follow(start, target, elapsed, tau, limit):
     return value - (target - value) * expm1((linear - elapsed) / tau)
 
 
-def effectors(previous, command, failed, elapsed):
-    thrust = -expm1(-elapsed / .045)
+def thrust_tau_seconds(thrust_tau_ms):
+    if type(thrust_tau_ms) is not int or not 45 <= thrust_tau_ms <= 250:
+        raise ValueError("thrust_tau_ms must be an integer in [45, 250]")
+    return thrust_tau_ms / 1000.
+
+
+def effectors(previous, command, failed, elapsed, *, thrust_tau_ms=DEFAULT_THRUST_TAU_MS):
+    # The same physical time constant governs commanded changes and losses.
+    thrust = -expm1(-elapsed / thrust_tau_seconds(thrust_tau_ms))
     forces = tuple(previous[i] + thrust * ((0. if failed >> i & 1 else command[i]) - previous[i])
                    for i in range(6))
     tilts = tuple(follow(previous[i], command[i], elapsed, .18, .45) for i in range(6, 12))
@@ -138,7 +146,8 @@ def limit_mask(state):
             + 8*(pressure > 225. and abs(alpha) > .265) + 16*(abs(state[5]) > 5.))
 
 
-def predict(previous, command, failed, substeps=2, *, latch_us=0, previous_command=None):
+def predict(previous, command, failed, substeps=2, *, latch_us=0, previous_command=None,
+            thrust_tau_ms=DEFAULT_THRUST_TAU_MS):
     """One 5 ms attempt. A delayed update needs the old target, separately
     from the actual actuator positions. None signals a body domain exit."""
     if type(substeps) is not int or substeps < 1:
@@ -159,8 +168,8 @@ def predict(previous, command, failed, substeps=2, *, latch_us=0, previous_comma
         actual = start
         h = duration / substeps
         for j in range(substeps):
-            mid = effectors(actual, target, failed, (j+.5)*h)
-            end = effectors(actual, target, failed, (j+1)*h)
+            mid = effectors(actual, target, failed, (j+.5)*h, thrust_tau_ms=thrust_tau_ms)
+            end = effectors(actual, target, failed, (j+1)*h, thrust_tau_ms=thrust_tau_ms)
             body = kutta(body, start, mid, end, h)
             if not in_domain(body):
                 return None

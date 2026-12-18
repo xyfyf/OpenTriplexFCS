@@ -89,6 +89,20 @@ class RuleTests(unittest.TestCase):
         trial = dict(schema="opentriplex-feedback-shadow-1", cases={"gap-strict": {}})
         self.assertIn((1, "feedback-study"), list(check.inspect("result.data", json.dumps(trial).encode())))
 
+    def test_renamed_yaw_descent_and_cpu_records(self):
+        large = dict(cases={"cg0-loss0": [0]*60000}, inputs={}, schema="opentriplex-static-yaw-1")
+        for body in (json.dumps(large), "rating_N,total,trim,within_174,yaw_limit_Nm,within_limit,free",
+                     "cg,lost,trim_max_N,fixed_yaw_Nm,limited_yaw_Nm,nearest_weight_yaw_Nm,other"):
+            self.assertIn((1, "static-yaw"), list(check.inspect("result.dat", body.encode())))
+        title = ("family,id,terminal,onset_frame,thrust_tau_ms,descent,off_vector_frames,"
+                 "lane0_confirm_frame,peak_request_step_n,clipped_station_frames")
+        self.assertIn((1, "descent-comparison"), list(check.inspect("matrix.dat", title.encode())))
+        self.assertIn((0, "run-output"), list(check.inspect("run/descent.csv", b"")))
+        large = dict(records=[0]*60000, source_sha256={}, elf_sha256="1"*64,
+                     layer="synthetic-instruction", schema="opentriplex-receiver-instructions-1")
+        self.assertIn((1, "simulation-receipt"),
+                      list(check.inspect("cpu.dat", json.dumps(large).encode())))
+
     def test_rendered_html_but_not_source_templates(self):
         head = '<!doctype html>\n<html><head><title>OpenTriplexFCS</title>'
         mark = '<meta name="opentriplex-output" content="local-lab">'
@@ -99,6 +113,10 @@ class RuleTests(unittest.TestCase):
         self.assertIn((1, "local-lab"), list(check.inspect("index.bak", lab)))
         compare = lab.replace(b"local-lab", b"local-comparison")
         timing = lab.replace(b"local-lab", b"local-timing")
+        descent = lab.replace(b"local-lab", b"local-descent")
+        self.assertEqual(list(check.inspect("review.html.in", descent)), [])
+        self.assertIn((1, "local-descent"), list(check.inspect(
+            "renamed", descent + b"const [lead, pairs, cases, samples] = [100,[],[],{}];")))
         self.assertEqual(list(check.inspect("timing.html.in", timing)), [])
         self.assertIn((1, "local-timing"), list(check.inspect(
             "chart.txt", timing + b"const runs = [[[9]]];")))

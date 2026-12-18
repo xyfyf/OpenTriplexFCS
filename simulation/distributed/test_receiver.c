@@ -386,6 +386,35 @@ static void two_clean(void)
     }
 }
 
+static void endpoint_slew(void)
+{
+    D13End end;
+    D13Decision d;
+    assert(d13_open(&end, 5));
+    end.limit_step = true;
+    const double trim = end.primary;
+    /* A sender switch makes the winning request drop by 818 N even
+     * though neither sender changes by more than 800 N. */
+    for (unsigned k = 0; k < 2u; ++k) {
+        D13Copy copies[3];
+        for (unsigned i = 0; i < 3; ++i) {
+            M11Offer x = offer(1, 0.);
+            double offset = i == 0 ? 0. : (i == 1 ? -18. : 18.);
+            x.command.thrust[5] = trim + offset - (k ? 800. : 0.);
+            uint32_t released = k * N12_PERIOD_US + N12_RELEASE_US;
+            N12Origin origin = {1, k, released, i, 0};
+            copies[i] = (D13Copy){.lane = i, .arrival = released + 100u};
+            assert(n12_pack(&origin, &x, &copies[i].wire));
+        }
+        assert(d13_decide(&end, k, copies + k, 3u - k, &d));
+        assert(d.votes == (k ? 6u : 7u));
+        assert(d.selected == k && end.primary == trim - (double)k*800.);
+    }
+    /* A missed ballot must not continue toward the prior target. */
+    assert(d13_decide(&end, 2, NULL, 0, &d));
+    assert(!d.votes && end.primary == trim - 800.);
+}
+
 int main(void)
 {
     order_and_loss();
@@ -398,6 +427,7 @@ int main(void)
     incompatible_offers();
     single_gap();
     two_clean();
+    endpoint_slew();
     puts("Local receiver: 1957 ordered subsets x 10 endpoints, timing, replay, conflict, rejoin and hold passed");
     return 0;
 }

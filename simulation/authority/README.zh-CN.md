@@ -1,6 +1,6 @@
 # 失站后的静态力矩储备
 
-[English](README.md) · [仿真指南](../README.zh-CN.md) · [失站时刻对照](../sensitivity/README.zh-CN.md) · [既有静力上界](../../docs/v011/data/authority.csv)
+[English](README.md) · [仿真指南](../README.zh-CN.md) · [偏航与升力](Yaw.zh-CN.md) · [下降试验](../descent/README.zh-CN.md) · [失站时刻对照](../sensitivity/README.zh-CN.md) · [既有静力上界](../../docs/v011/data/authority.csv)
 
 **滚转、俯仰、偏航逐轴测试全部通过，三轴同时作用时仍可能失败。** 在合成模型中，假定重心位于几何原点，0 号站完全失推，每个完好站的推力上限为 7,000 N。质量为 2,000 kg 时，下文六个单轴正负需求都可实现，但其中一个三轴组合使可用向上推力比机重少 34.996429 N。换成基准质量 2,400 kg，连零力矩悬停都无法实现。
 
@@ -17,7 +17,7 @@ python -B simulation/authority/authority_check.py ../ot-authority
 
 `run.py --verify ../ot-authority` 也能在不重新求解的情况下调用核验器。遇到错误时返回非零退出码。[核验器](authority_check.py)不依赖[求解程序](run.py)和[原静力计算工具](../../tools/authority11.py)。
 
-两个测试环境输出的三个文件逐字节相同。下表是每项分别启动三次 Python 进程的耗时中位数，单位为秒。计时包含解释器启动，Linux 环境已经运行。这些时间仅代表此次本地测试。
+两个测试环境输出的三个文件逐字节相同。下表是每项分别启动三次 Python 进程的耗时中位数，单位为秒。计时包含解释器启动，Linux 环境已经运行。表中仅计入原有的 10 项储备测试，当前测试命令还会运行独立的偏航取舍测试。
 
 | 运行环境 | 全量检查，不写盘 | 独立核验 | 10 项测试 |
 | --- | ---: | ---: | ---: |

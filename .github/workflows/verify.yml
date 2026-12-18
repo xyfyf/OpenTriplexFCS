@@ -27,6 +27,10 @@ jobs:
           python3 -B simulation/peripheral/replay.py --zig "$zig" --out "$RUNNER_TEMP/polling"
           python3 -B simulation/peripheral/irq.py --zig "$zig" --out "$RUNNER_TEMP/irq"
           python3 -B simulation/peripheral/irq.py --zig "$zig" --readback --out "$RUNNER_TEMP/irq-readback"
+          cmake -S . -B "$RUNNER_TEMP/trace-host" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/trace-host" --target triplex_node --parallel 3
+          python3 -B simulation/descent/run.py --build "$RUNNER_TEMP/trace-host" --id endpoint-reset --out "$RUNNER_TEMP/input"
+          python3 -B simulation/peripheral/receiver.py --zig "$zig" --trace "$RUNNER_TEMP/input/runs/endpoint-reset" --out "$RUNNER_TEMP/receiver"
           test -z "$(git status --porcelain)"
   circuits:
     name: Digital supervision and passive circuit checks
@@ -99,8 +103,13 @@ jobs:
           python3 -B tools/publication/test_check.py
           python3 -B simulation/peripheral/test_model.py
           python3 -B simulation/peripheral/test_irq.py
+          python3 -B simulation/peripheral/test_receiver.py
+          python3 -B simulation/distributed/test_descent_check.py
+          python3 -B -m unittest discover -s simulation/descent -v
           python3 -B simulation/authority/run.py --out "$RUNNER_TEMP/reserve"
           python3 -B simulation/authority/authority_check.py "$RUNNER_TEMP/reserve"
+          python3 -B simulation/authority/yaw.py --out "$RUNNER_TEMP/yaw"
+          python3 -B simulation/authority/yaw_check.py "$RUNNER_TEMP/yaw"
           python3 -B -m unittest discover -s simulation/authority -v
           python3 -B -m unittest discover -s simulation/feedback -v
           python3 -B simulation/observability/test_observability.py
@@ -111,6 +120,33 @@ jobs:
           python3 -B assurance/simulation/cutsets.py
           python3 -B tools/authority11.py --out "$RUNNER_TEMP/authority.csv"
           cmp docs/v011/data/authority.csv "$RUNNER_TEMP/authority.csv"
+          test -z "$(git status --porcelain)"
+  descent:
+    name: Outer station loss, adverse cases and independent replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Generate the same 29 cases with two compilers
+        run: |
+          for compiler in gcc clang; do
+            b="$RUNNER_TEMP/build-$compiler"
+            cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$compiler"
+            cmake --build "$b" --target triplex_node --parallel 3
+            python3 -B simulation/descent/run.py --build "$b" --out "$RUNNER_TEMP/$compiler"
+          done
+      - name: Compare motion, receiver choices and lane evidence across compilers
+        run: |
+          python3 -I -B -S simulation/comparison/compare.py "$RUNNER_TEMP/gcc/runs" "$RUNNER_TEMP/clang/runs"
+      - name: Replay trusted processes and recompute the adverse pairs
+        run: |
+          s="$RUNNER_TEMP/gcc"
+          python3 -B simulation/descent/run.py --build "$RUNNER_TEMP/build-gcc" --verify "$s" --replay --view "$RUNNER_TEMP/descent.html"
+          python3 -B assurance/simulation/descent.py --study "$s"
+          python3 -B assurance/simulation/test_descent.py --study "$s"
+          test -s "$RUNNER_TEMP/descent.html"
           test -z "$(git status --porcelain)"
   host:
     name: ${{ matrix.cc }} / ${{ matrix.mode }}

@@ -83,3 +83,72 @@ The 96-tick wait limit was observed on the first expired poll at elapsed tick
 timing, oscillator and reset sequence are synthetic. The experiment provides no
 board startup, interrupt, cache-coherency, real-time, physical or certification
 evidence. It runs without an operating system or physical device access.
+
+## OT12 receiver on Cortex-R5F
+
+**Three lanes can each increase thrust by 800 N while the selected request rises by 860 N.**
+The changed tilt proposals move the winning lane from 0 to 2. With the same six packets,
+station 0 goes from 3,900 to 4,760 N without the local limit and to 4,700 N with it.
+Two subsequent holds in the high-thrust test leave the latch at 4,700 N. The next
+accepted request advances it to 5,500 N.
+
+Run the standard-library tests and then the big-endian instruction campaign.
+For the Linux x86-64 CPython 3.12 setup, use the pinned wheels in
+[requirements-linux-x86_64.txt](requirements-linux-x86_64.txt) outside the checkout.
+
+```sh
+python3 -B simulation/peripheral/test_receiver.py
+python3 -B simulation/peripheral/receiver.py --zig zig --out ../receiver-run
+```
+
+[receiver.py](receiver.py) compiles the unchanged [receiver](../distributed/receiver.c),
+[transport](../../hardware/sil/transport12.c), [ballot](../../runtime/src/mission11.c)
+and [bounds checks](../../runtime/src/tilt_plant11.c). The freestanding link retains
+the reachable code, including Zig's bundled musl `fabs` and `fmax` and compiler memory
+routines. Inlining and floating-point contraction are disabled. [receiver_task.c](receiver_task.c)
+opens one local receiver at frame zero and calls `d13_decide` for each batch. The harness
+provides the stack, enables VFP in the R5F instruction model and writes complete 272-byte
+OT12 copies plus ingress metadata to virtual RAM. The 1,000,000-instruction cap per call
+detects a missing return. No incoming ELF or binary is accepted as the receiver.
+
+[receiver_cases.py](receiver_cases.py) generates a bitwise CRC-32C. A separate
+[Python witness](../distributed/ballot.py) computes the expected votes and latches.
+The fault cases specify surviving sources and rejection counts independently. The harness
+compares the 15 decision fields and next frame byte for byte. A fresh `--out` directory
+receives `receipt.json` with source, ELF, text and input hashes, build flags, versions,
+function entry counts and decisions. Omit `--out` for console results.
+
+| Cases | Checked behavior |
+| --- | --- |
+| `switch-0` through `switch-9`, `unlimited` | All six thrust/tilt pairs, four surfaces, lane changes, two or one compatible pair, holds and recovery. |
+| `integrity` | CRC faults on either path, duplicate copies, conflicting valid bodies, both copies lost to CRC and continued exclusion. |
+| `restart`, `age` | Invalid new-boot proposals, stale boot replay, rejoin on clean observation 20, reopening in used RAM, 200 µs accepted and 201 µs rejected. |
+| `strict`, `one-frame`, `two-clean` | After 20 complete frames and one frame with one surviving lane, the strict receiver still holds at frame 23. The two optional policies resume at frames 21 and 23 respectively. |
+
+The 17 cases cover 223 decisions and 1,323 copies. Two deferred copies are inspected
+again, giving 1,325 entries each to `n12_receive` and `n12_crc32c`. The model observes
+453 entries to `m11_pick`.
+
+### Optional distributed trace
+
+After [building triplex_node](../distributed/README.md), generate one local case with
+[the descent runner](../descent/run.py). Skip the first command for an existing case.
+
+```sh
+python3 -B simulation/descent/run.py --build ../ot-host --id endpoint-reset --out ../receiver-study
+python3 -B simulation/peripheral/receiver.py --zig zig --trace ../receiver-study/runs/endpoint-reset --out ../receiver-trace
+```
+
+`--trace` adds ten independent receiver instances. [receiver_trace.py](receiver_trace.py)
+accepts a directory matching the case ID, `endpoint` descent, `strict` recovery,
+no `latch_us` and only `station-loss` or `restart` events. It checks regular files,
+sizes, input digests and the local verifier hashes, recomputes the CSV and observed
+results, and replays the recorded A/B bytes at release +100/+200 µs. The receipt
+adds an aggregate `trace` object. The `endpoint-reset` run covered 1,738 frames,
+17,380 decisions and five limited commands. The largest adjacent thrust difference
+was 800.0000000000005 N with binary64 rounding.
+
+Receipts are unsigned. The harness neither executes nor verifies the originating
+engine binary. Use the distributed verifier separately. This experiment exercises
+receiver instructions in isolation. It provides no board startup, IRQ/DMA integration,
+physical timing, plant response, whole-vehicle safety or certification evidence.

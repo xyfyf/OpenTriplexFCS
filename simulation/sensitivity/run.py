@@ -7,9 +7,7 @@ import hashlib
 import io
 import json
 import math
-import os
 from pathlib import Path
-import stat
 import subprocess
 import sys
 
@@ -20,6 +18,7 @@ try:
     from execute import ABI
     from profile13 import PERIOD, SCHEMA, load, require, unique
     import records
+    from study_files import check_inputs, check_runs, exact_selection, outside, read_local
 finally:
     del sys.path[:2]
 
@@ -68,7 +67,7 @@ REPORT_LIMIT = 131072
 
 
 def cases(full, timing=False):
-    require((SCHEMA, ABI, PERIOD) == ("opentriplex-distributed-1", 0xD3050000, 5000),
+    require((SCHEMA, ABI, PERIOD) == ("opentriplex-distributed-1", 0xD3060000, 5000),
             "unsupported distributed scenario, worker ABI or period")
     result = {}
     for start, baseline, feedforward in ENDPOINTS:
@@ -111,21 +110,6 @@ def crossing(rows, attempts):
     # Input frame k produces the sample at (k+1)*DT. The earlier sample
     # above the plane therefore belongs to time (attempts-1)*DT.
     return (attempts-1 + fraction)*DT, v0 + fraction*(v1-v0)
-
-
-def read_local(path, limit):
-    """Read only the bounded regular file checked under its original path."""
-    records.validate_case(path.parent, ())
-    info = path.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and
-            not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
-            "unsafe study file")
-    require(info.st_size <= limit, "oversized study file")
-    with path.open("rb") as source:
-        require(os.path.samestat(info, os.fstat(source.fileno())), "study file replaced")
-        data = source.read(info.st_size + 1)
-    require(len(data) == info.st_size, "study file size changed")
-    return data
 
 
 def measure(folder, case, raw, timing=False):
@@ -200,45 +184,10 @@ def compare(pairs, folder, timing=False):
     return table.getvalue().encode("ascii")
 
 
-def exact_selection(folder, names):
-    records.validate_case(folder, ())
-    missing = set(names)
-    with os.scandir(folder) as entries:
-        for entry in entries:
-            require(entry.name in missing, "wrong study selection or case set")
-            missing.remove(entry.name)
-    require(not missing, "wrong study selection or case set")
-
-
-def check_inputs(sources, inputs):
-    exact_selection(sources, (name + ".json" for name in inputs))
-    for name, raw in inputs.items():
-        require(read_local(sources / (name + ".json"), records.LIMITS["scenario.json"]) == raw,
-                "changed study input")
-
-
-def check_runs(runs, inputs):
-    exact_selection(runs, inputs)
-    snapshot = records.validate_run(runs, inputs)
-    require(all((runs / name / file).lstat().st_nlink == 1
-                for name in inputs for file in records.FILES), "linked study evidence")
-    return snapshot
-
-
 def study(build, destination, full, replay, timing=False):
     pairs = cases(full, timing)
     inputs = {case["id"]: raw for group in pairs.values() for case, raw in group}
-    # Inspect the original path before resolve() can hide a directory link.
-    target = destination.absolute()
-    for parent in (target, *target.parents):
-        try:
-            parent.lstat()
-        except FileNotFoundError:
-            continue
-        records.validate_case(parent, ())
-        break
-    require(not destination.resolve().is_relative_to(HERE.parents[1]),
-            "keep evidence outside the repository")
+    outside(destination)
     sources = destination / "cases"
     runs = destination / "runs"
     comparison = destination / "comparison.csv"

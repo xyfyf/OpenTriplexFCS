@@ -31,6 +31,23 @@ python -B simulation/reference/effects.py ../ot-delayed/split-3400
 
 Linux GCC Release 对照中，225 帧全部完成复算。100 帧窗内的位置、角速度与推力分量峰值误差约为 2.41e-11 m、1.25e-11 rad/s 和 1.74e-7 N。步末力矩最小距离的峰值出现在第 200 帧，为 1.711 N·m。忽略延迟后，第 0 帧垂速即不符合记录。改变切换时刻也会影响可用报文和后续闭环指令，与默认运行之间的差异包含这些影响。
 
+### 改变实际推力的响应速度
+
+`thrust_tau_ms` 是可选的 45 至 250 之间的整数，省略时使用 45 ms。六个站在整次运行中共用这一时间常数。机体模型、审计和独立复算使用该参数。控制通道和接收端不会收到这个值，仍可对运动状态和作动器反馈的变化作出响应。
+
+目标推力恒为 `U`、起始推力为 `T`、时长 `dt` 以秒计时，参考解为 `U + (T − U) exp(−dt / τ)`，其中 `τ = thrust_tau_ms / 1000`。失效站从帧首起目标推力为零。若帧内锁存新指令，第二段从锁存时已经达到的实际推力继续计算，前后两段共用相同的时间常数。倾转和舵面动态以及下表数值容差均保持不变。
+
+下例保留单站不同来源场景的原检查点，同时设置 120 ms 的时间常数与 3,400 µs 的锁存时刻。
+
+```sh
+python -c "import json, pathlib as p; c=json.loads(p.Path('simulation/distributed/cases/station-split.json').read_bytes()); c.update(id='split-3400-120', latch_us=3400, thrust_tau_ms=120); json.dump(c, open('../ot-reference/split-3400-120.json', 'x'))"
+python -B simulation/distributed/run.py --build ../ot-reference --case ../ot-reference/split-3400-120.json --out ../ot-slow
+python -B simulation/distributed/run.py --build ../ot-reference --case ../ot-reference/split-3400-120.json --verify ../ot-slow
+python -B simulation/reference/effects.py ../ot-slow/split-3400-120
+```
+
+Linux GCC Release 对照中，225 帧均通过复算。100 帧窗内的推力分量峰值误差约为 3.05e-9 N，步末力矩最小距离的峰值为 0.813 N·m，出现在第 215 帧。`effects.py` 在每帧内对拼出的实际请求和全部备选提案使用相同的时间常数。比较不同运行时，结果还包含后续请求和表决变化的影响。
+
 ## 如何比较
 
 每帧 5 ms。按 `end` 中 0 至 5 号端点的推力、倾角和 6 至 9 号端点的舵偏重组 16 项请求，要求与 `command` 完全相同。每个 `station-loss` 事件在区间 `[start, end)` 内生效，重叠掩码按位或。初态取合成悬停平衡。所有成功帧都做两组比较，长任务同样逐帧核对。

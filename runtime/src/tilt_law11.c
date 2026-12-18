@@ -2,6 +2,7 @@
  * Synthetic, local path-tracking transition. Only measured/estimated
  * variables and a reference enter this law. No fault-injection interface. */
 #include "tilt_internal.h"
+#include <stddef.h>
 
 static bool inputs(const F11Law *s,const F11Sense *m,const F11Target *r)
 {
@@ -214,7 +215,7 @@ static void attitude(F11Law *s,const F11Sense *m,const F11Target *r,const Est *e
         y->demand[i+1]=inertia[i]*accel[i]+(inertia[k]-inertia[j])*om[j]*om[k];
     }
 }
-static bool allocate(const F11Sense *m,const Est *e,F11Action *y)
+static bool allocate(const F11Sense *m,const Est *e,const F11Effort *request,F11Action *y)
 {
     F11Problem p={0};
     double qs=e->qS,k=.5/fmax(8.,m->speed);
@@ -259,11 +260,33 @@ static bool allocate(const F11Sense *m,const Est *e,F11Action *y)
             p.target[0]=y->force_goal=y->demand[0]=hi;
         }
     }
+    if(request){
+        /* Intersect the existing box with each local slew bound. A failed
+         * station is forced off immediately. Saturating the final solution
+         * instead would invalidate both the optimum and the residual. */
+        for(unsigned j=0;j<6;j++){
+            if(request->step>0.&&!(m->unavailable&(1u<<j))){
+                double last=request->previous[j];
+                if(!valid(last,0.,7000.))return false;
+                p.lo[j]=fmax(p.lo[j],last-request->step);
+                p.hi[j]=fmin(p.hi[j],last+request->step);
+            }
+            p.preference[j]=bound(m->feedback.thrust[j],0.,p.hi[j]);
+        }
+        for(unsigned i=0;i<4;i++){
+            double divisor=request->divisor[i];
+            if(!valid(divisor,.1,1000.))return false;
+            p.target[i]/=divisor;
+            for(unsigned j=0;j<F11_EFFECTORS;j++)p.b[i][j]/=divisor;
+        }
+    }
     double x[F11_EFFECTORS];
     if(!f11_allocate(&p,x,y->residual,&y->iterations))return false;
     for(unsigned i=0;i<6;i++)y->command.thrust[i]=x[i];
     for(unsigned i=0;i<4;i++){
         y->command.surface[i]=x[i+6];
+        /* Keep the original alarm thresholds in physical units. */
+        if(request)y->residual[i]*=request->divisor[i];
         if(fabs(y->residual[i])>(i==3?50.:150.))y->limited|=1u<<i;
     }
     return f11_bounds(&y->command);
@@ -272,8 +295,8 @@ bool f11_control(F11Law *state,const F11Sense *m,const F11Target *target,F11Acti
 {
     return f11_control_profile(state,m,target,0.,out);
 }
-bool f11_control_profile(F11Law *state,const F11Sense *m,const F11Target *target,
-                         double climb_accel,F11Action *out)
+static bool control(F11Law *state,const F11Sense *m,const F11Target *target,
+                    double climb_accel,const F11Effort *request,F11Action *out)
 {
     if(!out||!valid(climb_accel,-.5,.5)||!inputs(state,m,target))return false;
     Est e;
@@ -281,9 +304,22 @@ bool f11_control_profile(F11Law *state,const F11Sense *m,const F11Target *target
     if(fabs(e.rpy[0])>.44||fabs(e.rpy[1])>.44||fabs(e.rpy[2])>.8)return false;
     F11Law next=*state;
     F11Action result={0};
-    longitudinal(&next,m,target,&e,climb_accel,&result);
-    attitude(&next,m,target,&e,&result);
-    if(!allocate(m,&e,&result))return false;
+    if(request){
+        if(m->retain||m->jammed||m->synchronize||!valid(request->step,0.,7000.)||
+           !valid(request->demand[0],0.,42000.))return false;
+        /* The straight-line profile integrators are frozen. This experiment
+         * never blends the new wrench back into normal path tracking. */
+        next.pitch_ref=next.roll_ref=next.tilt_ref=next.crab=0.;
+        for(unsigned i=0;i<4;i++){
+            if(!valid(request->demand[i],-1.e6,1.e6))return false;
+            result.demand[i]=request->demand[i];
+        }
+        result.force_goal=request->demand[0];
+    }else{
+        longitudinal(&next,m,target,&e,climb_accel,&result);
+        attitude(&next,m,target,&e,&result);
+    }
+    if(!allocate(m,&e,request,&result))return false;
     if(result.withheld>0.)next.height_i=fmin(next.height_i,state->height_i);
     next.steps++;
     for(unsigned i=0;i<4;i++){
@@ -293,4 +329,14 @@ bool f11_control_profile(F11Law *state,const F11Sense *m,const F11Target *target
     *state=next;
     *out=result;
     return true;
+}
+bool f11_control_profile(F11Law *state,const F11Sense *m,const F11Target *target,
+                         double climb_accel,F11Action *out)
+{
+    return control(state,m,target,climb_accel,NULL,out);
+}
+bool f11_control_effort(F11Law *state,const F11Sense *m,const F11Target *target,
+                        const F11Effort *request,F11Action *out)
+{
+    return request&&control(state,m,target,0.,request,out);
 }

@@ -35,6 +35,17 @@ def validated(case):
     return load(json.dumps(case).encode())
 
 
+def short_loss():
+    case = example()
+    case.update(descent="endpoint", confirm_frames=6, evidence_policy="integrated",
+                coast_ms=500, coast_control=True, rate_guard=True, inertial_guard=True,
+                dual_window=True, thrust_tau_ms=100, feedback_noise_n=50)
+    case["events"].extend([dict(kind="tracker-drop", start=25, end=48, lanes=7),
+                           dict(kind="station-loss", start=25, end=48, stations=1)])
+    case["expect"]["checkpoints"] = [dict(frame=25, check=dict(sent=7))]
+    return validated(case)
+
+
 def records(case):
     # Use the exact JSON value types seen by the audit process.
     return [json.loads(json.dumps(item)) for item in simulate(BINARY, case)]
@@ -62,6 +73,22 @@ def sequence(frames, events, points):
 
 
 class Format(unittest.TestCase):
+    def test_descent_configuration_is_explicit(self):
+        options = dict(descent="endpoint", confirm_frames=6, evidence_policy="integrated",
+                       coast_ms=500, coast_control=True, rate_guard=True, inertial_guard=True,
+                       dual_window=True, thrust_tau_ms=250, feedback_noise_n=50)
+        self.assertEqual(validated(dict(example(), **options))["confirm_frames"], 6)
+        for change in (dict(descent="all"), dict(descent="isolate"), dict(confirm_frames=3),
+                       dict(confirm_frames=6.), dict(evidence_policy="auto"), dict(coast_ms=501),
+                       dict(dual_window=False), dict(coast_control=1), dict(thrust_tau_ms=44),
+                       dict(thrust_tau_ms=251), dict(thrust_tau_ms=100.), dict(feedback_noise_n=0),
+                       dict(feedback_noise_n=True), dict(feedback_noise_n=49)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validated(dict(example(), **(options | change)))
+        for field in ("confirm_frames", "coast_control", "coast_ms", "evidence_policy"):
+            with self.assertRaises(ValueError):
+                validated(dict(example(), **{field: options[field]}))
+
     def test_public_inputs(self):
         for file in [*HERE.glob("cases/*.json"), *HERE.glob("missions/*.json")]:
             self.assertEqual(load(file.read_bytes())["id"], file.stem)
@@ -167,7 +194,10 @@ class Integration(unittest.TestCase):
     def test_private_input_contract(self):
         for role, hello in (("lane", (0, 1, 0)), ("end", (1, 0, 0)), ("plant", (10, 0, 0)),
                             ("end", (ABI, 3, 0)), ("plant", (ABI | 10, 3199, 0)),
-                            ("plant", (ABI | 10, 5000, 0)), ("plant", (0xD304000A, 0, 0))):
+                            ("plant", (ABI | 10, 5000, 0)), ("plant", (0xD305000A, 0, 0)),
+                            ("plant", (ABI | 10, 0, 44)), ("plant", (ABI | 10, 0, 251)),
+                            ("end", (ABI, 0, 2)), ("lane", (ABI | 0x0500, 1, 0)),
+                            ("lane", (ABI | 0x0840, 1, 0)), ("lane", (ABI | 0x0480, 1, 0))):
             result = subprocess.run([BINARY, role], input=struct.pack("=3I", *hello),
                                     capture_output=True, timeout=5)
             self.assertEqual((result.returncode, result.stdout), (2, b""))
@@ -179,6 +209,35 @@ class Integration(unittest.TestCase):
             self.assertNotEqual(worker.returncode, 0)
             self.assertNotIn(b"Traceback", worker.stderr)
             self.assertNotIn(os.fsencode(d), worker.stderr)
+
+    def test_integrated_station_loss_and_unavailable_tracker(self):
+        case = short_loss()
+        rows = records(case)
+        audit(case, stream(rows))
+        for k in range(25, 31):
+            self.assertEqual(rows[k]["height_source"], [2, 2, 2])
+            self.assertTrue(all(v is not None for v in rows[k]["coast_control"]))
+            self.assertTrue(all(d[2] == 0 for d in rows[k]["descent"]))
+        self.assertEqual(rows[31]["coast_control"], [None]*3)
+        self.assertTrue(all(d[1:3] == [6, 1] for d in rows[31]["descent"]))
+        self.assertTrue(all(c[:3] == [1, 7, 1] for c in rows[31]["coast"]))
+        self.assertEqual(rows[31]["command"][0], rows[30]["command"][0] - 800.)
+        for field, k, i, j in (("coast", 28, 1, 1), ("coast", 31, 2, 2),
+                               ("descent", 31, 2, 2), ("descent", 31, 0, 7),
+                               ("descent", 31, 1, 8), ("end", 31, 0, 13)):
+            with self.subTest(field=field, index=j), self.assertRaisesRegex(ValueError, f"frame {k}:"):
+                wrong = deepcopy(rows)
+                wrong[k][field][i][j] += 1
+                audit(case, stream(wrong))
+        wrong = deepcopy(rows)
+        wrong[29]["coast_control"][1] = None
+        with self.assertRaisesRegex(ValueError, "frame 29:"):
+            audit(case, stream(wrong))
+        # Changing a receiver and its echo together still cannot change a vote.
+        wrong = deepcopy(rows)
+        wrong[31]["end"][0][13] = wrong[31]["command"][0] = 0.
+        with self.assertRaisesRegex(ValueError, "endpoint 0"):
+            audit(case, stream(wrong))
 
     def test_disposition_and_wiring(self):
         result = audit(self.case, stream(self.rows), io.StringIO())

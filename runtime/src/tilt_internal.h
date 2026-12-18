@@ -10,6 +10,15 @@ enum { F11_FRAME_US = 1000000 / F11_HZ };
 bool f11_integrate_us(F11Plant *p, const F11World *w, const F11Actuators *cmd,
                       unsigned duration_us, unsigned substeps);
 
+/* Private SIL input for redistributing an externally requested wrench with
+ * vertical axes. The caller supplies no plant state or solver coefficients.
+ * A zero step limit disables the optional bound around the last publication. */
+typedef struct {
+    double demand[4], divisor[4], previous[F11_STATIONS], step;
+} F11Effort;
+bool f11_control_effort(F11Law *state, const F11Sense *sense, const F11Target *target,
+                        const F11Effort *effort, F11Action *out);
+
 static const double station_x[]={.7,.7,-1.4,.7,.7,-1.4};
 static const double station_y[]={-4.,-1.7,-1.1,4.,1.7,1.1};
 static const double reaction[]={.08,-.08,.08,-.08,.08,-.08};

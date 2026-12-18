@@ -8,6 +8,7 @@ from functools import reduce
 from operator import or_
 
 from ballot import Witness, decode, edges
+from descent_check import DescentCheck
 from profile13 import ENDS, FIELDS, LANES, REAL, check_int, exact, require, unique
 
 STATUS = {1: "RUNNING", 2: "GROUND", 3: "NUMERIC", 4: "HORIZON"}
@@ -334,7 +335,18 @@ class VerticalCheck:
 class Observer:
     def __init__(self, case):
         self.network = Network(case["events"], case.get("latch_us", 0))
-        self.ends = [Witness(i, case.get("gap_policy", "strict")) for i in ENDS]
+        self.ends = [Witness(i, case.get("gap_policy", "strict"), case.get("descent") == "endpoint")
+                     for i in ENDS]
+        self.coast = "coast_ms" in case
+        self.descent = (DescentCheck(case["descent"], case.get("confirm_frames", 3), self.coast,
+                                     case.get("feedback_noise_n", 0),
+                                     case.get("evidence_policy") == "windowed",
+                                     case.get("evidence_policy") == "integrated",
+                                     case.get("coast_control", False))
+                        if "descent" in case else None)
+        self.keys = KEYS + (("descent",) if self.descent else ()) + (("coast",) if self.coast else ())
+        if case.get("coast_control"):
+            self.keys += ("coast_control",)
         self.height_check = case.get("height_check", False)
         self.rate_guard = case.get("rate_guard", False)
         self.inertial_guard = case.get("inertial_guard", False)
@@ -354,12 +366,15 @@ class Observer:
         speed = self.prior[8] if self.prior else 0.
         active = [e for e in self.network.events if e["start"] <= k < e["end"]]
         measured = mask(i for i in LANES if item["status"][i] in (0, 2, 3))
+        pairs = [] if self.coast else None
         for i in LANES:
             bit = 1 << i
             shape(nav[i], 2)
             finite(nav[i])
             local = [e for e in active if e.get("lanes", 0) & bit]
             primary, v, reference, rate = vertical_instruments(k, local, down, speed, *nav[i])
+            if self.coast:
+                pairs.append((reference, rate))
             if measured & bit:
                 require(raw[i] == primary, "primary altitude injection mismatch")
             else:
@@ -382,10 +397,12 @@ class Observer:
                 want = reference if source == 1 else raw[i]
                 require((offers[i][2], offers[i][5]) == (want, rate if quality & 4 else v),
                         "packet differs from chosen vertical instruments")
+        if self.descent:
+            self.descent.frame(item, offers, reset, self.prior, pairs)
         return max((abs(raw[i] - down) for i in LANES if measured & (1 << i)), default=0.), measured
 
     def frame(self, k, item):
-        exact(item, KEYS)
+        exact(item, self.keys)
         require(type(item["frame"]) is int and k == item["frame"] and
                 k < self.frames and self.status == "RUNNING", "non-contiguous or extra frame")
         shape(item["status"], 3)

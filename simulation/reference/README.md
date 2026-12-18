@@ -31,6 +31,23 @@ python -B simulation/reference/effects.py ../ot-delayed/split-3400
 
 In a Linux GCC Release run all 225 samples were compared. The 100-frame window peaks were about 2.41e-11 m for position, 1.25e-11 rad/s for angular rate and 1.74e-7 N for thrust. The peak minimum moment difference was 1.711 N·m at frame 200. A check that ignored the delay already disagreed on vertical velocity at frame 0. Changing the latch also affects packet eligibility and later closed-loop requests. The difference from the default run combines those effects.
 
+### Change the physical thrust response
+
+`thrust_tau_ms` is an optional integer from 45 through 250. Omitting it uses 45 ms. One value applies to all six stations for the entire run. The plant, audit and independent replay use this setting. The control lanes and receivers never receive it. They can still respond to changed motion and actuator feedback.
+
+For a constant target `U`, initial thrust `T` and duration `dt` in seconds, the reference predicts `U + (T − U) exp(−dt / τ)`, with `τ = thrust_tau_ms / 1000`. A lost station has target zero from the frame boundary. At a command latch, use the thrust already reached as the initial value for the second segment. Both segments keep the same time constant. Tilt and surface dynamics and the numerical tolerances below stay unchanged.
+
+The following copy preserves the station-split checkpoints and combines a 120 ms response with a 3,400 µs latch.
+
+```sh
+python -c "import json, pathlib as p; c=json.loads(p.Path('simulation/distributed/cases/station-split.json').read_bytes()); c.update(id='split-3400-120', latch_us=3400, thrust_tau_ms=120); json.dump(c, open('../ot-reference/split-3400-120.json', 'x'))"
+python -B simulation/distributed/run.py --build ../ot-reference --case ../ot-reference/split-3400-120.json --out ../ot-slow
+python -B simulation/distributed/run.py --build ../ot-reference --case ../ot-reference/split-3400-120.json --verify ../ot-slow
+python -B simulation/reference/effects.py ../ot-slow/split-3400-120
+```
+
+All 225 samples passed a Linux GCC Release cross-check. The 100-frame window thrust error peaked at approximately 3.05e-9 N. The peak minimum moment difference was 0.813 N·m at frame 215. Within each frame `effects.py` uses the selected time constant for both the assembled request and every alternative. Comparing separate runs also includes changes in later requests and votes.
+
 ## Comparison
 
 Each frame lasts 5 ms. The checker assembles 16 requests from the thrust and tilt outputs of receivers 0 through 5 and surface deflections from receivers 6 through 9 in `end`. These must match `command` exactly. Each `station-loss` applies on `[start, end)`, with overlapping station masks combined by bitwise OR. The initial state is synthetic equilibrium hover. Both comparisons cover every successful interval, including long missions.

@@ -8,7 +8,7 @@
 
 ## 复现
 
-在仓库根目录使用 Python 3.10 及以上版本和标准库。若已有当前[分布式仿真入口](../distributed/run.py)生成的 D305 记录，请从第四条命令开始。生成物应留在仓库外。
+在仓库根目录使用 Python 3.10 及以上版本和标准库。若已有当前[分布式仿真入口](../distributed/run.py)生成的 D306 记录，请从第四条命令开始。生成物应留在仓库外。
 
 ```sh
 cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release

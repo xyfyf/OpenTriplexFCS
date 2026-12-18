@@ -175,7 +175,15 @@ bool d13_decide(D13End *end, unsigned frame, const D13Copy *copies,
     } else end->full = 0;
     if (result.ballot.pairs == 1u) end->blocked |= d->eligible & ~d->votes;
     if (end->index < F11_STATIONS) {
-        end->primary = result.delivered.thrust[end->index];
+        double request = result.delivered.thrust[end->index];
+        /* Limit relative to this endpoint's actual last latch, even when
+         * the sender changes. Holds above never advance a hidden ramp.
+         * Apply to all six stations. A receiver has no global fault mask. */
+        if (end->limit_step) {
+            if (request > end->primary + D13_STEP_N) request = end->primary + D13_STEP_N;
+            if (request < end->primary - D13_STEP_N) request = end->primary - D13_STEP_N;
+        }
+        end->primary = request;
         end->secondary = result.delivered.tilt[end->index];
     } else end->primary = result.delivered.surface[end->index - F11_STATIONS];
     return true;

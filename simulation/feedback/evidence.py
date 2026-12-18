@@ -69,7 +69,7 @@ class SummaryHash:
 
 def tools():
     paths = {name: DISTRIBUTED / name for name in
-             ("audit.py", "ballot.py", "profile13.py", "execute.py", "run.py")}
+             ("audit.py", "ballot.py", "descent_check.py", "profile13.py", "execute.py", "run.py")}
     paths.update({"reference/check.py": SIM / "reference/check.py",
                   "reference/dynamics.py": SIM / "reference/dynamics.py",
                   "simulation/records.py": SIM / "records.py"})

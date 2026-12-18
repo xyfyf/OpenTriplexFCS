@@ -1,6 +1,6 @@
 # Static moment reserve after station loss
 
-[简体中文](README.zh-CN.md) · [Simulation guide](../README.md) · [Station-loss timing](../sensitivity/README.md) · [Earlier static bounds](../../docs/v011/data/authority.csv)
+[简体中文](README.zh-CN.md) · [Simulation guide](../README.md) · [Yaw and lift](Yaw.md) · [Descent trials](../descent/README.md) · [Station-loss timing](../sensitivity/README.md) · [Earlier static bounds](../../docs/v011/data/authority.csv)
 
 **The separate roll, pitch and yaw tests can all pass while a simultaneous demand fails.** In the synthetic model, lose station 0 with the CG at the geometric origin. At a 7,000 N limit per surviving station and 2,000 kg, all six individual signed demands below are feasible. One combined demand exceeds the available upward force by 34.996429 N. At the reference 2,400 kg, even zero-moment hover is impossible.
 
@@ -17,7 +17,7 @@ python -B simulation/authority/authority_check.py ../ot-authority
 
 `run.py --verify ../ot-authority` also invokes the checker without solving. An error returns a nonzero exit code. The [checker](authority_check.py) has no dependency on the [solver](run.py) or the [earlier sizing tool](../../tools/authority11.py).
 
-The two tested environments produced byte-identical results. Times in seconds are medians of three fresh Python processes including interpreter startup, with Linux already running. These are local observations.
+The two tested environments produced byte-identical results. Times in seconds are medians of three fresh Python processes including interpreter startup, with Linux already running. These local timings cover the original ten reserve tests. Discovery also runs the separate yaw study tests.
 
 | Host | Full check, no files | Independent check | 10 tests |
 | --- | ---: | ---: | ---: |

@@ -71,7 +71,8 @@ def path_rules(path, raw):
         yield "credential-file"
     if name.endswith(".log") and ARCHIVES.get(path) != sha256(raw).hexdigest():
         yield "raw-log"
-    if name in {"receipt.json", "stderr.txt", "trace.jsonl", "certificates.json", "observability.csv"} or (
+    if name in {"receipt.json", "stderr.txt", "trace.jsonl", "certificates.json",
+                "observability.csv", "descent.csv"} or (
             name == "trace.csv" and (path not in REGISTERS or not raw.startswith(REGISTERS[path]))):
         yield "run-output"
 
@@ -99,6 +100,11 @@ COMPARISON = {"onset_frame", "onset_s", "delta_down_mps", "delta_crossing_s"} | 
 LAB_MARK = '<meta name="opentriplex-output" content="local-lab">'
 COMPARISON_MARK = '<meta name="opentriplex-output" content="local-comparison">'
 TIMING_MARK = '<meta name="opentriplex-output" content="local-timing">'
+DESCENT_MARK = '<meta name="opentriplex-output" content="local-descent">'
+DESCENT = {"id", "family", "terminal", "descent", "onset_frame", "thrust_tau_ms", "off_vector_frames",
+           "lane0_confirm_frame", "peak_request_step_n", "clipped_station_frames"}
+YAW = {"lost", "cg", "trim_max_N", "fixed_yaw_Nm", "limited_yaw_Nm", "nearest_weight_yaw_Nm"}
+YAW_SWEEP = {"rating_N", "total", "trim", "within_174", "yaw_limit_Nm", "within_limit", "free"}
 TIMING = {"onset_frame", "profile", "latch_us", "legacy_crossing_s", "latched_crossing_s",
           "delta_crossing_s", "legacy_held_frames", "latched_held_frames", "delta_held_frames"}
 OBSERVABILITY = {"case", "peak_down_error_m", "max_abs_height_error_m", "pair_frames",
@@ -117,6 +123,12 @@ def generated(body):
         if ('"opentriplex-static-reserve-1"' in body and '"cases"' in prefix
                 and '"thrust_N"' in prefix and '"inputs"' in body):
             return "static-reserve"
+        if ('"opentriplex-static-yaw-1"' in body and '"cases"' in body
+                and '"inputs"' in body and '"cg0-loss0"' in body):
+            return "static-yaw"
+        if ('"opentriplex-receiver-instructions-1"' in body and '"synthetic-instruction"' in body
+                and all(key in body for key in ('"source_sha256"', '"elf_sha256"', '"records"'))):
+            return "simulation-receipt"
         try:
             first, _ = json.JSONDecoder().raw_decode(prefix)
         except (ValueError, RecursionError):
@@ -150,6 +162,8 @@ def generated(body):
             return "local-comparison"
         if TIMING_MARK in prefix and "const runs = [[[" in body:
             return "local-timing"
+        if DESCENT_MARK in prefix and "const [lead, pairs, cases, samples] = [" in body:
+            return "local-descent"
         if ('data-t="viewer"' in prefix and "<title>OpenTriplexFCS</title>" in prefix
                 and VIEWER_DATA.search(body)):
             return "local-viewer"
@@ -158,7 +172,8 @@ def generated(body):
         if (header == "rating_N,total,trim,axis,box"
                 or header.startswith("cg,x_m,y_m,lost,max_trim_N,max_axis_N,max_box_N,trim_rating_N,")):
             return "static-reserve"
-        if any(key in header for key in ("off_vector", "delta_crossing_s", "alarm_45_frames")):
+        if any(key in header for key in ("off_vector", "delta_crossing_s", "alarm_45_frames",
+                                         "within_174", "nearest_weight_yaw_Nm")):
             try:
                 fields = set(next(csv.reader([header], strict=True)))
             except csv.Error:
@@ -171,6 +186,10 @@ def generated(body):
                 return "timing-comparison"
             if OBSERVABILITY <= fields:
                 return "observability-comparison"
+            if DESCENT <= fields:
+                return "descent-comparison"
+            if YAW <= fields or YAW_SWEEP <= fields:
+                return "static-yaw"
     return None
 
 

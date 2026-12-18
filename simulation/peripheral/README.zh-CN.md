@@ -70,3 +70,65 @@ C 任务先检查等待时间，再处理完成信号。短时间间隔采用 32
 等待阈值为 96 个刻度，本次首次检测到超时时已过去 97 个刻度。实验仅验证指令和状态转换。
 寄存器映射、DMA 时序、虚拟时钟和复位过程均为合成模型，未覆盖实际板级启动、中断、
 缓存一致性、实时性、物理验证或适航取证。实验无需操作系统调度，也不访问物理设备。
+
+## Cortex-R5F 上的 OT12 接收端
+
+**三个发送端各自增加 800 N，表决选中的推力却可能增加 860 N。**
+倾角提案变化使表决从 0 号源切换到 2 号源。对同一批六份报文，0 号站的推力从
+3,900 N 上升到 4,760 N，启用接收端限幅后只升到 4,700 N。随后在高推力试验中，
+连续保持两帧时锁存值仍为 4,700 N，下一次接受请求后才升到 5,500 N。
+
+先运行仅需标准库的测试，再执行大端指令回放。Linux x86-64、CPython 3.12 环境可在
+仓库外安装 [requirements-linux-x86_64.txt](requirements-linux-x86_64.txt) 锁定的依赖包。
+
+```sh
+python3 -B simulation/peripheral/test_receiver.py
+python3 -B simulation/peripheral/receiver.py --zig zig --out ../receiver-run
+```
+
+[receiver.py](receiver.py) 直接编译原有的[接收端](../distributed/receiver.c)、
+[传输层](../../hardware/sil/transport12.c)、[表决逻辑](../../runtime/src/mission11.c)
+和[边界检查](../../runtime/src/tilt_plant11.c)。独立链接时只保留可达代码，
+包括 Zig 自带的 musl `fabs`、`fmax` 及编译器内存操作例程。关闭函数内联与浮点运算收缩。
+[receiver_task.c](receiver_task.c) 在第 0 帧初始化一个本地接收端，每批调用一次
+`d13_decide`。测试程序提供栈，在 R5F 指令模型中启用 VFP，并将完整的 272 字节 OT12
+副本及入口元数据写入虚拟 RAM。每次调用最多执行 1,000,000 条指令，以检测未正常返回。
+接收端镜像只在本次运行中编译，不接收外部 ELF 或其他二进制镜像。
+
+[receiver_cases.py](receiver_cases.py) 逐位计算 CRC-32C。
+独立的 [Python 参考模型](../distributed/ballot.py) 计算预期表决和锁存值。
+故障场景单独指定可用源和拒收次数。测试程序逐字节比较 15 个判决字段和下一帧编号。
+新建的 `--out` 目录中会生成 `receipt.json`，记录源码、ELF、代码段和输入哈希、
+编译参数、版本、函数入口计数及逐帧判决。省略 `--out` 时仅显示终端结果。
+
+| 场景 | 检查内容 |
+| --- | --- |
+| `switch-0` 至 `switch-9`、`unlimited` | 六对推力和倾角、四个舵面、换源、两对或一对相容提案、保持与恢复。 |
+| `integrity` | 任一路 CRC 错误、重复副本、两份校验有效但内容冲突、两路 CRC 均失败及持续隔离。 |
+| `restart`、`age` | 新代次无效提案、旧代次重放、第 20 次连续有效观测后重入、在原 RAM 中重新初始化、接受 200 µs 而拒绝 201 µs。 |
+| `strict`、`one-frame`、`two-clean` | 连续 20 帧完整后有一帧仅剩一路，严格策略到第 23 帧仍保持，另两种策略分别在第 21、23 帧恢复。 |
+
+17 组场景共覆盖 223 次判决、1,323 份副本。另有两份延迟副本被复查，
+`n12_receive` 和 `n12_crc32c` 各执行 1,325 次，`m11_pick` 执行 453 次。
+
+### 可选的分布式轨迹复核
+
+[构建 triplex_node](../distributed/README.zh-CN.md) 后，用[下降试验入口](../descent/run.py)
+生成一组本地记录。已有对应记录时跳过第一条命令。
+
+```sh
+python3 -B simulation/descent/run.py --build ../ot-host --id endpoint-reset --out ../receiver-study
+python3 -B simulation/peripheral/receiver.py --zig zig --trace ../receiver-study/runs/endpoint-reset --out ../receiver-trace
+```
+
+`--trace` 会额外运行十个独立接收端。[receiver_trace.py](receiver_trace.py)
+要求目录名与场景 ID 一致，下降方案为 `endpoint`、恢复策略为 `strict`，
+未设置 `latch_us`，事件仅限 `station-loss` 和 `restart`。入口检查常规文件、
+大小、输入摘要和本地审核脚本哈希，重新计算 CSV 及观测结果，然后按发布后
+100 和 200 µs 的到达时刻重放记录中的 A、B 两路原始字节。回执增加 `trace` 汇总。
+`endpoint-reset` 实测 1,738 帧、17,380 次判决和 5 次限幅。由于双精度舍入，
+相邻推力命令的最大差值为 800.0000000000005 N。
+
+回执未签名。本入口不执行也不核验生成轨迹的引擎二进制文件，可另用分布式验证器检查。
+实验仅覆盖独立接收端指令，未验证板级启动、中断与 DMA 集成、物理时序、飞行器响应、
+整机安全性或适航取证。

@@ -5,6 +5,22 @@ import math
 import re
 
 SCHEMA = "opentriplex-distributed-1"
+DESCENT = ("isolate", "direct", "local", "endpoint")
+NOISE = (0, 5, 25, 50)
+
+
+def lane_index(case, lane):
+    """Static experiment selection. No event can switch modes in flight."""
+    code = DESCENT.index(case["descent"]) + 1 if "descent" in case else 0
+    code |= 8 if case.get("confirm_frames") == 6 else 0
+    code |= 16 if "coast_ms" in case else 0
+    code |= NOISE.index(case.get("feedback_noise_n", 0)) << 5
+    code |= 128 if case.get("evidence_policy") == "windowed" else 0
+    mode = 128 if case.get("evidence_policy") == "integrated" else 0
+    mode |= 64 if case.get("coast_control") else 0
+    return lane | (code << 8) | mode
+
+
 PERIOD, RELEASE = 5000, 3200
 LANES, ENDS = range(3), range(10)
 SIZES = {"imu-drop": "lanes", "monitor-veto": "lanes", "task-late": "lanes",
@@ -122,6 +138,33 @@ def load(data):
     case.setdefault("climb_feedforward", False)
     fields = ("schema", "id", "frames", "events", "expect", "gap_policy",
               "height_check", "climb_feedforward", "rate_guard", "inertial_guard", "dual_window")
+    if "thrust_tau_ms" in case:
+        check_int(case["thrust_tau_ms"], 45, 250)
+        fields += ("thrust_tau_ms",)
+    if "feedback_noise_n" in case:
+        check_int(case["feedback_noise_n"], 5, 50)
+        require(case["feedback_noise_n"] in NOISE, "unsupported readback noise")
+        fields += ("feedback_noise_n",)
+    if "descent" in case:
+        require(case["descent"] in DESCENT, "unsupported descent experiment")
+        fields += ("descent",)
+        if "evidence_policy" in case:
+            require(case["evidence_policy"] in ("sample", "windowed", "integrated") and
+                    (case["evidence_policy"] != "integrated" or case.get("confirm_frames") == 6),
+                    "unsupported diagnostic evidence policy")
+            fields += ("evidence_policy",)
+        if "confirm_frames" in case:
+            check_int(case["confirm_frames"], 3, 6)
+            require(case["confirm_frames"] in (3, 6), "unsupported confirmation window")
+            fields += ("confirm_frames",)
+        if "coast_ms" in case:
+            check_int(case["coast_ms"], 500, 500)
+            require(case["descent"] != "isolate" and case["dual_window"] is True,
+                    "short extrapolation requires dual-window navigation and active descent")
+            fields += ("coast_ms",)
+            if "coast_control" in case:
+                require(type(case["coast_control"]) is bool, "invalid extrapolation policy")
+                fields += ("coast_control",)
     if "latch_us" in case:
         # Physical microseconds from the common sampling boundary. This
         # optional clock is independent of the drifted packet timestamps.

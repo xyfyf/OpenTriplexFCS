@@ -1,5 +1,7 @@
 # 全仿真开发入口
 
+| 平衡偏航力矩会怎样影响升力？ | [偏航与升力边界](authority/Yaw.zh-CN.md) | 检查 30 种重心和失站组合的可行域与边界证书 |
+| 失站处置会让后果更严重吗？ | [失站下降对照](descent/README.zh-CN.md) | 运行 29 或 339 个合成场景，对照确认、限幅、缺票与机体运动 |
 [English](README.md) · [底座与社区路线](../docs/references/Simulation-Ecosystem.zh-CN.md)
 
 从源码运行六倾转飞机、三条逻辑通道和十个接收端。用 JSON 组合故障、声明预期并复核逐帧结果。快速回归只需 C11 编译器、CMake 和 Python 3.10+ 标准库。

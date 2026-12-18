@@ -1,5 +1,7 @@
 # Simulation development entry point
 
+| How does yaw balance affect lift? | [Yaw and force bounds](authority/Yaw.md) | Inspect a verified polygon for each of 30 CG and loss combinations |
+| Can the response to a loss make things worse? | [Descent comparison](descent/README.md) | Run 29 or 339 synthetic cases. Compare confirmation, command limits, loss of votes and motion |
 [简体中文](README.zh-CN.md) · [Architecture and community roadmap](../docs/references/Simulation-Ecosystem.md)
 
 Run the six-tilt aircraft model, three logical lanes and ten receivers from source. Combine faults, declare expected outcomes and review frame-level evidence. The quick regression uses a C11 compiler, CMake and the Python 3.10+ standard library.

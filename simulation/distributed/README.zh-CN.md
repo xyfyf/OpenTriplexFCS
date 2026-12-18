@@ -1,5 +1,10 @@
 # 三通道、十个接收端和一架模拟飞机
 
+## 可选低速下降试验
+
+[失站下降对照](../descent/README.zh-CN.md)单独生成场景，默认控制仍按原航线跟踪。将 `descent` 设为 `isolate`、`direct`、`local` 或 `endpoint`，可对 0、3 号站启用[通道本地判据](descent.c)。`confirm_frames` 取 3 或 6。`sample` 和 `windowed` 支持两种长度，`integrated` 需要 6。`feedback_noise_n` 取 5、25 或 50 N。`thrust_tau_ms` 在 45 至 250 间取整数，只传给机体。省略时沿用原始量化和 45 ms 的时间常数。
+
+四项高度检查均启用后，主动下降可将 `coast_ms` 设为 500。`coast_control: true` 还会在确认前约束用于控制的本地高度副本。辅助源不可用的告警保留。私有轨迹可增加 `descent`、`coast` 和 `coast_control`，OT12 格式及 104 列摘要保持不变。[独立复算](descent_check.py)从历史观测和已发提案重建证据。事件不能在运行中切换策略。
 [English](README.md) · [仿真入口](../README.zh-CN.md) · [交互回放](../viewer/README.zh-CN.md) · [安全评审](../../assurance/simulation/README.zh-CN.md)
 
 **第 200 帧，十个接收端都有多数票，飞机收到的整组指令却可能没有任何一条通道提出过。** 这是 [station-split](cases/station-split.json) 的可复现结果。在本实验中，各接收端只更新自己的执行器。即使选源不一致，飞机也会按实际拼出的指令继续运动。
@@ -31,7 +36,7 @@ python -B assurance/simulation/test_distributed.py --run ../ot-all --full
 
 省略上面所有 `--full` 可仅跑 38 个短场景，共 30,778 帧。完整回归增加四条 138 s 任务，共 **42 例、141,178 帧**，输出约 687 MiB。可重复指定 `--case` 选择自定义文件。复核时使用相同输入集合、工具和可执行文件。
 
-每例写出原始 `scenario.json`、逐帧 `trace.jsonl`、104 列 `summary.csv`、`receipt.json` 和本机诊断 `stderr.txt`。`--verify` 只读复核已有记录，不重启 C 仿真。它解析报文、重建选源和指令、复算运动，并核对程序、脚本和记录的摘要。[通道重放](replay_lanes.py)另外执行可信本地构建的三条通道和机体，精确比较报文字节、未发送通道的输出、原始与替代估计、惯性证据、控制分配和机体状态。它用记录的请求驱动机体，仍需独立核对表决。D305 私有进程协议需配套构建并重新生成记录。回执无签名。请将运行目录、生成的 HTML 和日志放在仓库外。
+每例写出原始 `scenario.json`、逐帧 `trace.jsonl`、104 列 `summary.csv`、`receipt.json` 和本机诊断 `stderr.txt`。`--verify` 只读复核已有记录，不重启 C 仿真。它解析报文、重建选源和指令、复算运动，并核对程序、脚本和记录的摘要。[通道重放](replay_lanes.py)另外执行可信本地构建的三条通道和机体，精确比较报文字节、未发送通道的输出、原始与替代估计、惯性证据、控制分配和机体状态。它用记录的请求驱动机体，仍需独立核对表决。D306 私有进程协议需配套构建并重新生成记录。回执无签名。请将运行目录、生成的 HTML 和日志放在仓库外。
 
 ## 每 5 ms 发生什么
 

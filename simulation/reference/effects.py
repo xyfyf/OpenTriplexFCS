@@ -26,19 +26,22 @@ finally:
     sys.path.pop(0)
 
 
-def step(start, request, failed, *, latch_us=0, previous_command=None):
-    state = model.predict(start, request, failed, latch_us=latch_us, previous_command=previous_command)
+def step(start, request, failed, *, latch_us=0, previous_command=None,
+         thrust_tau_ms=model.DEFAULT_THRUST_TAU_MS):
+    state = model.predict(start, request, failed, latch_us=latch_us,
+                          previous_command=previous_command, thrust_tau_ms=thrust_tau_ms)
     require(state is not None, "one-step alternative outside numerical domain")
     _, torque, _ = model.loads(state[:13], state[16:32], model.rotation(state[6:10]))
     return torque, state[10:13]
 
 
-def difference(before, command, proposals, failed, *, latch_us=0, previous_command=None):
+def difference(before, command, proposals, failed, *, latch_us=0, previous_command=None,
+               thrust_tau_ms=model.DEFAULT_THRUST_TAU_MS):
     """Closest transmitted alternative for each metric separately.
     Every alternative shares the recorded initial state and old request.
     Only the current request varies, starting at the same latch time."""
     require(bool(proposals), "no proposed alternative")
-    timing = dict(latch_us=latch_us, previous_command=previous_command)
+    timing = dict(latch_us=latch_us, previous_command=previous_command, thrust_tau_ms=thrust_tau_ms)
     torque, rate = step(before, command, failed, **timing)
     candidates = []
     for alternative in proposals.values():
@@ -53,6 +56,10 @@ def report(case, records):
     previous = model.initial()
     previous_command = model.HOVER_REQUEST
     latch_us = case.get("latch_us", 0)
+    plant = {}
+    if "thrust_tau_ms" in case:
+        model.thrust_tau_seconds(case["thrust_tau_ms"])  # Also validate a run with no proposals.
+        plant["thrust_tau_ms"] = case["thrust_tau_ms"]
     observer = Observer(case)
     losses = [e for e in case["events"] if e["kind"] == "station-loss"]
     peaks = {name: None for name in ("thrust_request_norm_n", "moment_norm_nm", "rate_norm_radps")}
@@ -70,7 +77,7 @@ def report(case, records):
             offers = {i: decode(item["wire"][i], i, observer.network.epoch[i], k)[15:]
                       for i in LANES if row["sent"] & (1 << i)}
             delta = difference(previous, mixed, offers, check.failure_mask(losses, k),
-                               latch_us=latch_us, previous_command=previous_command)
+                               latch_us=latch_us, previous_command=previous_command, **plant)
             compared += 1
             off += row["off_vector"]
             held += int(bool(row["held"]))

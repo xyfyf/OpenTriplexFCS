@@ -158,7 +158,7 @@ def regression(cases):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run", required=True, type=Path, help="existing D305 distributed results")
+    parser.add_argument("--run", required=True, type=Path, help="existing D306 distributed results")
     parser.add_argument("--json", action="store_true", help="print all observations as JSON")
     args = parser.parse_args()
     try:

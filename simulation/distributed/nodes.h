@@ -8,6 +8,9 @@
 
 enum { D13_REJOIN = 20, D13_COPIES = 24 };
 enum { D13_STRICT, D13_ONE_FRAME, D13_TWO_CLEAN };
+enum { D13_NORMAL, D13_ISOLATE, D13_DIRECT, D13_LOCAL, D13_ENDPOINT };
+enum { D13_STEP_N = 800 };
+enum { D13_CONFIRM = 3, D13_EXTRA = 6, D13_COAST_FRAMES = 100 };
 enum { D13_IMU = 1, D13_VETO = 2, D13_LATE_TASK = 4 };
 enum { D13_CHECK_HEIGHT = 8, D13_NO_TRACKER = 16, D13_FEED_FORWARD = 32 };
 enum { D13_RATE_GUARD = 64, D13_RATE_FRAMES = 20 };
@@ -31,6 +34,42 @@ typedef struct {
     bool pair, veto, renewal_required, positive;
 } D13History;
 
+/* Independent lane memory. No remote decision or fault-injection fields.
+ * Record evidence only for a completed publication. */
+typedef struct {
+    unsigned candidate, count, active, accel_valid;
+    double accel, error, predicted, observed, reference;
+} D13Evidence;
+
+typedef struct {
+    double down, velocity, accel;
+    unsigned age;
+    bool enabled, valid, used;
+    bool control, adjusted;
+    double local_down;
+} D13Coast;
+
+typedef struct {
+    double reading[2], sent[2], rate, moment, accel, error;
+    bool fresh, low_speed;
+} D13Interval;
+
+typedef struct {
+    D13Interval points[D13_EXTRA + 2];
+    unsigned cursor, count;
+    bool enabled;
+} D13Integral;
+
+typedef struct {
+    D13Evidence evidence;
+    unsigned samples, confirm;
+    D13Coast coast;
+    D13Integral integral;
+    double published[F11_STATIONS], older[2], measured[2];
+    double rate, moment, error_sum;
+    bool windowed;
+} D13Descent;
+
 typedef struct {
     O10State devices;
     F11Law law;
@@ -40,6 +79,8 @@ typedef struct {
     unsigned index, next, ticks, height_source, limited, quality;
     double primary_down, accel;
     D13History history;
+    unsigned policy, noise_n;
+    D13Descent descent;
     double path, support, local_n, climb_accel;
     bool mark;
 } D13Lane;
@@ -60,7 +101,7 @@ typedef struct {
      * Retain the last approved offer, never a peer's receiver history. */
     M11Offer last;
     unsigned full, bridge, remaining;
-    bool gap;
+    bool gap, limit_step;
 } D13End;
 
 typedef struct {
@@ -75,6 +116,13 @@ typedef struct {
 } D13Decision;
 
 bool d13_start(D13Lane *lane, unsigned index, uint32_t generation, unsigned first);
+void d13_coast(D13Coast *state, bool fresh, bool paired, const V11Pair *pair, double accel);
+void d13_observe_loss(D13Descent *state, unsigned policy, const F11Sense *sense,
+                      bool accel_valid, double accel);
+bool d13_control(D13Descent *state, unsigned policy, F11Law *law, F11Sense *sense,
+                 const F11Target *target, double climb_accel, F11Action *action);
+void d13_published(D13Descent *state, const F11Action *action);
+void d13_interrupted(D13Descent *state);
 void d13_height(D13Lane *lane, unsigned flags, unsigned tick, bool measured,
                 const V11Pair *pair, C10Estimate *nav);
 unsigned d13_tick(D13Lane *lane, const D13Sample *sample, N12Packet out[2]);

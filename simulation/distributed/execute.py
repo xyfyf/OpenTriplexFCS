@@ -8,16 +8,19 @@ import struct
 import subprocess
 import sys
 
-from profile13 import ENDS, LANES, PERIOD, RELEASE, Stimulus, load, require
+from profile13 import ENDS, LANES, PERIOD, RELEASE, Stimulus, lane_index, load, require
 
 HELLO = struct.Struct("=3I")
 PLANT = struct.Struct("=3I36d")
 LANE = struct.Struct("=4I12d272s272s")
+EVIDENCE = struct.Struct("=4I5d")
+COAST = struct.Struct("=3I2d")
+LOCAL = struct.Struct("=Id")
 END = struct.Struct("=13I2d")
 ACT = struct.Struct("=2I16d")
 SAMPLE = struct.Struct("=2I4d")
 NODES = ("lane", "end", "plant")
-ABI = 0xD3050000
+ABI = 0xD3060000
 
 
 class Worker:
@@ -108,18 +111,19 @@ def simulate(binary, case):
     latch_us = case.get("latch_us", 0)
     prior_rx = [0] * 10
     with ExitStack() as stack:
-        plant = Worker(stack, binary, "plant", case["frames"], latch_us)
+        plant = Worker(stack, binary, "plant", case["frames"], latch_us, case.get("thrust_tau_ms", 0))
         state = plant.read(PLANT)
-        starts = [Worker(stack, binary, "lane", i, 1, 0) for i in LANES]
+        starts = [Worker(stack, binary, "lane", lane_index(case, i), 1, 0) for i in LANES]
         bridge = ("strict", "one-frame", "two-clean").index(case.get("gap_policy", "strict"))
-        receivers = [Worker(stack, binary, "end", i, bridge) for i in ENDS]
+        limit = int(case.get("descent") == "endpoint")
+        receivers = [Worker(stack, binary, "end", i, bridge, limit) for i in ENDS]
         for k in range(case["frames"]):
             stim = clock.frame(k)
             for i in LANES:
                 if stim["start"] & (1 << i):
                     starts[i].close()
                     generation[i] += 1
-                    starts[i] = Worker(stack, binary, "lane", i, generation[i], k)
+                    starts[i] = Worker(stack, binary, "lane", lane_index(case, i), generation[i], k)
                 if not stim["paused"] & (1 << i):
                     # Body, feedback and synthetic pressure only. No global ballot,
                     # truth-based aircraft limits, other lanes or endpoint state.
@@ -132,6 +136,9 @@ def simulate(binary, case):
                                    + state[HELLO.size:HELLO.size + 33 * 8])
             sent, statuses, sources, raw, filters = [], [], [], [], []
             allocation, inertial = [], []
+            diagnostics = [None] * 3
+            coast = [(0, 0, 0, 0., 0.)] * 3
+            local = [None] * 3
             for i in LANES:
                 if stim["paused"] & (1 << i):
                     statuses.append(5)
@@ -144,6 +151,17 @@ def simulate(binary, case):
                 else:
                     code, source, limited, quality, down, p, v, accel, *effort, a, b = LANE.unpack(
                         starts[i].read(LANE))
+                    if "descent" in case:
+                        detail = EVIDENCE.unpack(starts[i].read(EVIDENCE))
+                        if not code:
+                            diagnostics[i] = detail
+                        if "coast_ms" in case:
+                            coast[i] = COAST.unpack(starts[i].read(COAST))
+                        if case.get("coast_control"):
+                            used, value = LOCAL.unpack(starts[i].read(LOCAL))
+                            require(used in (0, 1) and (used or value == 0.), "invalid local bound")
+                            if used:
+                                local[i] = value
                     inertial.append([quality, accel])
                     allocation.append([limited, *effort] if code == 0 else None)
                     statuses.append(code)
@@ -164,6 +182,9 @@ def simulate(binary, case):
             state = plant.read(PLANT)
             result = PLANT.unpack(state)
             yield {"frame": k, "status": statuses,
+                   **({"descent": diagnostics} if "descent" in case else {}),
+                   **({"coast": coast} if "coast_ms" in case else {}),
+                   **({"coast_control": local} if case.get("coast_control") else {}),
                    "height_source": sources, "primary_down": raw, "nav_down": filters,
                    "wire": [base64.b64encode(b"".join(pair)).decode("ascii") for pair in sent],
                    "allocation": allocation, "inertial": inertial,

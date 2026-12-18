@@ -47,6 +47,7 @@ python3 -B simulation/lab.py --out ../triplex-lab
 - **想研究时序**　打开[截止与恢复实验](simulation/distributed/Timing.zh-CN.md)。第 203 帧，即使存在共同高度偏差，接收端也可能恢复投票。
 - **想研究共同漂移**　从[高度与垂速实验](simulation/distributed/Height.zh-CN.md)的第 282 帧开始。长窗口发现了异常，两组飞机仍沿同一轨迹运动。
 - **想研究失效后的运动**　比较[拒绝指令后的 9 条轨迹](simulation/continuation/README.zh-CN.md)和[13 个失站时刻的前馈对照](simulation/sensitivity/README.zh-CN.md)。这些对照都无法维持高度。可用[剩余推力与三轴控制储备分析](simulation/authority/README.zh-CN.md)检查哪些条件下已无法悬停。
+- **想比较失站后的控制策略**　打开[失站下降对照](simulation/descent/README.zh-CN.md)，查看仅隔离故障站为何会加快穿越参考面时的下降速度，以及接收端换源怎样影响推力步长。可逐项[复核不利结果](assurance/simulation/Descent.zh-CN.md)。
 - **使用 Windows**　按 [PowerShell 构建指南](docs/v012/Guide.zh-CN.md)编译，或构建[倾转离线实验室](tools/winlab11/README.zh-CN.md)。
 - **使用 Linux**　安装 Git、GCC、CMake 3.20+、Ninja 和 Python 3.10+。无需飞控板或商业系统开发包。
 
@@ -75,7 +76,7 @@ ctest --test-dir "$b" --output-on-failure -j 2
 | 控制与飞机模型 | [控制律](runtime/src/tilt_law11.c)和[控制分配](runtime/src/tilt_alloc11.c)计算推力、倾转角与舵偏指令。[六自由度模型](runtime/src/tilt_plant11.c)计算下一时刻的运动，反馈给传感器。 |
 | 计算机与实时软件 | [计算机架构](docs/references/Architecture.zh-CN.md)讨论电源、时钟、通信和监控独立性。[VxWorks 653 与 INTEGRITY-178 接入](runtime/avionics/README.zh-CN.md)用两套主机替身测试分区接口，尚未运行商业内核。 |
 | 台架硬件 | [四张 KiCad 原理图、传感器转接板与器件表](hardware/README.zh-CN.md)配有[监控逻辑](hardware/logic/guard12.v)和[对应的 C 模型](hardware/logic/guard12.c)。实板电气性能和通道独立性仍需验证。 |
-| 虚拟处理器 | 在 Cortex-R5 大端指令仿真中检查[启动、定时器与看门狗](simulation/peripheral/README.zh-CN.md)，再观察[合成中断与 DMA 竞态](simulation/peripheral/IRQ.zh-CN.md)如何让样本在发布前过期，并比较接收端回读与实际接收结果。 |
+| 虚拟处理器 | 在 Cortex-R5 大端指令仿真中检查[启动、定时器与看门狗](simulation/peripheral/README.zh-CN.md)，再观察[合成中断与 DMA 竞态](simulation/peripheral/IRQ.zh-CN.md)如何让样本在发布前过期。执行接收端 C 代码，独立复查投票、换源与推力请求。 |
 | 安全分析 | [危险与场景对照](assurance/simulation/README.zh-CN.md)把 7 个危险假设与需求、反例和开放关口联系起来。预期的失效得到复现时，回归检查可以通过。 |
 | 系统安全与验证 | [共同原因失效研究](docs/v011/Review.zh-CN.md)、[需求追溯](runtime/TRACE.md)和[半实物试验计划](assurance/Bench.zh-CN.md)把故障假设、测试结果和待验证事项联系起来。 |
 

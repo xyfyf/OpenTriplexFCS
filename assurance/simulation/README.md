@@ -1,5 +1,8 @@
 # System safety review of triplex simulations
 
+## Descent after an outer station loss
+
+The [descent safety review](Descent.md) reconstructs 70 report fields for each of 29 fixed cases, including two numerical stops. Compare a wrong diagnosis hidden by two other lanes, a thrust jump on a source change and a yaw penalty under a common height error. [Run the comparison](../../simulation/descent/README.md).
 [简体中文](README.zh-CN.md) · [Run scenarios](../../simulation/README.md) · [Hazard hypotheses](../Basis.md) · [Requirements register](../../runtime/TRACE.md)
 
 **All ten receivers can have a local quorum and still choose different sources.** At frame 200 of `combined-split`, receivers 0–8 select P1 and receiver 9 selects P2. The centralized bench refuses the frame and stops the aircraft model. A distributed experiment removes the global veto and checks local outputs and subsequent motion. Both retain separate evidence and refer to [seven hazard hypotheses](allocation.csv).

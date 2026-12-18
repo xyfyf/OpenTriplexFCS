@@ -121,6 +121,42 @@ class Physics(unittest.TestCase):
         self.assertEqual(model.predict(x, cmd, 1), model.predict(x, cmd, 1, latch_us=0,
                                                                 previous_command=(0.,)*16))
 
+    def test_thrust_time_constant_range_and_default(self):
+        initial = model.HOVER_REQUEST
+        request = (6500.,)*6 + (.3,)*6 + (-.1,)*4
+        baseline = model.effectors(initial, request, 1, .005)
+        for ms in range(45, 251):
+            actual = model.effectors(initial, request, 1, .005, thrust_tau_ms=ms)
+            decay = math.exp(-5./ms)
+            self.assertAlmostEqual(actual[0], initial[0]*decay, places=10)
+            self.assertAlmostEqual(actual[1], 6500. + (initial[1]-6500.)*decay, places=10)
+            self.assertEqual(actual[6:], baseline[6:])
+        self.assertEqual(baseline, model.effectors(initial, request, 1, .005, thrust_tau_ms=45))
+        start = model.initial()
+        for invalid in (False, True, None, "45", 45., 44, 251, math.nan):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "thrust_tau_ms"):
+                model.predict(start, request, 1, thrust_tau_ms=invalid)
+        for latch in (0, 3500):
+            opts = dict(latch_us=latch, previous_command=initial)
+            self.assertEqual(model.predict(start, request, 1, **opts),
+                             model.predict(start, request, 1, thrust_tau_ms=45, **opts))
+
+    def test_slow_thrust_lag_both_sides_of_latch(self):
+        start = model.initial()
+        old, new = ((x,)*6 + (0.,)*10 for x in (6100., 1200.))
+        for ms in (46, 127, 250):
+            for latch in (3200, 3500, 4999):
+                before = 6100. + (start[16]-6100.)*math.exp(-latch/(1000*ms))
+                expected = 1200. + (before-1200.)*math.exp(-(5000-latch)/(1000*ms))
+                for n in (1, 2, 8):
+                    x = model.predict(start, new, 1, n, latch_us=latch, previous_command=old,
+                                      thrust_tau_ms=ms)
+                    self.assertAlmostEqual(x[16], start[16]*math.exp(-5./ms), places=10)
+                    self.assertAlmostEqual(x[17], expected, places=10)
+                    recovered = model.predict(x, new, 0, n, thrust_tau_ms=ms)
+                    self.assertAlmostEqual(recovered[16], 1200. + (x[16]-1200.)*math.exp(-5./ms),
+                                           places=10)
+
 
 def sample(frame, status, state, command, step=None):
     outputs = [[0]*13 + [command[i], command[6+i]] for i in range(6)]
@@ -141,6 +177,38 @@ def verify(rows, frames=None, events=None, **options):
 
 
 class Trace(unittest.TestCase):
+    def test_independent_lagged_yaw_across_windows(self):
+        # This differential pattern preserves lift, roll and pitch. Exact
+        # integration of the exponentially changing 456 N m yaw moment gives
+        # attitude and rate without using the prediction or actuator code.
+        trim = model.HOVER_REQUEST
+        change = (850., -2000., 0., -850., 2000., 0.) + (0.,)*10
+        for ms, latch in ((100, 0), (250, 3500)):
+            tau = ms / 1000.
+            x = old = yaw = rate = 0.
+            rows = []
+            for k in range(205):
+                request = 1. if k % 50 < 25 else -.5
+                for target, dt in ((old, latch/1e6), (request, (5000-latch)/1e6)):
+                    area = tau*(1. - math.exp(-dt/tau))
+                    impulse = target*dt + (x-target)*area
+                    integral = target*dt**2/2. + (x-target)*tau*(dt-area)
+                    yaw += dt*rate + 456./8700.*integral
+                    rate += 456./8700.*impulse
+                    x = target + (x-target)*math.exp(-dt/tau)
+                cmd = tuple(a + request*b for a, b in zip(trim, change))
+                actual = tuple(a + x*b for a, b in zip(trim, change))
+                state = ((0.,)*6 + (math.cos(yaw/2.), 0., 0., math.sin(yaw/2.), 0., 0., rate,
+                                   0., 0., -model.G) + actual + (0., 0., 0., yaw))
+                rows.append(sample(k, 4 if k == 204 else 1, state, cmd))
+                old = request
+            result = verify(rows, latch_us=latch, thrust_tau_ms=ms)
+            self.assertEqual((result["windows"], result["compared"]), (3, 205))
+            self.assertLess(result["peaks"]["window"]["thrust_N"]["max_abs"], 1.e-9)
+            self.assertLess(result["peaks"]["window"]["omega_radps"]["max_abs"], 1.e-9)
+            with self.assertRaisesRegex(ValueError, "frame 0: single"):
+                verify(rows, latch_us=latch)
+
     def test_analytic_hover_slew_across_window_reset(self):
         # At hover the surfaces produce no loads. This trace uses the exact
         # first-order solution without calling the reference integrator.

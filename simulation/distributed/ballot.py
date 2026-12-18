@@ -104,8 +104,9 @@ def pick(pairs, allowed):
 
 class Witness:
     """One reference state machine per destination. No global state repair."""
-    def __init__(self, index, policy="strict"):
+    def __init__(self, index, policy="strict", limit_step=False):
         self.index = index
+        self.limit_step = limit_step
         self.boot = [1, 1, 1]
         self.excluded = set()
         self.since = [None] * 3
@@ -170,7 +171,14 @@ class Witness:
             self.holds = 0
             cmd = offers[winner][15:]
             j = self.index
-            self.output = [cmd[j], cmd[j+6]] if j < 6 else [cmd[12+j-6], 0.]
+            if j < 6:
+                thrust = cmd[j]
+                if self.limit_step:
+                    prior = self.output[0]
+                    thrust = max(prior - 800., min(thrust, prior + 800.))
+                self.output = [thrust, cmd[j+6]]
+            else:
+                self.output = [cmd[12+j-6], 0.]
         else:
             self.holds += 1
         return [seen, eligible, votes, winner, late, 0, late, changed,

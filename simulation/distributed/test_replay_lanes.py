@@ -185,6 +185,21 @@ class Integration(unittest.TestCase):
         with self.assertRaisesRegex(replay.ReplayError, "frame 202 lane 0 inertial"):
             replay.replay(self.binary, dict(case, dual_window=False), io.BytesIO(data))
 
+    def test_descent_replay_preserves_each_local_channel(self):
+        from test_distributed import short_loss
+        case = short_loss()
+        raw = lines(simulate(self.binary, case))
+        self.assertEqual(replay.replay(self.binary, case, io.BytesIO(raw)), digest(raw))
+        for field, k, reason in (("descent", 31, "descent"), ("coast", 25, "extrapolation"),
+                                 ("coast_control", 29, "selected height")):
+            rows = [json.loads(row) for row in raw.splitlines()]
+            rows[k][field][2] = None
+            with self.subTest(field=field), self.assertRaisesRegex(
+                    replay.ReplayError, f"frame {k} lane 2 {reason}"):
+                replay.replay(self.binary, case, io.BytesIO(lines(rows)))
+        with self.assertRaisesRegex(replay.ReplayError, "descent policy"):
+            replay.replay(self.binary, dict(case, coast_control=False), io.BytesIO(raw))
+
     def test_replay_requires_original_latch_time(self):
         case = load((HERE / "cases/latch-recover.json").read_bytes())
         data = lines(simulate(self.binary, case))

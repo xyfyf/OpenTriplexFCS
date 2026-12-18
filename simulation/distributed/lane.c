@@ -47,6 +47,21 @@ static bool released(D13Lane *lane, unsigned flags, bool proposal)
     return permit;
 }
 
+/* Reproducible stress stimulus for the readback encoders. Unsigned
+ * arithmetic wraps at 32 bits. Inputs do not depend on a fault onset,
+ * actuator effectiveness, the ballot or a peer process. */
+static double error_sample(unsigned lane, unsigned tick, unsigned station)
+{
+    uint32_t x = UINT32_C(0xb7d1a683) ^ (lane + 1u)*UINT32_C(0x9e3779b9) ^
+                 (tick + 1u)*UINT32_C(0x27d4eb2d) ^ (station + 1u)*UINT32_C(0x146be7ab);
+    x ^= x >> 16;
+    x *= UINT32_C(0x7feb352d);
+    x ^= x >> 15;
+    x *= UINT32_C(0x846ca68b);
+    x ^= x >> 16;
+    return (double)x*(2./4294967296.) - 1.;
+}
+
 /* The truth sample terminates here. Sensor faults and the common altitude
  * error affect measurements. No aircraft status or exact load is fed to
  * f11_control. This profile assumes still air and known nominal geometry. */
@@ -82,6 +97,11 @@ static bool observe(D13Lane *lane, const D13Sample *sample, F11Sense *sense)
             o11_down_accel(a, &lane->accel)) lane->quality = D13_ACCEL_VALID;
         unsigned options = sample->flags & (D13_RATE_GUARD | D13_DUAL_WINDOW);
         d13_height(lane, options, tick, measured, &pair, nav);
+        if (lane->descent.coast.enabled)
+            d13_coast(&lane->descent.coast,
+                      lane->generation == 1u && measured && (lane->quality & D13_ACCEL_VALID),
+                      lane->height_source != D13_UNAVAILABLE && !lane->vertical.fault,
+                      &pair, lane->accel);
     }
     if (!measured) return false;
     sense->feedback = sample->stimulus.actual;
@@ -91,7 +111,10 @@ static bool observe(D13Lane *lane, const D13Sample *sample, F11Sense *sense)
     double force[3], ned[3], air[3];
     for (unsigned j = 0; j < 3; ++j) force[j] = a->imu.a[j] - a->nav.ba[j];
     for (unsigned j = 0; j < F11_STATIONS; ++j) {
-        double thrust = round(sense->feedback.thrust[j] * 2.) * .5;
+        double raw = sense->feedback.thrust[j];
+        if (lane->noise_n)
+            raw = bound(raw + lane->noise_n*error_sample(lane->index, tick, j), 0., 7000.);
+        double thrust = round(raw * 2.) * .5;
         double tilt = bound(round(sense->feedback.tilt[j] * 20000.) / 20000., 0., F11_HALF_PI);
         sense->feedback.thrust[j] = thrust;
         sense->feedback.tilt[j] = tilt;
@@ -112,6 +135,10 @@ static bool observe(D13Lane *lane, const D13Sample *sample, F11Sense *sense)
 unsigned d13_tick(D13Lane *lane, const D13Sample *sample, N12Packet out[2])
 {
     if (!lane || !sample || !out || !lane->generation || lane->index >= N12_LANES ||
+        lane->policy > D13_ENDPOINT ||
+        (lane->noise_n && lane->noise_n != 5 && lane->noise_n != 25 && lane->noise_n != 50) ||
+        (lane->descent.coast.enabled &&
+         (lane->policy < D13_DIRECT || !(sample->flags & D13_DUAL_WINDOW))) ||
         sample->frame >= M11_FRAMES || lane->next != sample->frame || sample->flags > 511u ||
         ((sample->flags & D13_DUAL_WINDOW) && !(sample->flags & D13_INERTIAL_GUARD)) ||
         ((sample->flags & D13_INERTIAL_GUARD) && !(sample->flags & D13_RATE_GUARD)) ||
@@ -143,12 +170,21 @@ unsigned d13_tick(D13Lane *lane, const D13Sample *sample, N12Packet out[2])
     F11Action action = {0};
     F11Law trial = lane->law;
     bool measured = observe(lane, sample, &sense);
-    bool computed = measured && f11_control_profile(&trial, &sense, &target, lane->climb_accel, &action) &&
+    D13Descent attempt = lane->descent;
+    if (measured && lane->policy) {
+        double accel = 0.;
+        bool fresh = o11_down_accel(&lane->devices, &accel);
+        d13_observe_loss(&attempt, lane->policy, &sense, fresh, accel);
+    }
+    bool computed = measured &&
+                    d13_control(&attempt, lane->policy, &trial, &sense, &target,
+                                lane->climb_accel, &action) &&
                     f11_recheck(&sense, &action);
     bool grant = released(lane, sample->flags, computed);
+    if (lane->policy && (!grant || !computed)) d13_interrupted(&lane->descent);
     if (!measured) return D13_SENSOR;
     if (!computed) return D13_CONTROL;
-    lane->law = trial;
+    if (grant || !attempt.evidence.active) lane->law = trial;
     if (!grant) return D13_INHIBITED;
     lane->limited = action.limited;
     M11Offer offer = {.nav = sense.nav, .command = action.command,
@@ -158,6 +194,10 @@ unsigned d13_tick(D13Lane *lane, const D13Sample *sample, N12Packet out[2])
     for (unsigned path = 0; path < N12_PATHS; ++path) {
         origin.path = path;
         if (!n12_pack(&origin, &offer, out + path)) return D13_INVALID;
+    }
+    if (lane->policy) {
+        d13_published(&attempt, &action);
+        lane->descent = attempt;
     }
     return D13_SENT;
 }

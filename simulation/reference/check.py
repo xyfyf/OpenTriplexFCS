@@ -8,10 +8,10 @@ import sys
 # Share only the declarative scenario format. The fault timeline, endpoint
 # wiring, plant dynamics and numerical comparisons below are recomputed.
 if __package__:
-    from .dynamics import HOVER_REQUEST, initial, predict, in_domain, limit_mask
+    from .dynamics import DEFAULT_THRUST_TAU_MS, HOVER_REQUEST, initial, predict, in_domain, limit_mask
     from ..distributed.profile13 import load, require, unique
 else:
-    from dynamics import HOVER_REQUEST, initial, predict, in_domain, limit_mask
+    from dynamics import DEFAULT_THRUST_TAU_MS, HOVER_REQUEST, initial, predict, in_domain, limit_mask
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "distributed"))
     from profile13 import load, require, unique
 
@@ -102,6 +102,7 @@ def verify(case, stream):
     previous = rolling = initial()
     previous_command = HOVER_REQUEST
     latch_us = case.get("latch_us", 0)
+    thrust_tau_ms = case.get("thrust_tau_ms", DEFAULT_THRUST_TAU_MS)
     last_bits = 0
     status = 1
     completed = 0
@@ -115,9 +116,10 @@ def verify(case, stream):
             # Reset the rolling state at window boundaries, never the request
             # still driving the actuators at the start of this frame.
             single = predict(previous, command, failed, latch_us=latch_us,
-                             previous_command=previous_command)
+                             previous_command=previous_command, thrust_tau_ms=thrust_tau_ms)
             rolling = single if frame % WINDOW == 0 else predict(
-                rolling, command, failed, latch_us=latch_us, previous_command=previous_command)
+                rolling, command, failed, latch_us=latch_us, previous_command=previous_command,
+                thrust_tau_ms=thrust_tau_ms)
             if status == 3:
                 require(actual == previous and bits == last_bits, "NUMERIC changed the saved sample")
                 require(single is None, "unconfirmed NUMERIC termination")

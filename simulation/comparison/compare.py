@@ -20,7 +20,7 @@ finally:
     del sys.path[:2]
 
 
-TOOLS = {"profile13.py", "execute.py", "ballot.py", "audit.py", "run.py",
+TOOLS = {"profile13.py", "execute.py", "ballot.py", "descent_check.py", "audit.py", "run.py",
          "reference/check.py", "reference/dynamics.py", "simulation/records.py"}
 RECEIPT = {"schema", "id", "layer", "passed", "observed", "engine_sha256", "tools_sha256",
            "summary_sha256", "scenario_sha256", "trace_sha256", "motion_reference"}
@@ -37,6 +37,19 @@ EXACT = tuple(i for i, name in enumerate(FIELDS) if name not in ABSOLUTE)
 FLOATS = tuple((FIELDS.index(k), k, tolerance) for k, tolerance in ABSOLUTE.items())
 HEADER = (",".join(FIELDS) + "\n").encode("ascii")
 SHA = re.compile("[0-9a-f]{64}")
+
+# These trace-only fields never change the legacy 104-column summary.
+DIAGNOSTICS = {
+    "descent": (("candidate_mask", "count", "active_mask", "accel_valid"),
+                (("accel_mps2", 1e-11), ("abs_accel_residual_mps2", 1e-11),
+                 ("predicted_roll_rate_change_radps", 1e-12),
+                 ("observed_roll_rate_change_radps", 1e-12), ("reference_mps", 1e-11))),
+    "coast": (("valid", "age", "used"), (("coast_down_m", 1e-10), ("coast_velocity_mps", 1e-11))),
+}
+COMMAND = ((("command_thrust_n", 1e-8),)*6 + (("command_tilt_rad", 1e-12),)*6
+           + (("command_surface_rad", 1e-12),)*4)
+YAW = ("yaw_rad", 1e-12)
+COAST_CONTROL = ("coast_control_down_m", 1e-10)
 
 
 class Rejected(ValueError):
@@ -131,21 +144,22 @@ class Mirror:
         return len(text)
 
 
+def trace_lines(stream, attempts, expected):
+    digest = sha256()
+    for _ in range(attempts):
+        line = stream.readline(32769)
+        check(0 < len(line) <= 32768, "invalid trace length")
+        digest.update(line)
+        yield line
+    check(not stream.read(1), "extra trace data")
+    check(digest.hexdigest() == expected, "trace digest mismatch")
+
+
 def audit_trace(folder, case, receipt):
-    trace = sha256()
     mirror = Mirror()
-
-    def frames(stream):
-        for _ in range(case["expect"]["attempts"]):
-            line = stream.readline(32769)
-            check(0 < len(line) <= 32768, "invalid trace length")
-            trace.update(line)
-            yield line
-        check(not stream.read(1), "extra trace data")
-
     with (folder / "trace.jsonl").open("rb") as stream:
-        observed = audit(case, frames(stream), mirror)
-    check(trace.hexdigest() == receipt["trace_sha256"], "trace digest mismatch")
+        lines = trace_lines(stream, case["expect"]["attempts"], receipt["trace_sha256"])
+        observed = audit(case, lines, mirror)
     check(mirror.digest.hexdigest() == receipt["summary_sha256"], "trace disagrees with summary")
     check(json.dumps(observed, sort_keys=True, allow_nan=False) ==
           json.dumps(receipt["observed"], sort_keys=True, allow_nan=False), "audit findings mismatch")
@@ -176,6 +190,87 @@ def compare_row(left, right, maxima, frame):
         maxima[name] = max(maxima[name], difference)
 
 
+class DescentComparison:
+    """Compare same-frame, same-lane and same-effector values before pooling peaks."""
+    def __init__(self):
+        self.cases = self.frames = self.lane_samples = self.coast_frames = 0
+        self.coast_control_frames = self.coast_control_samples = 0
+        self.max_abs = {}
+
+    def real(self, left, right, spec, where):
+        name, limit = spec
+        if not all(type(x) in (float, int) and -1e20 < x < 1e20 for x in (left, right)):
+            raise Rejected(f"{where} invalid numeric field {name}")
+        difference = abs(left - right)
+        if difference > limit:
+            raise Rejected(f"{where} absolute limit exceeded {name}")
+        self.max_abs[name] = max(self.max_abs.get(name, 0.), difference)
+
+    def frame(self, left, right, k, coast, coast_control=False):
+        check(not coast_control or coast, f"frame {k} invalid coast control mode")
+        for record in (left, right):
+            check(type(record) is dict and type(record.get("frame")) is int and record["frame"] == k
+                  and ("coast" in record) == coast and ("coast_control" in record) == coast_control,
+                  f"frame {k} trace order or coast mode")
+            for key, width in (("command", 16), ("plant", 39), ("descent", 3), ("coast", 3)):
+                if key != "coast" or coast:
+                    check(type(record.get(key)) is list and len(record[key]) == width,
+                          f"frame {k} invalid vector {key}")
+        for group, (exact, reals) in DIAGNOSTICS.items():
+            if group == "coast" and not coast:
+                continue
+            for lane, (a, b) in enumerate(zip(left[group], right[group], strict=True)):
+                where = f"frame {k} lane {lane} {group}"
+                if group == "descent" and (a is None or b is None):
+                    check(a is b, f"{where} publication mismatch")
+                    continue
+                check(type(a) is list and type(b) is list and len(a) == len(b) == len(exact)+len(reals),
+                      f"{where} invalid evidence length")
+                for j, field in enumerate(exact):
+                    check(type(a[j]) is int and type(b[j]) is int and a[j] == b[j],
+                          f"{where} discrete mismatch {field}")
+                for j, spec in enumerate(reals, len(exact)):
+                    self.real(a[j], b[j], spec, where)
+                self.lane_samples += int(group == "descent")
+        if coast_control:
+            first, second = left["coast_control"], right["coast_control"]
+            check(type(first) is list and type(second) is list and len(first) == len(second) == 3,
+                  f"frame {k} invalid coast control vector")
+            for lane, (a, b) in enumerate(zip(first, second, strict=True)):
+                where = f"frame {k} lane {lane} coast_control"
+                if a is None or b is None:
+                    check(a is b, f"{where} usage mismatch")
+                else:
+                    self.real(a, b, COAST_CONTROL, where)
+                    self.coast_control_samples += 1
+            self.coast_control_frames += 1
+        for j, spec in enumerate(COMMAND):
+            self.real(left["command"][j], right["command"][j], spec, f"frame {k} command {j}")
+        self.real(left["plant"][38], right["plant"][38], YAW, f"frame {k} plant")
+        self.frames += 1
+        self.coast_frames += int(coast)
+
+    def pair(self, first, second, case, x, y):
+        # Recheck both digests on this bounded second pass, including the
+        # final line and EOF. Neither parsed records nor CSV rows are cached.
+        attempts = case["expect"]["attempts"]
+        with (first / "trace.jsonl").open("rb") as f, (second / "trace.jsonl").open("rb") as g:
+            one = trace_lines(f, attempts, x["trace_sha256"])
+            two = trace_lines(g, attempts, y["trace_sha256"])
+            for k, (a, b) in enumerate(zip(one, two, strict=True)):
+                self.frame(json.loads(a, object_pairs_hook=unique), json.loads(b, object_pairs_hook=unique),
+                           k, "coast_ms" in case, case.get("coast_control", False))
+        self.cases += 1
+
+    def report(self):
+        result = dict(cases=self.cases, frames=self.frames, lane_samples=self.lane_samples,
+                      coast_frames=self.coast_frames, max_abs=self.max_abs)
+        if self.coast_control_frames:
+            result.update(coast_control_frames=self.coast_control_frames,
+                          coast_control_samples=self.coast_control_samples)
+        return result
+
+
 def compare(left, right):
     check(len(set(FIELDS)) == len(FIELDS) == 104 and REAL == set(ABSOLUTE)
           and len(EXACT) == 94, "unsupported summary schema")
@@ -183,6 +278,7 @@ def compare(left, right):
     check(not left.samefile(right) and a[0] == b[0], "select two distinct runs with matching case sets")
     maxima = dict.fromkeys(ABSOLUTE, 0.)
     terminals = dict.fromkeys(TERMINALS, 0)
+    descent = DescentComparison()
     total = 0
     engines = tools = None
     for index, name in enumerate(a[0], 1):
@@ -198,6 +294,8 @@ def compare(left, right):
             check(engines == (x["engine_sha256"], y["engine_sha256"]), "mixed engines in one run")
             audit_trace(first, case, x)
             audit_trace(second, case, y)
+            if "descent" in case:
+                descent.pair(first, second, case, x, y)
             attempts = case["expect"]["attempts"]
             with (first / "summary.csv").open("rb") as f, (second / "summary.csv").open("rb") as g:
                 one = rows(f, attempts, x["summary_sha256"])
@@ -211,8 +309,11 @@ def compare(left, right):
         except (ArithmeticError, LookupError, OSError, RecursionError, TypeError, ValueError):
             raise Rejected(f"case {index} invalid record or audit discrepancy") from None
     check(selection(left) == a and selection(right) == b, "record set changed")
-    return dict(cases=len(a[0]), frames=total, terminals=terminals, exact_columns=len(EXACT),
-                same_engine=engines[0] == engines[1], max_abs=maxima)
+    result = dict(cases=len(a[0]), frames=total, terminals=terminals, exact_columns=len(EXACT),
+                  same_engine=engines[0] == engines[1], max_abs=maxima)
+    if descent.cases:
+        result["descent"] = descent.report()
+    return result
 
 
 def main(args):

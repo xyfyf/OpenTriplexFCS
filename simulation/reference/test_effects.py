@@ -64,6 +64,42 @@ class Effects(unittest.TestCase):
                                                latch_us=latch, previous_command=self.up),
                                  (100., 0., 0.))
 
+    def test_custom_thrust_lag_on_both_branches(self):
+        down = (self.hold[0]-50.,) + self.hold[1:]
+        arm = math.hypot(4., .7, .08)
+        for ms in (45, 100, 250):
+            for latch in (0, 3400, 4999):
+                options = dict(latch_us=latch, previous_command=self.hold, thrust_tau_ms=ms)
+                force, moment, rate = fx.difference(self.body, down, {2: self.up}, 0, **options)
+                self.assertEqual(force, 150.)
+                tail = (5000-latch)/1e6
+                expected = 150.*(1.-math.exp(-tail/(ms/1000.)))*arm
+                self.assertAlmostEqual(moment, expected, delta=1.e-5)
+                self.assertGreater(rate, 0.)
+                self.assertLess(rate, tail*expected/4800.)
+                self.assertEqual(fx.difference(self.body, down, {2: self.up}, 1, **options),
+                                 (150., 0., 0.))
+
+    def test_report_uses_scenario_lag_for_alternative(self):
+        case = dict(id="slow", frames=1, events=[], latch_us=3400, thrust_tau_ms=250,
+                    expect=dict(attempts=1, status="HORIZON"))
+        ends = [[0]*13 + [self.hold[i] if i < 6 else 0., 0.] for i in range(10)]
+        sample = dict(frame=0, command=self.hold, end=ends, wire=[""]*3,
+                      plant=[1, 4, 0, *self.body])
+        data = json.dumps(sample).encode("ascii") + b"\n"
+        with patch.object(fx, "Observer") as observed, \
+                patch.object(fx, "decode", return_value=(0.,)*15 + self.up):
+            observer = observed.return_value
+            observer.status = "HORIZON"
+            observer.network.epoch = [1]*3
+            observer.frame.return_value = dict(sent=1, off_vector=1, held=0, different_source=0)
+            results = fx.report(case, BytesIO(data))["peak_minima"]
+        self.assertEqual(results["thrust_request_norm_n"]["value"], 100.)
+        expected = 100.*(1.-math.exp(-.0016/.25))*math.hypot(4., .7, .08)
+        self.assertAlmostEqual(results["moment_norm_nm"]["value"], expected, delta=1.e-7)
+        with self.assertRaisesRegex(ValueError, "thrust_tau_ms"):
+            fx.report(dict(case, thrust_tau_ms=False), BytesIO(data))
+
     def test_report_preserves_previous_target_across_a_hold(self):
         # Isolate the report's history from the separate ballot decoder.
         # A held request and the thrust reached so far are deliberately distinct.

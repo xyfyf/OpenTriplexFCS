@@ -140,6 +140,8 @@ triplex_scenario
 **/trace.jsonl
 **/certificates.json
 **/observability.csv
+**/descent.csv
+**/descent.html
 !runtime/trace.csv
 !docs/v011/trace.csv
 bench_vxworks653

@@ -57,8 +57,22 @@ static bool lane_tick(D13Lane *lane, uint32_t frame)
             allocation[4+j] = lane->law.residual[j];
         }
     }
-    return status != D13_INVALID && WRITE(info) && WRITE(measured) &&
-           WRITE(allocation) && WRITE(packets);
+    if (status == D13_INVALID || !WRITE(info) || !WRITE(measured) ||
+        !WRITE(allocation) || !WRITE(packets)) return false;
+    if (!lane->policy) return true;
+    D13Evidence e = status == D13_SENT ? lane->descent.evidence : (D13Evidence){0};
+    uint32_t diagnosis[] = {e.candidate, e.count, e.active, e.accel_valid};
+    double signals[] = {e.accel, e.error, e.predicted, e.observed, e.reference};
+    if (!WRITE(diagnosis) || !WRITE(signals)) return false;
+    if (!lane->descent.coast.enabled) return true;
+    D13Coast *c = &lane->descent.coast;
+    uint32_t status_words[] = {c->valid, c->age, c->used};
+    double position[] = {c->down, c->velocity};
+    if (!WRITE(status_words) || !WRITE(position)) return false;
+    if (!c->control) return true;
+    uint32_t adjusted = status == D13_SENT && c->adjusted;
+    double local = adjusted ? c->local_down : 0.;
+    return put(&adjusted, sizeof adjusted) && put(&local, sizeof local);
 }
 
 static bool decide(D13End *end, uint32_t frame)
@@ -93,7 +107,8 @@ static bool state(const C12Run *run)
            WRITE(summary);
 }
 
-static bool integrate(C12Run *run, uint32_t frame, F11Actuators *previous, unsigned latch_us)
+static bool integrate(C12Run *run, uint32_t frame, F11Actuators *previous,
+                      unsigned latch_us, unsigned thrust_tau_ms)
 {
     uint32_t mask;
     F11Actuators cmd;
@@ -103,6 +118,7 @@ static bool integrate(C12Run *run, uint32_t frame, F11Actuators *previous, unsig
         !take(&mask, sizeof mask) || mask > 63u ||
         !READ(cmd.thrust) || !READ(cmd.tilt) || !READ(cmd.surface)) return false;
     world.failed = mask;
+    if (thrust_tau_ms) world.thrust_tau = (double)thrust_tau_ms/1000.;
     C12Status status = c12_latched_step(run, &world, previous, &cmd, latch_us, 2);
     if (status == C12_INVALID) return false;
     if (status != C12_NUMERIC) *previous = cmd;
@@ -119,20 +135,43 @@ static int worker(const char *role)
     /* Couple both ends of this local pipe to the same record layout.
      * Keep the hello length fixed. A stale worker must fail before either
      * end can block waiting for a longer binary reply. */
-    if (!READ(hello) || (hello[0] >> 16) != 0xD305u) return 2;
+    if (!READ(hello) || (hello[0] >> 16) != 0xD306u) return 2;
     hello[0] &= 0xffffu;
     bool sender = !strcmp(role, "lane");
     bool receiver = !strcmp(role, "end");
     if (sender) {
-        if (!d13_start(&lane, hello[0], hello[1], hello[2])) return 2;
+        unsigned options = hello[0] >> 8;
+        unsigned policy = options & 7u;
+        static const unsigned noise[] = {0, 5, 25, 50};
+        bool persistent = (options & 8u) != 0;
+        bool coast = (options & 16u) != 0;
+        bool windowed = (options & 128u) != 0;
+        bool integral = (hello[0] & 128u) != 0;
+        bool control = (hello[0] & 64u) != 0;
+        if (policy > D13_ENDPOINT || ((persistent || windowed) && !policy) ||
+            (coast && policy < D13_DIRECT) ||
+            (integral && (windowed || !persistent)) ||
+            (control && !coast) ||
+            !d13_start(&lane, hello[0] & 63u, hello[1], hello[2]))
+            return 2;
+        lane.policy = policy;
+        lane.noise_n = noise[(options >> 5) & 3u];
+        lane.descent.confirm = persistent ? D13_EXTRA : D13_CONFIRM;
+        lane.descent.coast.enabled = coast;
+        lane.descent.coast.control = control;
+        lane.descent.windowed = windowed;
+        lane.descent.integral.enabled = integral;
     } else if (receiver) {
-        if (hello[1] > D13_TWO_CLEAN || hello[2] || !d13_open(&end, hello[0])) return 2;
+        if (hello[1] > D13_TWO_CLEAN || hello[2] > 1 || !d13_open(&end, hello[0])) return 2;
         end.bridge = hello[1];
+        end.limit_step = hello[2] == 1;
     } else {
         F11World world;
         F11Plant start;
         f11_defaults(&world);
-        if (strcmp(role, "plant") || !hello[0] || hello[0] > M11_FRAMES || hello[2] ||
+        if (hello[2]) world.thrust_tau = (double)hello[2]/1000.;
+        if (strcmp(role, "plant") || !hello[0] || hello[0] > M11_FRAMES ||
+            (hello[2] && (hello[2] < 45 || hello[2] > 250)) ||
             (hello[1] && (hello[1] < N12_RELEASE_US || hello[1] >= N12_PERIOD_US)) ||
             !f11_reset(&start, &world) || !c12_init(&motion, &start, &world, C12_GROUND_DOWN_M, hello[0]) ||
             !state(&motion) || fflush(stdout)) return 2;
@@ -144,7 +183,7 @@ static int worker(const char *role)
         if (!n && feof(stdin) && !ferror(stdin)) return 0;
         if (n != sizeof frame || frame >= M11_FRAMES) return 2;
         bool ok = sender ? lane_tick(&lane, frame) : receiver ? decide(&end, frame) :
-                  integrate(&motion, frame, &previous, hello[1]);
+                  integrate(&motion, frame, &previous, hello[1], hello[2]);
         if (!ok || fflush(stdout)) return 2;
     }
 }

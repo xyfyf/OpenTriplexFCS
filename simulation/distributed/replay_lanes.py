@@ -19,8 +19,8 @@ import struct
 import subprocess
 import sys
 
-from execute import ACT, HELLO, LANE, PLANT, SAMPLE, Worker
-from profile13 import LANES, Stimulus, load, unique
+from execute import ACT, COAST, EVIDENCE, HELLO, LANE, LOCAL, PLANT, SAMPLE, Worker
+from profile13 import LANES, Stimulus, lane_index, load, unique
 from run import HERE, RECEIPT, digest, file_hash, records
 
 FIELDS = ("status", "height_source", "nav_down", "primary_down", "inertial", "allocation", "wire")
@@ -71,10 +71,11 @@ def replay(binary, case, stream):
     terminal = TERMINAL[case["expect"]["status"]]
     trace = hashlib.sha256()
     with ExitStack() as stack:
-        plant = Worker(stack, binary, "plant", case["frames"], case.get("latch_us", 0))
+        plant = Worker(stack, binary, "plant", case["frames"], case.get("latch_us", 0),
+                       case.get("thrust_tau_ms", 0))
         state = plant.read(PLANT)
         generation = [1] * 3
-        lanes = [Worker(stack, binary, "lane", i, 1, 0) for i in LANES]
+        lanes = [Worker(stack, binary, "lane", lane_index(case, i), 1, 0) for i in LANES]
         for k in range(attempts):
             raw = stream.readline(32769)
             check(0 < len(raw) <= 32768, f"frame {k} missing or oversized")
@@ -92,14 +93,35 @@ def replay(binary, case, stream):
                 if stimulus["start"] & bit:
                     lanes[i].close()
                     generation[i] += 1
-                    lanes[i] = Worker(stack, binary, "lane", i, generation[i], k)
+                    lanes[i] = Worker(stack, binary, "lane", lane_index(case, i), generation[i], k)
                 if not stimulus["paused"] & bit:
                     flags = options | stimulus["flags"][i]
                     lanes[i].send(SAMPLE.pack(k, flags, *stimulus["bias"][i]) + sensors)
+            check(("descent" in case) == ("descent" in row) and
+                  ("coast_ms" in case) == ("coast" in row) and
+                  case.get("coast_control", False) == ("coast_control" in row), f"frame {k} descent policy")
             for i in LANES:
                 worker = None if stimulus["paused"] & (1 << i) else lanes[i]
                 for field, expected in zip(FIELDS, telemetry(worker), strict=True):
                     check(identical(row[field][i], expected), f"frame {k} lane {i} {field}")
+                if "descent" in case:
+                    check(type(row["descent"]) is list and len(row["descent"]) == 3,
+                          f"frame {k} descent lane count")
+                    report = list(EVIDENCE.unpack(worker.read(EVIDENCE))) if worker else None
+                    if row["status"][i] != 0:
+                        report = None
+                    check(identical(row["descent"][i], report), f"frame {k} lane {i} descent")
+                if "coast_ms" in case:
+                    check(type(row["coast"]) is list and len(row["coast"]) == 3,
+                          f"frame {k} extrapolation lane count")
+                    coast = list(COAST.unpack(worker.read(COAST))) if worker else [0, 0, 0, 0., 0.]
+                    check(identical(row["coast"][i], coast), f"frame {k} lane {i} extrapolation")
+                if case.get("coast_control"):
+                    used, value = LOCAL.unpack(worker.read(LOCAL)) if worker else (0, 0.)
+                    check(type(row["coast_control"]) is list and len(row["coast_control"]) == 3
+                          and used in (0, 1) and (used or value == 0.)
+                          and identical(row["coast_control"][i], value if used else None),
+                          f"frame {k} lane {i} selected height")
 
             command = row.get("command")
             check(type(command) is list and len(command) == 16 and
