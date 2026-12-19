@@ -65,6 +65,10 @@ class FlightComputer final
             SensorFrame& estimates,
             const std::optional<ThrustLimits>& limits = std::nullopt) noexcept;
     void commit(const FlightOutput& candidate) noexcept;
+    // The staged lane has advanced once. Check measured evidence against
+    // the distinct, still committed bank before permitting a publication.
+    [[nodiscard]] bool verified_return(const SensorFrame& estimates,
+                                       const FlightOutput& candidate) const noexcept;
     [[nodiscard]] FrameStatus check_epoch(FrameNumber frame, Microseconds release) const noexcept
     {
         return controls_[committed_].check_epoch(frame, release);

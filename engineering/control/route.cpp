@@ -4,6 +4,8 @@
 #include "wing_internal.h"
 #include "route.h"
 #include "FinalApproach.hpp"
+#include "TangentBrake.hpp"
+#include "Reload.hpp"
 #include "Departure.hpp"
 #include "CorridorProtection.hpp"
 #include "VerticalPath.hpp"
@@ -84,6 +86,16 @@ bool height(const OtLeg& leg, double along, OtSetpoint& y)
 }
 bool valid_state(const OtCursor& s, const OtPlan& p)
 {
+    const auto& tangent = s.tangent;
+    if (tangent.active) {
+        if (tangent.active != 1u || !s.started || s.phase < OT_BRAKE || s.approach.active)
+            return false;
+    } else if (tangent.reshaped || tangent.restricted || tangent.shortage_samples ||
+               tangent.speed_mps != 0. || tangent.acceleration_mps2 != 0. ||
+               tangent.hold_acceleration_mps2 != 0. ||
+               (s.phase >= OT_BRAKE && !s.approach.active &&
+                (s.entry_speed != 0. || s.entry_accel != 0. || s.phase == OT_HOLD)))
+        return false;
     return p.count >= 1u && p.count <= OT_MAX_LEGS && ok(p.speed, 40., 75.) &&
            opentriplex::valid_launch_limits(p.launch, p.entry) &&
            valid_corridor_limits(p.corridor) &&
@@ -133,28 +145,37 @@ bool arrest_climb(const OtCursor& s, OtSetpoint& y)
     return true;
 }
 
-bool returning(OtCursor& s, const OtPosition& p, OtSetpoint& y)
+bool returning(OtCursor& s, const OtPosition& p, OtSetpoint& y, unsigned elapsed,
+               ApproachCrossing crossing = ApproachCrossing::Local)
 {
     OtBrake b{};
     if (!ot_brake(s.entry_speed, s.entry_accel, dt * static_cast<double>(s.clock), &b) ||
         !arrest_climb(s, y))
         return false;
-    y.speed = b.speed;
-    y.acceleration = b.acceleration;
     y.request.path = {OT_LINE, s.anchor_n, s.anchor_e, s.heading, 0., 0.};
     const double dn = p.north - s.anchor_n, de = p.east - s.anchor_e;
-    y.progress = dn * cos(s.heading) + de * sin(s.heading);
+    const double c = cos(s.heading), sn = sin(s.heading);
+    y.progress = dn * c + de * sn;
     y.remaining = b.stop_distance - y.progress;
-    y.cross_track = de * cos(s.heading) - dn * sin(s.heading);
-    if (b.speed == 0. && b.acceleration == 0.) {
-        s.phase = OT_HOLD;
-        y.request.intent = OT_VERTICAL;
-        // The along-track position loop is deliberately bounded. Terminal
-        // hold is an active demand, not a declaration of touchdown.
-        y.acceleration = clamp(.25 * y.remaining, -.8, .8);
-    } else
-        y.request.intent = OT_INBOUND;
-    return bounded(y.cross_track, 150.);
+    y.cross_track = de * c - dn * sn;
+    const opentriplex::TangentPoint point{.nominal = b,
+                                          .along_mps = p.vn * c + p.ve * sn,
+                                          .horizontal_mps = hypot(p.vn, p.ve),
+                                          .remaining_m = y.remaining,
+                                          .elapsed_frames = s.tangent.active ? elapsed : 0u,
+                                          .pause_braking = p.pause_braking,
+                                          .holding = s.phase == OT_HOLD,
+                                          .defer_hold = crossing == ApproachCrossing::WaitForStop,
+                                          .published_reference = p.published_reference != 0u};
+    if (!bounded(y.cross_track, 150.) ||
+        !opentriplex::update_tangent_brake(point, s.tangent, y.tangent))
+        return false;
+    const bool hold = y.tangent.flags & OT_TANGENT_HOLD;
+    s.phase = hold ? OT_HOLD : OT_BRAKE;
+    y.request.intent = hold ? OT_VERTICAL : OT_INBOUND;
+    y.speed = y.tangent.speed_mps;
+    y.acceleration = hold ? y.tangent.hold_acceleration_mps2 : y.tangent.acceleration_mps2;
+    return true;
 }
 
 bool controlled_departure(const OtPlan& plan, const OtPosition& p, const Projection& r,
@@ -208,9 +229,15 @@ bool final_approach(const OtPlan& plan, OtCursor& s, const OtPosition& p, unsign
     const bool continuing = s.approach.active != 0;
     const bool already_stopped = continuing && s.approach.speed_mps == 0.;
     const double along = p.vn * cos(r.course) + p.ve * sin(r.course);
-    const opentriplex::ApproachPoint point{along, leg.length - r.along, plan.speed,
-                                           continuing ? dt * elapsed : 0.,
-                                           crossing == ApproachCrossing::BeginBraking};
+    const opentriplex::ApproachPoint point{.along_mps = along,
+                                           .remaining_m = leg.length - r.along,
+                                           .plan_speed_mps = plan.speed,
+                                           .elapsed_s = continuing ? dt * elapsed : 0.,
+                                           .early_brake =
+                                               crossing == ApproachCrossing::BeginBraking,
+                                           .pause_braking = p.pause_braking != 0u,
+                                           .pause_by_peer = p.pause_braking == 2u,
+                                           .published_reference = p.published_reference != 0u};
     if (!opentriplex::update_approach(plan.approach, point, s.approach, y.approach))
         return false;
     if (!s.approach.active)
@@ -233,7 +260,7 @@ bool final_approach(const OtPlan& plan, OtCursor& s, const OtPosition& p, unsign
     y.acceleration = -s.approach.braking_mps2;
     y.request.intent = OT_INBOUND;
     if (crossing != ApproachCrossing::WaitForStop && y.speed == 0. &&
-        s.approach.braking_mps2 == 0. && hypot(p.vn, p.ve) <= 1.25)
+        s.approach.braking_mps2 == 0. && hypot(p.vn, p.ve) <= opentriplex::hover_entry_speed_mps)
         s.phase = OT_HOLD;
     if (s.phase == OT_HOLD) {
         if (y.speed != 0. || s.approach.braking_mps2 != 0.)
@@ -242,7 +269,8 @@ bool final_approach(const OtPlan& plan, OtCursor& s, const OtPosition& p, unsign
         const double goal = clamp(.25 * y.remaining, -.8, .8);
         // A frame that already released braking cannot spend a second
         // full frame of jerk accelerating toward the hold point.
-        const double step = already_stopped ? plan.approach.jerk_mps3 * dt * elapsed : 0.;
+        const unsigned frames = p.published_reference ? 1u : elapsed;
+        const double step = already_stopped ? plan.approach.jerk_mps3 * dt * frames : 0.;
         auto& current = s.approach.hold_acceleration_mps2;
         current = clamp(current + clamp(goal - current, -step, step), -.8, .8);
         y.acceleration = current;
@@ -314,7 +342,9 @@ bool wing::follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *positi
         return false;
     const OtPosition& p = *position;
     if (!ok(p.north, -5000., 10000.) || !bounded(p.east, 5000.) || !bounded(p.vn, 100.) ||
-        !bounded(p.ve, 100.) || !ok(p.altitude, -5., 100.) || p.brake > 1u)
+        !bounded(p.ve, 100.) || !ok(p.altitude, -5., 100.) || p.brake > 1u ||
+        p.pause_braking > 2u || p.published_reference > 1u ||
+        (p.published_reference && !cursor->tangent.active && !cursor->approach.active))
         return false;
     OtCursor s = *cursor;
     OtSetpoint y{};
@@ -348,7 +378,18 @@ bool wing::follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *positi
                 s.phase = OT_ENROUTE;
         }
         const bool aborting = (y.launch.flags & OT_LAUNCH_ABORT) != 0u;
-        if (!aborting && r.along >= leg->length && s.leg + 1u < plan->count) {
+        // The midpoint may choose a side of a tangent, never a fictitious
+        // position for guidance. The 0.35 m per-axis agreement box projects
+        // to <0.50 m on a line. At |cross|<=35 m and R>=1280 m the arc
+        // projection can stretch this by at most 1280/(1280-35).
+        bool passed = r.along >= leg->length;
+        if (crossing == ApproachCrossing::BeginLeg || crossing == ApproachCrossing::WaitForLeg) {
+            if (fabs(r.along - leg->length) > .52 || fabs(r.cross) > 35. ||
+                s.leg + 1u >= plan->count || s.phase != OT_ENROUTE || aborting)
+                return false;
+            passed = crossing == ApproachCrossing::BeginLeg;
+        }
+        if (!aborting && passed && s.leg + 1u < plan->count) {
             // A frame can cross one tangent point. Never silently skip
             // fixes if a position sample jumps across an entire segment.
             if (s.phase == OT_DEPART || fabs(r.cross) > 35. ||
@@ -373,8 +414,19 @@ bool wing::follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *positi
             return false;
         const bool final_line = s.leg + 1u == plan->count && plan->loiter_radius == 0.;
         const bool by_distance = final_line && plan->approach.deceleration_mps2 != 0.;
-        const bool planned =
+        bool planned =
             !aborting && final_line && !by_distance && y.remaining <= plan->braking_distance;
+        // The voter may resolve a split at the clock-profile gate. Only
+        // change the crossing decision, never the measured position or
+        // the departure qualification. Two compatible local positions
+        // differ by at most 0.35 m per axis, hence < 0.5 m along-track.
+        if (!p.brake && !aborting && final_line && !by_distance && !y.launch.flags &&
+            fabs(y.remaining - plan->braking_distance) <= .5) {
+            if (crossing == ApproachCrossing::BeginBraking)
+                planned = true;
+            else if (crossing == ApproachCrossing::WaitForBrake)
+                planned = false;
+        }
         if (!aborting && by_distance && !p.brake && s.phase == OT_DEPART &&
             y.remaining <= plan->braking_distance)
             return false; // the reserved straight is already being consumed during acceleration
@@ -409,7 +461,7 @@ bool wing::follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *positi
         if (!(y.approach.flags & OT_APPROACH_ACTIVE) &&
             !final_approach(*plan, s, p, elapsed, y, crossing))
             return false;
-    } else if (s.phase >= OT_BRAKE && !returning(s, p, y))
+    } else if (s.phase >= OT_BRAKE && !returning(s, p, y, elapsed, crossing))
         return false;
     y.leg = s.leg;
     y.phase = s.phase;
@@ -440,8 +492,9 @@ extern "C" bool ot_capture_return(OtCursor *cursor, const OtPosition *position, 
         cursor->approach.active || cursor->phase != OT_BRAKE || cursor->frame != position->frame ||
         out->phase != OT_BRAKE || cursor->leg >= OT_MAX_LEGS || out->leg != cursor->leg ||
         out->request.intent != OT_INBOUND || out->request.frame != position->frame ||
-        !bounded(course, pi) || !ok(height_m, 2., 80.) || !bounded(climb, 2.) ||
-        !ok(position->north, -5000., 10000.) || !bounded(position->east, 5000.))
+        position->published_reference || !bounded(course, pi) || !ok(height_m, 2., 80.) ||
+        !bounded(climb, 2.) || !ok(position->north, -5000., 10000.) ||
+        !bounded(position->east, 5000.))
         return false;
     OtBrake stop{};
     if (!ot_brake(speed, acceleration, 0., &stop) ||
@@ -457,9 +510,12 @@ extern "C" bool ot_capture_return(OtCursor *cursor, const OtPosition *position, 
     next.entry_speed = speed;
     next.entry_accel = acceleration;
     next.entry_climb = climb;
+    // This replaces the provisional entry on the very same frame.
+    // Never consume a second jerk step from a discarded candidate.
+    next.tangent = {};
     OtSetpoint target{};
     target.request.frame = position->frame;
-    if (!returning(next, *position, target))
+    if (!returning(next, *position, target, 0u))
         return false;
     target.leg = next.leg;
     target.phase = next.phase;

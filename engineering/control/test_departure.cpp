@@ -4,6 +4,7 @@
 #include "FinalApproach.hpp"
 #include <cassert>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
 
 namespace
@@ -29,7 +30,11 @@ struct Frame {
         assert(update_departure(example_launch, point, evidence, state, report));
         assert(valid_launch_report(report));
         assert(report.reference_mps == state.speed_mps);
-        assert(report.acceleration_mps2 == state.acceleration_mps2);
+        if (report.flags & OT_LAUNCH_CAPTURE) {
+            assert(report.flags & OT_LAUNCH_PAUSE);
+            assert(state.speed_mps == 0. && state.acceleration_mps2 == 0.);
+        } else
+            assert(report.acceleration_mps2 == state.acceleration_mps2);
         assert(std::abs(report.jerk_mps3) <= .6000001);
     }
 
@@ -93,6 +98,95 @@ void timing_and_acceleration()
     f.reject();
 }
 
+void capture_position_correction()
+{
+    // At +0.8 m, the airborne hover requests -0.20 m/s². Replacing
+    // that immediately with zero would imply +40 m/s³ at 200 Hz.
+    for (double previous : {-.8, -.2, .2, .8}) {
+        Frame f;
+        f.evidence.hold_acceleration_mps2 = previous;
+        f.accept();
+        const double sign = std::copysign(1., previous);
+        const double issued = previous - sign * .003;
+        assert(f.report.flags == (OT_LAUNCH_ACTIVE | OT_LAUNCH_CAPTURE | OT_LAUNCH_PAUSE));
+        assert(std::abs(f.report.acceleration_mps2 - issued) < 1.e-12);
+        assert(std::abs(f.report.jerk_mps3 + sign * .6) < 1.e-12);
+        assert(!f.state.paused && !f.state.slow_samples);
+        assert(previous > 0. ? f.report.stop_m > 0. : f.report.stop_m == 0.);
+        auto corrupted = f.report;
+        corrupted.jerk_mps3 *= -1.;
+        assert(!valid_launch_report(corrupted));
+        corrupted = f.report;
+        corrupted.flags &= ~static_cast<unsigned>(OT_LAUNCH_PAUSE);
+        assert(!valid_launch_report(corrupted));
+
+        f.evidence.hold_acceleration_mps2 = issued;
+        f.advance(3); // a gap cannot provide three steps of jerk credit
+        assert((f.report.flags & OT_LAUNCH_GAP) && f.state.paused);
+        assert(std::abs(f.report.acceleration_mps2 - (issued - sign * .003)) < 1.e-12);
+    }
+    Frame partial;
+    partial.evidence.hold_acceleration_mps2 = -.002;
+    partial.accept();
+    assert(partial.report.flags & OT_LAUNCH_CAPTURE);
+    assert(partial.report.acceleration_mps2 == 0.);
+    assert(std::abs(partial.report.jerk_mps3 - .4) < 1.e-12);
+    partial.evidence.hold_acceleration_mps2 = 0.;
+    partial.advance();
+    assert(!(partial.report.flags & OT_LAUNCH_CAPTURE));
+    assert(partial.report.acceleration_mps2 == .003);
+    assert(std::abs(partial.report.reference_mps - .0000075) < 1.e-13);
+    // A stale hold correction cannot interrupt an already moving ramp.
+    partial.evidence.hold_acceleration_mps2 = -.002;
+    partial.point.frame = ++partial.evidence.frame;
+    ++partial.point.total_frames;
+    partial.reject();
+    Frame invalid;
+    invalid.evidence.hold_acceleration_mps2 = .801;
+    invalid.reject();
+    invalid.evidence.hold_acceleration_mps2 = std::numeric_limits<double>::quiet_NaN();
+    invalid.reject();
+}
+
+void abort_during_capture()
+{
+    // A compatible peer can request a stricter decision before this
+    // lane would otherwise enter the capture on its first frame.
+    Frame peer;
+    peer.point.constraint = LaunchConstraint::Abort;
+    peer.evidence.hold_acceleration_mps2 = .2;
+    peer.accept();
+    assert((peer.report.flags & OT_LAUNCH_PEER) && (peer.report.flags & OT_LAUNCH_ABORT));
+    assert(!(peer.report.flags & OT_LAUNCH_CAPTURE));
+    assert(peer.report.reference_mps == 0. && peer.report.acceleration_mps2 == 0.);
+
+    OtRoute route{.count = 2u, .entry = OT_FROM_HOVER, .speed = 60., .launch = example_launch};
+    route.fix[0].height = 12.;
+    route.fix[1] = {.north = 4500., .height = 12.};
+    OtPlan plan{};
+    assert(ot_plan(&route, &plan) == OT_PLAN_OK);
+    for (double along : {-.8, .8}) {
+        OtCursor cursor{};
+        OtSetpoint target{};
+        OtPosition p{.frame = 12u, .north = along, .altitude = 12., .launch = healthy(12u)};
+        p.launch.hold_acceleration_mps2 = -.25 * along;
+        assert(ot_follow(&plan, &cursor, &p, &target));
+        assert(target.launch.flags & OT_LAUNCH_CAPTURE);
+        assert(target.request.pause_transfer && target.phase == OT_DEPART);
+        assert(target.speed == 0. && target.acceleration == target.launch.acceleration_mps2);
+        p.launch.hold_acceleration_mps2 = target.acceleration;
+        p.launch.frame = ++p.frame;
+        p.brake = 1;
+        assert(ot_follow(&plan, &cursor, &p, &target));
+        assert(target.launch.flags & OT_LAUNCH_REQUESTED);
+        assert((target.launch.flags & OT_LAUNCH_ABORT) &&
+               !(target.launch.flags & OT_LAUNCH_CAPTURE));
+        assert(!target.request.pause_transfer && target.phase == OT_HOLD && target.diverted);
+        assert(cursor.entry_accel == 0. && cursor.entry_speed == 0.);
+        assert(target.speed == 0. && target.acceleration == 0. && target.remaining == 0.);
+    }
+}
+
 void pause_release_and_abort()
 {
     Frame f;
@@ -111,6 +205,10 @@ void pause_release_and_abort()
         f.advance();
         assert(f.state.paused && f.state.clear_samples == n);
     }
+    f.evidence.repeated = 1;
+    f.advance();
+    assert(f.state.paused && f.state.clear_samples == 39u);
+    f.evidence.repeated = 0;
     f.advance();
     assert(!f.state.paused && !f.state.slow_samples);
     f.evidence.allocation_limited = 1;
@@ -184,6 +282,10 @@ void wing_evidence()
     f.evidence.wing_established = 1;
     f.advance();
     assert(f.state.stable_samples == 1);
+    f.evidence.repeated = 1;
+    f.advance();
+    assert(f.state.stable_samples == 1);
+    f.evidence.repeated = 0;
     f.point.along_mps = 57.99;
     f.advance();
     assert(!f.state.stable_samples);
@@ -283,6 +385,8 @@ void smooth_speed_capture()
 int main()
 {
     timing_and_acceleration();
+    capture_position_correction();
+    abort_during_capture();
     pause_release_and_abort();
     remaining_authority();
     wing_evidence();

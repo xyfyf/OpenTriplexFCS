@@ -44,13 +44,18 @@ enum OtLaunchFlag {
     OT_LAUNCH_ACQUIRED = 16384u,
     OT_LAUNCH_ALLOCATION = 32768u,
     OT_LAUNCH_REQUESTED = 65536u,
-    OT_LAUNCH_PEER = 131072u, /* stricter decision by a compatible peer */
-    OT_LAUNCH_GUARD = 262144u /* present wing command blocks handover */
+    OT_LAUNCH_PEER = 131072u,   /* stricter decision by a compatible peer */
+    OT_LAUNCH_GUARD = 262144u,  /* present wing command blocks handover */
+    OT_LAUNCH_CAPTURE = 524288u /* release the last hover correction before accelerating */
 };
 typedef struct {
     uint32_t frame;
     unsigned valid, can_support, wing_established, allocation_limited;
     double climb_mps, combined_fraction, tilt_lag_rad, tilt_spread_rad, axial_mps;
+    unsigned repeated;
+    /* Signed correction from the previous accepted hold or capture.
+     * Zero for a direct launch without a preceding position hold. */
+    double hold_acceleration_mps2;
 } OtLaunchEvidence;
 typedef struct {
     unsigned initialized, paused, clear_samples, slow_samples, stalled_samples, stable_samples;
@@ -60,6 +65,8 @@ typedef struct {
 } OtLaunchState;
 typedef struct {
     unsigned flags, stable_samples, slow_samples, stalled_samples;
+    /* In CAPTURE only, acceleration is a signed position correction.
+     * The forward speed reference stays at zero until it is released. */
     double along_mps, lead_mps, reference_mps, acceleration_mps2, jerk_mps3;
     double height_loss_m, climb_mps, combined_fraction, tilt_lag_rad, tilt_spread_rad;
     double reserve_m, stop_m, straight_remaining_m;
@@ -76,19 +83,47 @@ enum OtApproachFlag {
     OT_APPROACH_RESERVE_USED = 8u,
     OT_APPROACH_MAX_BRAKE = 16u,
     OT_APPROACH_OVERRUN = 32u,
-    OT_APPROACH_RESTRICTED = 64u
+    OT_APPROACH_RESTRICTED = 64u,
+    OT_APPROACH_PAUSED = 128u, /* release commanded braking at the jerk limit */
+    OT_APPROACH_UNREACHABLE = 256u,
+    OT_APPROACH_PEER_PAUSE = 512u
 };
 typedef struct {
     unsigned active, restricted;
     double speed_mps, braking_mps2;
     double last_along_mps, measured_braking_mps2;
     double hold_acceleration_mps2;
+    unsigned shortage_samples;
 } OtApproachState;
 typedef struct {
     unsigned flags;
     double along_mps, remaining_m, gate_m, stopping_m, margin_m;
     double reference_speed_mps, braking_mps2, jerk_mps3, measured_braking_mps2;
+    double motion_m; /* excludes the reaction allowance */
+    unsigned shortage_samples;
 } OtApproachReport;
+/* Clock-based final leg and diversions onto the current or selected
+ * tangent. A pause changes speed shaping, never the stopping point. */
+enum OtTangentFlag {
+    OT_TANGENT_ACTIVE = 1u,
+    OT_TANGENT_PAUSED = 2u,
+    OT_TANGENT_PEER_PAUSE = 4u,
+    OT_TANGENT_RESHAPED = 8u, /* original brake clock no longer owns speed */
+    OT_TANGENT_HOLD = 16u,
+    OT_TANGENT_UNREACHABLE = 32u,
+    OT_TANGENT_OVERRUN = 64u,
+    OT_TANGENT_RESTRICTED = 128u
+};
+typedef struct {
+    unsigned active, reshaped, restricted, shortage_samples;
+    double speed_mps, acceleration_mps2, hold_acceleration_mps2;
+} OtTangentState;
+typedef struct {
+    unsigned flags, shortage_samples;
+    double along_mps, remaining_m, stopping_m, margin_m;
+    /* Signed forward acceleration. HOLD uses only the position term. */
+    double speed_mps, acceleration_mps2, hold_acceleration_mps2, jerk_mps3;
+} OtTangentReport;
 typedef struct {
     OtFix fix[OT_MAX_FIXES];
     unsigned count, entry;
@@ -122,12 +157,17 @@ typedef struct {
     OtApproachState approach;
     unsigned diverted; /* tangent return, never release a planned descent */
     OtLaunchState launch;
+    OtTangentState tangent;
 } OtCursor;
 typedef struct {
     uint32_t frame;
     double north, east, vn, ve, altitude;
     unsigned brake;
     OtLaunchEvidence launch;
+    unsigned pause_braking; /* 1 local, 2 compatible peer */
+    /* The longitudinal state came from the previous voted frame. A
+     * lane-local measurement gap still resets consecutive evidence. */
+    unsigned published_reference;
 } OtPosition;
 /* Spatial reference retained while the speed director owns ds/dt.
  * Four zeros indicate a level leg or a separate vertical procedure. */
@@ -143,6 +183,7 @@ typedef struct {
     unsigned diverted;
     OtLaunchReport launch;
     OtHeightProfile profile;
+    OtTangentReport tangent;
 } OtSetpoint;
 typedef struct {
     double speed, acceleration, distance, stop_distance;

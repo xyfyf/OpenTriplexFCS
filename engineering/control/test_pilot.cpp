@@ -56,9 +56,17 @@ static void start(unsigned entry, uint32_t frame)
 static void accept(void)
 {
     const F11Actuators previous = pilot.previous;
+    const auto last_yaw = pilot.yaw;
     assert(f11_pilot_step(&pilot, &in, &out) == F11_PILOT_OK);
     assert(out.frame == in.frame && out.selected < 3u && (out.votes & (1u << out.selected)));
     assert(m11_commands_equal(&pilot.previous, &out.action.command));
+    assert(pilot.yaw.active && pilot.yaw.frame == out.frame);
+    assert(pilot.yaw.yaw_rad == out.action.yaw_ref);
+    assert(pilot.yaw.heading_blend == out.action.wing.heading_blend);
+    if (last_yaw.active) {
+        const double delta = out.action.yaw_ref - last_yaw.yaw_rad;
+        assert(fabs(atan2(sin(delta), cos(delta))) <= .11 * F11_DT + 1.e-12);
+    }
     F11Flight flight = {out.target.request, previous, out.target.climb_accel, in.thrust_limits};
     assert(f11_publication_ok(&in.lane[out.selected], &flight, &out.action));
     for (unsigned i = 0; i < 6; ++i) {
@@ -235,6 +243,37 @@ static void staggered_braking(unsigned valid, int direction)
         }
     }
 }
+static void measured_fix_crossing(void)
+{
+    for (unsigned voters : {3u, 7u})
+        for (int direction : {-1, 1}) {
+            start(OT_FROM_CRUISE, 0);
+            auto path = route(OT_FROM_CRUISE);
+            path.count = 3;
+            path.fix[2] = path.fix[1];
+            path.fix[1].north = 2000.;
+            path.approach = opentriplex::example_approach;
+            const auto before = pilot.previous;
+            assert(f11_pilot_init(&pilot, &path, &before, 0) == OT_PLAN_OK);
+            in.valid = voters;
+            accept();
+            in.lane[0].nav.p[0] = 2000. - direction * .12;
+            in.lane[1].nav.p[0] = 2000. + direction * .18;
+            in.lane[2].nav.p[0] = 2000. + direction * .15;
+            accept();
+            const auto& target = out.target;
+            const double actual = in.lane[out.selected].nav.p[0];
+            assert(out.votes == voters && target.leg == unsigned(direction > 0));
+            assert(out.gate_rule == (voters == 3u ? F11_GATE_MIDPOINT : F11_GATE_PAIR));
+            assert(target.progress == actual - (direction > 0 ? 2000. : 0.));
+            if (direction > 0) {
+                assert(target.approach.flags == OT_APPROACH_MONITORING);
+                assert(target.approach.remaining_m == 4200. - actual);
+            } else
+                assert(!target.approach.flags && target.remaining == 2000. - actual);
+        }
+}
+
 static void invalid_crossing_witness(void)
 {
     for (unsigned fault = 0; fault < 5; ++fault) {
@@ -374,8 +413,46 @@ static void publication_guards(void)
     flight.request.heading_limit = .64;
     flight.request.path.course = .70;
     flight.request.frame++;
+    const double previous_yaw = a.yaw_ref;
     assert(f11_fly(&state, m, &t, &flight, &a));
-    assert(a.yaw_ref == .64 && (a.wing.flags & OT_WIND_LIMIT));
+    // The sector clips the destination. The actual attitude reference
+    // still moves only one admissible step from the last publication.
+    assert(a.yaw_ref == previous_yaw + .11 * F11_DT && (a.wing.flags & OT_WIND_LIMIT));
+    assert(a.yaw_rate_rad_s == .11 && state.yaw.yaw_rad == a.yaw_ref);
+    assert(state.yaw.active && state.yaw.frame == flight.request.frame);
+    broken = a;
+    broken.yaw_rate_rad_s = .11001;
+    assert(!f11_publication_ok(m, &flight, &broken));
+    broken.yaw_rate_rad_s = NAN;
+    assert(!f11_publication_ok(m, &flight, &broken));
+
+    // A newly tightened stop takes precedence over the slew allowance.
+    flight.request.heading_limit = .0004;
+    flight.request.frame++;
+    assert(f11_fly(&state, m, &t, &flight, &a));
+    assert(a.yaw_ref == flight.request.heading_limit && a.yaw_rate_rad_s == 0.);
+    assert(f11_publication_ok(m, &flight, &a));
+    broken = a;
+    broken.yaw_rate_rad_s = .001;
+    assert(!f11_publication_ok(m, &flight, &broken));
+    broken.yaw_ref *= -1.;
+    broken.yaw_rate_rad_s *= -1.;
+    assert(!f11_publication_ok(m, &flight, &broken));
+
+    // In fallback only the rotor command remains. Keep the same
+    // one-frame hard stop without inheriting a wing heading history.
+    flight.request.frame++;
+    flight.request.intent = OT_INHIBIT;
+    flight.request.heading_limit = .64;
+    flight.request.path.kind = OT_TANGENT;
+    flight.request.path.course = .63995;
+    flight.request.path.curvature = .0005;
+    assert(f11_fly(&state, m, &t, &flight, &a));
+    assert(a.wing.mode == OT_FALLBACK && !state.yaw.active);
+    assert(fabs(a.yaw_ref - .63995) < 1.e-12 && fabs(a.yaw_rate_rad_s - .01) < 1.e-10);
+    broken = a;
+    broken.yaw_rate_rad_s = .03;
+    assert(!f11_publication_ok(m, &flight, &broken));
 }
 
 static void flow_vote()
@@ -672,6 +749,96 @@ static void current_wing_authority()
     assert(fabs(out.target.acceleration - .3) <= .00300001);
 }
 
+static void displaced_departure()
+{
+    // 前转复核 / Both cursors initially qualify. Current dynamic pressure
+    // invalidates only one release, after all control laws have run.
+    for (unsigned isolated = 0; isolated < 3; ++isolated) {
+        const unsigned blocked = (isolated + 1u) % 3u;
+        const unsigned waiting = (isolated + 2u) % 3u;
+        const unsigned voters = 7u ^ (1u << isolated);
+        for (unsigned valid : {voters, 7u}) {
+            before_takeover(valid);
+            in.lane[isolated].nav.p[1] += 1.;
+            auto& low = in.lane[blocked];
+            // Just below the 1.18 acquisition margin, above the 1.065
+            // protection threshold. No rotor-return vote is required.
+            low.density = 1.179 * low.mass * F11_G / (.5 * 14. * 1.08 * low.speed * low.speed);
+            accept();
+            assert(out.computed == valid && out.votes == voters && !out.brake);
+            assert(out.quarantine == (1u << isolated));
+            assert(out.gate_rule == F11_GATE_DEPARTURE && out.realigned == voters);
+            assert(out.target.phase == OT_DEPART &&
+                   !(out.target.launch.flags & OT_LAUNCH_ACQUIRED));
+            assert(pilot.lane[blocked].route.launch.stable_samples == 0u);
+            assert(pilot.lane[waiting].route.launch.stable_samples == 19u);
+        }
+    }
+}
+
+static void displaced_protection()
+{
+    // 同一保护标志、不同爬升上限 / A navigation outlier cannot erase the
+    // tighter ceiling, even when the healthy pair has matching guard bits.
+    for (unsigned isolated = 0u; isolated < 3u; ++isolated) {
+        const unsigned voters = 7u ^ (1u << isolated);
+        const unsigned strict = (isolated + 2u) % 3u;
+        const unsigned other = (isolated + 1u) % 3u;
+        for (bool both : {false, true}) {
+            before_takeover(7u);
+            accept();
+            in.lane[isolated].nav.p[1] += 1.;
+            for (auto& m : in.lane)
+                m.nav.p[2] += .15;
+            pilot.lane[strict].control.wing.energy_guard = {
+                .active = 1, .held = 1, .ceiling_mps = .01};
+            if (both)
+                pilot.lane[other].control.wing.energy_guard = {
+                    .active = 1, .held = 1, .ceiling_mps = .05};
+            accept();
+            assert(out.computed == 7u && out.votes == voters && out.selected == strict);
+            assert(out.quarantine == (1u << isolated));
+            assert(out.action.wing.flags & OT_ENERGY_DEFICIT);
+            assert(out.action.wing.energy_guard.limiting && out.action.wing.climb_demand <= .01);
+        }
+    }
+    // Two overlapping pairs do not identify a unique outlier. The
+    // unprotected majority keeps its own independently computed command.
+    before_takeover(7u);
+    accept();
+    in.lane[0].nav.p[1] -= .24;
+    in.lane[2].nav.p[1] += .24;
+    pilot.lane[0].control.wing.energy_guard = {.active = 1, .held = 1, .ceiling_mps = .01};
+    accept();
+    assert(out.votes == 6u && out.quarantine == 1u);
+    assert(!(out.action.wing.flags & OT_ENERGY_DEFICIT));
+}
+
+static void displaced_reentry()
+{
+    // 重获前最后一帧 / A new geometry split must reset the nineteenth
+    // matching sample. The shadow lane cannot replace a failed voter.
+    before_takeover(7u);
+    accept();
+    pilot.quarantine = 4u;
+    pilot.lane[2].healthy = 19u;
+    in.lane[2].nav.p[1] += 1.;
+    accept();
+    assert(out.votes == 3u && out.computed == 7u && out.quarantine == 4u);
+    assert(pilot.lane[2].healthy == 0u);
+    in.lane[2].nav.p[1] -= 1.;
+    accept();
+    assert(out.votes == 3u && out.quarantine == 4u && pilot.lane[2].healthy == 1u);
+
+    before_takeover(7u);
+    in.lane[2].nav.p[1] += 1.;
+    in.rotor.evidence = 5u;
+    reject(F11_PILOT_CONSENSUS);
+    in.rotor.evidence = 0u;
+    pilot.lane[1].control.pitch_ref = .5;
+    reject(F11_PILOT_CONSENSUS);
+}
+
 static void guard_ballot()
 {
     for (unsigned stricter = 0u; stricter < 2u; ++stricter) {
@@ -753,6 +920,9 @@ int main(void)
     guard_ballot();
     departure_disagreement();
     current_wing_authority();
+    displaced_departure();
+    displaced_protection();
+    displaced_reentry();
     capped_lift_ballot();
     cruise_wind();
     terminal_pair();
@@ -769,6 +939,7 @@ int main(void)
     requalify();
     long_absence();
     invalid_crossing_witness();
+    measured_fix_crossing();
     publication_guards();
     puts("PASS controller-only triplex route, isolation, return, publication and wrap");
     return 0;

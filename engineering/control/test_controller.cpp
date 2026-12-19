@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Only input admission, transaction boundaries and API semantics.
 #include "FlightController.hpp"
+#include "Departure.hpp"
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -127,6 +128,60 @@ void qualification()
     assert(controller.update(frame(11, 60000), output).accepted());
 }
 
+void unchanged_readback()
+{
+    FlightController controller;
+    FlightOutput output{};
+    assert(controller.start(aircraft, plan(), hover(), 0, 0) == StartStatus::Ready);
+    assert(controller.update(frame(0, 0), output).accepted());
+    auto held = frame(1, period);
+    for (auto& lane : held.lanes)
+        lane.readback_time_us = 0;
+    held.lanes[0].measured.tilt_radians[1] = .001;
+    held.lanes[1].measured.thrust_newtons[2] += .01;
+    held.lanes[2].measured.surface_radians[3] = -.001;
+    const auto failed = controller.update(held, output);
+    assert(!failed.accepted() && output.frame == 0 && controller.expected_frame() == 1);
+    for (const auto reason : failed.lanes)
+        assert(reason == LaneHealth::ChangedReadback);
+    held.lanes[1].measured = held.lanes[2].measured = hover();
+    assert(controller.update(held, output).accepted() && output.voting_mask == 6u);
+}
+
+void position_hold_to_launch()
+{
+    for (double offset : {-.8, .8}) {
+        FlightController controller;
+        auto flight = plan();
+        flight.launch = example_launch;
+        flight.rotor.departure = HoverDeparture{.initial_height_m = 12.};
+        assert(controller.start(aircraft, flight, hover(), 0, 0) == StartStatus::Ready);
+        FlightOutput output{};
+        const auto fixed = [&](FrameNumber k) {
+            auto data = frame(k, period * k);
+            for (auto& lane : data.lanes)
+                lane.navigation.position_m.north = offset;
+            return data;
+        };
+        constexpr auto dwell = RotorDirector::stabilization_samples;
+        for (unsigned k = 0; k < dwell; ++k)
+            assert(controller.update(fixed(k), output).accepted());
+        assert(output.rotor.phase == RotorPhase::Ready);
+        assert(output.target_acceleration_mps2 == -.25 * offset);
+        auto release = fixed(dwell);
+        release.rotor = {dwell, RotorAction::Depart};
+        assert(controller.update(release, output).accepted());
+        assert(output.launch.flags & OT_LAUNCH_CAPTURE);
+        assert(output.protection_flags & OT_TRANSFER_PAUSED);
+        assert(output.target_ground_speed_mps == 0.);
+        assert(std::abs(output.target_acceleration_mps2 + std::copysign(.197, offset)) < 1.e-12);
+        auto change_voter = fixed(dwell + 1u);
+        change_voter.lanes[output.selected_lane].qualified = false;
+        assert(controller.update(change_voter, output).accepted());
+        assert(std::abs(output.target_acceleration_mps2 + std::copysign(.194, offset)) < 1.e-12);
+    }
+}
+
 void clocks()
 {
     FlightController controller;
@@ -151,5 +206,7 @@ int main()
 {
     activation();
     qualification();
+    unchanged_readback();
+    position_hold_to_launch();
     clocks();
 }

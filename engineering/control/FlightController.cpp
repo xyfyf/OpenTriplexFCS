@@ -4,6 +4,7 @@
 #include "EnergyProtection.hpp"
 #include "CorridorProtection.hpp"
 #include "PathRetiming.hpp"
+#include "Reload.hpp"
 #include <cmath>
 
 namespace opentriplex
@@ -143,7 +144,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
                 .airspeed_feedforward_mps2 = transfer.load.tas_rate_feed_mps2,
                 .path_error_m = transfer.track.error,
                 .lateral_mps2 = transfer.track.lateral,
-                .yaw_rate_rad_s = transfer.rate_ff,
+                .yaw_rate_rad_s = action.yaw_rate_rad_s,
                 .path_curvature_per_m = transfer.track.curvature,
                 .turn_curvature_per_m = transfer.track.turn_curvature,
                 .turn_gradient_per_m2 = transfer.track.turn_gradient,
@@ -158,8 +159,10 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
                 .flow = transfer.flow,
                 .energy_guard = transfer.energy_guard,
                 .corridor = transfer.corridor,
+                .reload = transfer.reload,
             },
         .approach = result.target.approach,
+        .tangent = result.target.tangent,
         .wind = result.guidance.wind,
         .thrust_bound_n = transfer.rotor.thrust_bound_n,
         .launch = result.target.launch,
@@ -191,10 +194,11 @@ bool Actuators::follows(const Actuators& previous, unsigned mode) const noexcept
 {
     if (mode >= OT_FALLBACK || !valid_command() || !previous.valid_command())
         return false;
-    const double max_tilt_step = (mode == OT_RELOAD ? .30 : .34) * F11_DT;
+    const bool returning = mode == OT_RELOAD || mode == OT_DECELERATE;
+    const double max_tilt_step = (returning ? maximum_return_tilt_rate : .34) * F11_DT;
     for (unsigned i = 0; i < F11_STATIONS; ++i) {
         const double change = tilt_radians[i] - previous.tilt_radians[i];
-        if ((mode == OT_RELOAD && change > 0.) || std::abs(change) > max_tilt_step + 1.e-12 ||
+        if ((returning && change > 0.) || std::abs(change) > max_tilt_step + 1.e-12 ||
             std::abs(thrust_newtons[i] - previous.thrust_newtons[i]) > F11_THRUST_STEP_N + 1.e-9)
             return false;
     }
@@ -207,7 +211,8 @@ bool Actuators::follows(const Actuators& previous, unsigned mode) const noexcept
 
 bool WingDiagnostics::within_limits() const noexcept
 {
-    return wing::valid_corridor_report(corridor, lateral_limit_mps2, lateral_mps2) &&
+    return valid_reload_report(reload) &&
+           wing::valid_corridor_report(corridor, lateral_limit_mps2, lateral_mps2) &&
            wing::valid_energy_report(energy_guard) && wing::valid_flow_report(flow) &&
            lateral_limit_mps2 <= 5. * flow.bank_fraction &&
            climb_limit_mps2 <= 2. * flow.climb_fraction && in_range(lift_ratio, 0., 10.) &&
@@ -269,7 +274,7 @@ StartStatus FlightController::start(const Aircraft& aircraft, const FlightPlan& 
     if (f11_pilot_init(&pilot, &geometry, &last, first_frame) != OT_PLAN_OK)
         return StartStatus::InvalidRoute;
     RotorDirector rotor{};
-    if (!rotor.start(route.rotor, pilot.plan))
+    if (!rotor.start(route.rotor, pilot.plan, aircraft))
         return StartStatus::InvalidProcedure;
 
     pilot_ = pilot;
@@ -313,7 +318,28 @@ LaneHealth FlightController::qualify(const SensorFrame& frame, unsigned lane) co
         return LaneHealth::ReversedAirData;
     if (feedback - previous.readback_us >= half_range)
         return LaneHealth::ReversedReadback;
+    if (feedback == previous.readback_us &&
+        (sample.measured.tilt_radians != previous.readback.tilt_radians ||
+         sample.measured.thrust_newtons != previous.readback.thrust_newtons ||
+         sample.measured.surface_radians != previous.readback.surface_radians))
+        return LaneHealth::ChangedReadback;
     return LaneHealth::Available;
+}
+
+bool FlightController::confirms_reload(const SensorFrame& frame, const FlightOutput& out,
+                                       bool repeated) const noexcept
+{
+    if (out.selected_lane >= lane_count)
+        return false;
+    const auto& sample = frame.lanes[out.selected_lane];
+    const auto& q = sample.navigation.attitude;
+    const double roll = std::atan2(2. * (q.w * q.x + q.y * q.z), 1. - 2. * (q.x * q.x + q.y * q.y));
+    const auto limits = frame.thrust_limits ? frame.thrust_limits->encode() : F11ThrustLimits{};
+    const auto& control = pilot_.lane[out.selected_lane].control;
+    OtReloadReport observation{};
+    return observe_reload(estimate(sample, aircraft_), pilot_.previous, control, limits, roll,
+                          repeated, observation) &&
+           same_reload_observation(out.wing.reload, observation);
 }
 
 FrameStatus FlightController::check_epoch(FrameNumber frame, Microseconds release_us) const noexcept
@@ -367,6 +393,8 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
         if (decision.lanes[i] != LaneHealth::Available)
             continue;
         input.valid |= 1u << i;
+        if (history_[i].valid && frame.lanes[i].readback_time_us == history_[i].readback_us)
+            input.reused_feedback |= 1u << i;
         input.sample_frame[i] = frame.number;
         input.lane[i] = estimate(frame.lanes[i], aircraft_);
     }
@@ -418,7 +446,7 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
         if (decision.air.timed_lanes & bit) {
             const auto& sample = frame.lanes[i];
             history_[i] = {true, sample.navigation.time_us, sample.air.time_us,
-                           sample.readback_time_us};
+                           sample.readback_time_us, sample.measured};
         }
         if (!(input.valid & bit))
             continue;

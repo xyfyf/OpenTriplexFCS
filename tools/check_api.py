@@ -103,11 +103,17 @@ def declarations(text: str) -> list[str]:
     return result
 
 
-def check(cxx: list[str], tmp: Path) -> None:
+def link_inputs() -> tuple[list[Path], list[Path]]:
+    """Share the actual input set with the guide inventory."""
     headers = [h for h in files(PUBLIC, "*.h") if not h.name.endswith("_internal.h")]
     sources = [p for p in files(IMPLEMENTATION, "*.cpp")
                if CLIENTS not in p.parents and p.relative_to(ROOT).as_posix() not in PROGRAMS
                and not p.name.startswith("test_")]
+    return headers, sources
+
+
+def check(cxx: list[str], tmp: Path) -> None:
+    headers, sources = link_inputs()
     flags = ["-O0", "-DOT_NAV_DIM=24", "-DOT_RATE_PID=1", "-I", str(ROOT)]
     for folder in (*PUBLIC, "runtime/avionics", "runtime/src"):
         flags += ["-I", str(ROOT / folder)]

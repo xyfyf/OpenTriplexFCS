@@ -18,6 +18,7 @@ cmake --build "$b/client"
 ctest --test-dir "$b/client" --output-on-failure
 "$b/client/flight_client"
 "$b/client/wind_client"
+"$b/client/transition_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -29,6 +30,7 @@ ctest --test-dir "$b/client" --output-on-failure
 find_package(OpenTriplex CONFIG REQUIRED)
 target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(wind_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(transition_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -54,7 +56,8 @@ flowchart TD
     S --> G[Validity and sequence gates]
     G --> D2[Air data and vertical force checks]
     D2 --> C
-    C --> B[Segment crossing agreement]
+    C --> D3[Measured departure and rotor pickup]
+    D3 --> B[Segment crossing agreement]
     B --> M[Supervised fixed-wing selections]
     M --> T[Course guidance and wind triangle]
     T --> H[Measured lift transfer]
@@ -69,7 +72,8 @@ flowchart TD
     P --> A
     R --> A[Bounded thrust and surface allocation]
     A --> D[Independent effort reconstruction]
-    D --> V[Vote on complete proposals]
+    D --> R2[Confirm wing and rotor handover]
+    R2 --> V[Vote on complete proposals]
     V --> D1[Accepted candidate]
     D1 -->|direct API| O[Command output]
     D1 -->|supervised API| K[Timing, permit and power checks]
@@ -85,6 +89,21 @@ flowchart TD
     O -->|previous publication| A
     A -->|signed residual| R
 ```
+
+### Follow one frame through the source
+
+Start with `f11_pilot_step` in [pilot11.cpp](../runtime/src/pilot11.cpp). Follow a successful call first, then inspect the rejection paths. [PilotCycle.hpp](../runtime/src/PilotCycle.hpp) defines the temporary state shared by the three steps.
+
+| Step | Source | What to follow |
+|---|---|---|
+| 1. Form proposals | [PilotLane.cpp](../runtime/src/PilotLane.cpp) | `prepare_route` reads each lane’s own position, speed and thrust. The route cursor and controller histories remain local. |
+| 2. Coordinate crossings | [PilotGates.cpp](../runtime/src/PilotGates.cpp) | `compute` settles the crossing before recomputing dissenting lanes from the last commit. Heading, distance and thrust still come from the original measurements. |
+| 3. Select a whole command | [PilotVote.cpp](../runtime/src/PilotVote.cpp) | `vote` checks isolation and protections. When only one pair agrees on geometry, departure, return and final voting use that same pair. |
+| 4. Review and commit | [GuidanceReview.cpp](../engineering/navigation/GuidanceReview.cpp) | With `FlightComputer`, check the heading step, remaining distance and stopping demand against the winning sensor lane before switching banks. |
+
+**A concrete crossing.** Two lanes measure stations 1999.88 m and 2000.18 m at a 2000 m tangent. Their midpoint of 2000.03 m selects the next leg. Each lane retains its own progress of −0.12 m or +0.18 m. See `measured_fix_crossing` in [test_pilot.cpp](../engineering/control/test_pilot.cpp).
+
+### Calling convention
 
 1. Compile 2–10 local fixes with [`ot_plan`](../engineering/control/plan.cpp). Activate [`f11_pilot_init`](../runtime/include/pilot11.h) with an explicit initial frame and previous actuator publication. Start from established hover or already aligned cruise. A route change requires a deliberate new initialization.
 2. Call [`f11_pilot_step`](../runtime/src/pilot11.cpp) once per 5 ms logical tick. Each valid bit needs a matching `sample_frame`. `F11Sense` contains local NED position and velocity, body-to-NED unit quaternion `[w,x,y,z]`, FRD rates, wind, axial airspeed, density, mass, CG, measured wing support and actuator readback. The caller owns sensor qualification. Use metres, seconds, kg, newtons and radians. Positive tilt rotates up-thrust toward body forward.
@@ -247,6 +266,10 @@ frame.rotor = {.issued_frame = frame.number, .action = RotorAction::Hold};
 [Evidence checks](../engineering/control/RotorEvidence.cpp) assume a known level surface and support an initial clearance up to 38 m and a final clearance of at least 3 m. The sensor path keeps the accepted slant range projected at its original IMU epoch. Clearance must stay within 100 ms of acquisition through publication. The transition evidence and command vote need two common lanes. Inspect `output.rotor` and the [fixed examples](../engineering/control/test_rotor_director.cpp). The host logic has no independent safety monitor for an incorrect route or common pad datum.
 
 
+**Hover admission.** The vertical components of the six measured thrust vectors must sum to at least 85% of weight. Combined support including the wing must be between 94% and 115%. Starting climb, releasing departure and starting descent each require a stable pair with fresh feedback. Descent also needs valid range measurements on that pair. A high command ceiling cannot compensate for insufficient measured thrust. Changing a thrust, tilt or surface value at the same feedback epoch triggers `ChangedReadback`.
+
+For alternating 100 Hz buses, one request can span two consecutive 5 ms frames. The first lane must have voted on the previous frame. Its readback must still be valid and unchanged, and a different lane must supply a new sample now. Descent requires agreeing range data on the same pair in both frames. `fresh_stable_lanes` marks new samples and `carried_lanes` marks one retained observation. Two held packets, a different pair, an expired request or a withdrawn command cannot complete this release. See the [vertical procedure fixtures](../engineering/control/test_rotor_director.cpp).
+
 ## Fixed-wing selections
 
 On an established straight cruise leg, the operator can select a track or heading, an altitude or vertical speed with altitude capture, and a ground or true airspeed. Leave any unselected axis at its default. The [director](../engineering/control/FixedWingModes.cpp) runs independently in each lane after segment agreement. The route keeps its measured progress. A lateral selection has a cross-track guard and releases before a turn or planned braking.
@@ -279,7 +302,7 @@ The route describes the requested maneuver. Measured lift and control authority 
 | `rotor` → `accelerate` | An outbound or cruise request starts acceleration. Tilt is initially restricted by dynamic pressure, measured lift fraction and the lag of the slowest station. |
 | `transfer` | Minimum tilt above 0.45 rad, support above 0.28 and lift capacity ratio above 0.55. Partial energy authority is limited to 60% before acquisition. |
 | `wing` | 60 consecutive samples meet the gate. Minimum tilt ≥1.46 rad, spread ≤0.045 rad, support 0.80–1.22 and capacity ratio ≥1.18. Incidence, slip, vertical speed, path, wind and sequence also gate entry. |
-| `reload` → `decelerate` | Requested return, 45 s acquisition timeout, sustained loss of margin or a severe drop initiates unloading of the wing controller. At most 0.30 rad/s in reload. A new departure requires an explicit vertical request and 80 rotor-borne samples. |
+| `reload` → `decelerate` → `rotor` | On a planned or protective return, nacelles may move back toward vertical at up to 0.30 rad/s. Hover release requires vertical intent, zero wing authority, 80 qualifying readbacks on each supporting lane and a check of the current allocation. See [rotor handover](Transition.md). |
 | `fallback` | The host mission hands authority to the existing abort, retained collective or jam synchronization logic. The standalone nominal pilot does not authorize this mode. |
 
 **Lift and bank.** Capacity ratio is `0.5 ρ u² S CLlimit cos(bank) / (m g)`. Here `u` is axial airspeed, `S = 14 m²` and `CLlimit = 1.08`. Measured support is a separate input. Lateral authority reserves 8% of modeled lift capacity. Heading authority falls first as sideslip grows. This estimate does not describe separated flow, wake interference or actuator uncertainty.

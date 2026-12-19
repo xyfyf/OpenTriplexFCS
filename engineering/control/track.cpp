@@ -36,16 +36,26 @@ bool geometry(const OtPath& p, const OtTrackSample& s, OtTrack& r)
 }
 } // namespace
 
-// d(air heading)/dt = Vg * (Vg - wind_along) / Va^2 * d(course)/dt.
-// Recompute this after limiting bank. Scaling an already saturated
-// yaw rate would underestimate the yaw needed for the smaller bank.
-double coordinated_yaw_rate(const OtTrackSample& s, double lateral)
+// 恒定风场下由空速矢量求航向角速度。正侧风沿地速右侧吹，增加地速
+// 会减小向左的偏流修正，因而纵向加速项的符号为正。
+// In the measured track frame Va = (Vg - W_along, -W_right).
+// d(heading)/dt = cross(Va, acceleration) / |Va|^2 for steady wind.
+// Both accelerations are in the ground frame. Use the final bank budget
+// before saturating this sum, including after a corridor intervention.
+double coordinated_yaw_rate(const OtTrackSample& s, double lateral, double longitudinal)
 {
-    const double an = s.vn - s.wind_n, ae = s.ve - s.wind_e;
     const double speed = hypot(s.vn, s.ve);
-    const double projection = (s.vn * an + s.ve * ae) / fmax(1., speed);
-    const double ratio = fmax(0., projection) / fmax(225., an * an + ae * ae);
-    return clamp(lateral * ratio, -.09, .09);
+    if (speed <= 1.)
+        return 0.; // No usable ground-track direction in hover.
+    const double north = s.vn / speed, east = s.ve / speed;
+    const double forward = speed - (north * s.wind_n + east * s.wind_e);
+    const double crosswind = north * s.wind_e - east * s.wind_n;
+    if (forward <= 0.)
+        return 0.; // The air vector is at or beyond the forward half-plane.
+    const double air_squared = forward * forward + crosswind * crosswind;
+    const double rate = (forward * lateral + crosswind * longitudinal) / fmax(225., air_squared);
+    const double confidence = ramp(speed, 1., 5.) * ramp(forward, 0., 5.);
+    return clamp(confidence * rate, -.09, .09);
 }
 bool guided_track(const OtPath& path, const OtTrackSample& s, const OtTurnPreview& turn,
                   OtTrack& out)

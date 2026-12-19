@@ -18,6 +18,7 @@ cmake --build "$b/client"
 ctest --test-dir "$b/client" --output-on-failure
 "$b/client/flight_client"
 "$b/client/wind_client"
+"$b/client/transition_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -29,6 +30,7 @@ ctest --test-dir "$b/client" --output-on-failure
 find_package(OpenTriplex CONFIG REQUIRED)
 target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(wind_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(transition_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -54,7 +56,8 @@ flowchart TD
     S --> G[Validity and sequence gates]
     G --> D2[Air data and vertical force checks]
     D2 --> C
-    C --> B[Segment crossing agreement]
+    C --> D3[Measured departure and rotor pickup]
+    D3 --> B[Segment crossing agreement]
     B --> M[Supervised fixed-wing selections]
     M --> T[Course guidance and wind triangle]
     T --> H[Measured lift transfer]
@@ -69,7 +72,8 @@ flowchart TD
     P --> A
     R --> A[Bounded thrust and surface allocation]
     A --> D[Independent effort reconstruction]
-    D --> V[Vote on complete proposals]
+    D --> R2[Confirm wing and rotor handover]
+    R2 --> V[Vote on complete proposals]
     V --> D1[Accepted candidate]
     D1 -->|direct API| O[Command output]
     D1 -->|supervised API| K[Timing, permit and power checks]
@@ -85,6 +89,21 @@ flowchart TD
     O -->|previous publication| A
     A -->|signed residual| R
 ```
+
+### 第一遍读源码，沿一帧走
+
+先看 [pilot11.cpp](../runtime/src/pilot11.cpp) 里的 `f11_pilot_step`。只跟一次成功返回的调用，再从失败条件往回看。三个步骤共用 [PilotCycle.hpp](../runtime/src/PilotCycle.hpp) 中的临时状态。
+
+| 步骤 | 在哪里看 | 应该追踪的值 |
+|---|---|---|
+| 1. 形成候选 | [PilotLane.cpp](../runtime/src/PilotLane.cpp) | `prepare_route` 读取本路的位置、速度和推力。每路独立保存航段和控制器历史。 |
+| 2. 协调切换 | [PilotGates.cpp](../runtime/src/PilotGates.cpp) | `compute` 先确定是否过线，再从上次提交的状态重算有分歧的通道。航向、实际剩余距离和推力仍取本路。 |
+| 3. 选出完整指令 | [PilotVote.cpp](../runtime/src/PilotVote.cpp) | `vote` 排除离群路，检查保护约束。若只有一对几何相容，前转、返转和最终表决都沿用这一对。 |
+| 4. 复核和提交 | [GuidanceReview.cpp](../engineering/navigation/GuidanceReview.cpp) | 使用 `FlightComputer` 时，按获选传感器独立重算航向增量、剩余距离和减速需求，核对通过后才切换状态。 |
+
+**读一个具体例子。** 假设两路分别测得沿程位置 1999.88 米和 2000.18 米，切点为 2000 米。两路用中点 2000.03 米决定进入下一段。各自计算进度时仍用 −0.12 米和 +0.18 米。可直接看 [test_pilot.cpp](../engineering/control/test_pilot.cpp) 中的 `measured_fix_crossing`。
+
+### 调用约定
 
 1. 用 [`ot_plan`](../engineering/control/plan.cpp) 编译 2 至 10 个局部航点。调用 [`f11_pilot_init`](../runtime/include/pilot11.h) 时显式提供起始帧号和上一次执行器指令。允许从稳定悬停或已对正航线的巡航状态进入。变更航线须重新初始化。
 2. 每 5 毫秒逻辑周期调用一次 [`f11_pilot_step`](../runtime/src/pilot11.cpp)。每个有效位需要对应的 `sample_frame`。`F11Sense` 提供局部北东地位置和速度、机体到北东地的单位四元数 `[w,x,y,z]`、前右下机体系角速度、风、轴向空速、密度、质量、重心、机翼承载测量及执行器读回。传感器质量由调用方保证。单位为米、秒、千克、牛顿和弧度，正倾转把向上推力转向机头。
@@ -247,6 +266,10 @@ frame.rotor = {.issued_frame = frame.number, .action = RotorAction::Hold};
 [读回检查](../engineering/control/RotorEvidence.cpp)假定已知的水平场面，下降起始离地高度至多 38 米，目标离地高度至少 3 米。传感器入口保留测距在原始 IMU 时刻的投影，直至发布时测距年龄都不能超过 100 毫秒。支持阶段转换的通道和最终指令投票通道至少要有两路相同。可查看 `output.rotor` 和[固定输入示例](../engineering/control/test_rotor_director.cpp)。主机逻辑没有独立手段保证航线或共同场面标高正确。
 
 
+**悬停准入。** 六台推进器的竖直分力合计须至少达到机重的 85%，加上机翼后的总承载在 94% 到 115% 之间。开始爬升、放行离场或开始下降时，需要同一对稳定且有新读回的通道。下降还需要这两路测距有效。实测推力偏低时，仅有足够大的推力指令上限不能通过判定。重复时间戳下改动推力、倾角或舵面会触发 `ChangedReadback`。
+
+两条 100 Hz 总线交替更新时，允许在相邻两个 5 毫秒周期内完成同一请求。前一路必须在上一帧实际获选，读回内容和时间戳不变且仍有效，另一路本帧必须取得新读回。开始下降还要求同一对通道在两帧均有一致的测距。`fresh_stable_lanes` 标识本帧新样本，`carried_lanes` 标识沿用的单路证据。两路都停更、换通道拼接、过期或撤回指令均不能借此放行。见[垂直程序反例](../engineering/control/test_rotor_director.cpp)。
+
 ## 固定翼选模
 
 稳定巡航的直线段上可以选择航迹或航向、高度或带目标高度捕获的垂速、地速或真空速。未选的轴保持默认值。各通道在航段协调后独立计算[选模制导](../engineering/control/FixedWingModes.cpp)。航线进度继续按实测位置更新。横向选择受偏航线距离限制，接近转弯或计划制动点时退出。
@@ -279,7 +302,7 @@ frame.selection = {
 | `rotor` → `accelerate` | 前转或巡航请求启动加速。动压、承载份额和最慢短舱的滞后共同限制倾转。 |
 | `transfer` | 最小实测倾角超过 0.45 rad、承载份额超过 0.28、升力能力比超过 0.55。确认接管前能量控制的目标权重上限为 60%。 |
 | `wing` | 连续 60 帧通过接管判据。最小倾角 ≥1.46 rad、角差 ≤0.045 rad、承载份额 0.80–1.22、升力能力比 ≥1.18。还需满足迎角、侧滑、垂速、航迹、风及帧连续条件。 |
-| `reload` → `decelerate` | 正常返转、45 秒接管超时、余量持续不足或严重下降都会交还控制权。恢复旋翼承载时倾转速率上限 0.30 rad/s。再次前转需要明确的垂直模式请求和 80 帧低速、近垂直读回。 |
+| `reload` → `decelerate` → `rotor` | 正常返转或保护退出时，短舱只允许以不超过 0.30 rad/s 的速率收回。进入悬停需垂直模式请求、机翼权重归零、每个支持通道独立累计 80 次合格读回，并通过本帧分配检查。详见[返转交接](Transition.zh-CN.md)。 |
 | `fallback` | 主机任务把控制权交给已有中止、保留总推力或卡滞同步逻辑。独立标称航线控制器不授权此模式。 |
 
 **升力与坡度。** 升力能力比为 `0.5 ρ u² S CLlimit cos(bank) / (m g)`。其中 `u` 是轴向空速，`S = 14 m²`，`CLlimit = 1.08`。实际承载份额是另一项输入。横向控制预留 8% 的模型升力余量。侧滑增大时优先减小航向控制权重。该估算未描述分离流、尾流干扰或执行器不确定性。

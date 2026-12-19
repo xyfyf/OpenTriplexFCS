@@ -135,7 +135,6 @@ bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     y.lateral_limit = fmin(x.track.lateral_budget, sqrt(fmax(0., square))) * y.flow.bank_fraction;
     if (y.lateral_blend > 0. && fabs(y.track.lateral) > y.lateral_limit) {
         y.track.lateral = copysign(y.lateral_limit, y.track.lateral);
-        y.track.yaw_rate = coordinated_yaw_rate(x.track, y.track.lateral);
         y.flags |= OT_BANK_LIMIT;
         y.track.flags |= OT_BANK_LIMIT;
     }
@@ -143,8 +142,11 @@ bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     if (!protect_corridor(s.corridor, x, y))
         return false;
     y.track.bank = atan2(y.track.lateral, load.vertical_mps2);
-    // A reduction in bank also reduces coordinated yaw feed-forward.
-    // The sideslip damper has its own independent small limit.
+    // Rebuild the wind triangle after both lateral constraints. The
+    // longitudinal term is only predictive while the requested crab is
+    // feasible. Sideslip damping retains its own independent small limit.
+    const double forward = (y.flags & OT_WIND_LIMIT) ? 0. : x.accel_sp;
+    y.track.yaw_rate = coordinated_yaw_rate(x.track, y.track.lateral, forward);
     y.rate_ff = clamp(y.track.yaw_rate + clamp(.18 * x.beta, -.025, .025), -.11, .11);
     y.roll_rate_ff = planned_roll_rate(x, y);
     return true;

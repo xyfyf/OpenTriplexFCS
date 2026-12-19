@@ -4,16 +4,21 @@
 #include "wing_internal.h"
 #include "EnergyProtection.hpp"
 #include "CorridorProtection.hpp"
+#include "Reload.hpp"
 
 namespace wing
 {
 namespace
 {
-constexpr unsigned acquisition = 60u, dropout = 20u, timeout = 9000u, grounded = 80u;
+constexpr unsigned acquisition = 60u, dropout = 20u, timeout = 9000u;
 bool state_ok(const OtWing& s)
 {
     return s.started <= 1u && s.mode <= OT_FALLBACK && s.stable <= acquisition &&
-           s.elapsed <= timeout && s.poor <= dropout && s.vertical <= grounded &&
+           s.elapsed <= timeout && s.poor <= dropout &&
+           s.vertical <= opentriplex::rotor_takeover_samples && s.measured_reload <= 1u &&
+           (!s.measured_reload || (s.mode == OT_RELOAD && s.returning)) &&
+           (!s.vertical || (s.mode == OT_DECELERATE && s.returning)) && s.release_deferred <= 1u &&
+           (!s.release_deferred || s.vertical == opentriplex::rotor_takeover_samples) &&
            s.returning <= 1u && s.timed_out <= 1u && s.recovery <= 200u &&
            !(s.protection &
              ~static_cast<unsigned>(OT_LOW_SPEED | OT_HIGH_ALPHA | OT_OVERSPEED | OT_SINK)) &&
@@ -34,6 +39,11 @@ bool sample_ok(const OtWingInput& x)
           fabs(rotor.combined_fraction - (x.support + rotor.measured_fraction)) > 1.e-9)))
         return false;
     return valid_corridor_request(x.request) && x.request.intent <= OT_INHIBIT &&
+           x.request.repeated_feedback <= 1u && x.request.defer_release <= 1u &&
+           x.request.pair_release <= 1u &&
+           (!x.request.pair_release || (x.request.repeated_feedback && !x.request.defer_release &&
+                                        x.request.intent == OT_VERTICAL)) &&
+           (!x.request.defer_release || x.request.intent == OT_VERTICAL) &&
            x.request.wind_blocked <= 1u && x.request.pause_transfer <= 1u &&
            (!x.request.pause_transfer || x.request.intent == OT_OUTBOUND) &&
            (!x.request.wind_blocked || x.request.intent == OT_CRUISE) &&
@@ -49,7 +59,7 @@ bool sample_ok(const OtWingInput& x)
 }
 void release(OtWing& s)
 {
-    s.stable = s.poor = s.elapsed = 0;
+    s.stable = s.poor = s.elapsed = s.vertical = s.release_deferred = 0;
     s.mode = OT_ROTOR;
     s.returning = s.timed_out = 0;
 }
@@ -72,9 +82,12 @@ static bool coordinate(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     return reserve_turn_authority(s, x, y);
 }
 
-void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
+bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
 {
     const unsigned intent = x.request.intent;
+    const bool from_wing =
+        (s.mode == OT_WING && !s.returning && !s.poor && !s.protection) || s.measured_reload;
+    s.measured_reload = 0;
     const bool depart = intent == OT_OUTBOUND || intent == OT_CRUISE;
     predict_lift(s, x, y);
     if (x.rotor.active) {
@@ -85,7 +98,9 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
             y.flags |= OT_ROTOR_SHORTFALL;
     }
     const bool spread = x.tilt_max - x.tilt_min > .045;
-    const bool lag = x.tilt_command - x.tilt_min > .12 || spread;
+    const bool inbound = intent == OT_INBOUND || s.returning;
+    const bool lag =
+        (inbound ? x.tilt_max - x.tilt_command : x.tilt_command - x.tilt_min) > .12 || spread;
     const bool incidence = x.airspeed >= 25. && (x.alpha > .220 || x.alpha < -.12);
     if (x.support < .80)
         y.flags |= OT_LOW_LIFT;
@@ -106,13 +121,13 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
                       fabs(x.beta) > .24 || incidence || spread || y.flow.limiting ||
                       (y.flags & (OT_WIND_LIMIT | OT_OUTSIDE_PATH | OT_LIFT_FORECAST |
                                   OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL)) != 0u;
-    const bool vertical = x.tilt_max < .05 && hypot(x.track.vn, x.track.ve) < 5.;
-    s.vertical = vertical ? increment(s.vertical, grounded) : 0u;
+    if (!s.returning || intent != OT_VERTICAL)
+        s.vertical = s.release_deferred = 0u;
     if (x.degraded || intent == OT_INHIBIT) {
         // The independent failure/abort law owns the entire command now.
         // Never blend stale energy references back into degraded flight.
         s.mode = OT_FALLBACK;
-        s.stable = s.poor = 0;
+        s.stable = s.poor = s.vertical = s.release_deferred = 0;
         s.returning = 1;
         s.blend = 0.;
         y.flags |= OT_NO_AUTHORITY;
@@ -123,11 +138,6 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
         if (s.returning)
             s.mode =
                 x.tilt_max > .30 || x.support > .30 || s.blend > 0. ? OT_RELOAD : OT_DECELERATE;
-        // Following any return or dropout an explicit hover request and
-        // measured rotor-borne dwell are required to authorize a new sortie.
-        if (intent == OT_VERTICAL && s.vertical == grounded && s.blend == 0. &&
-            !(y.flags & OT_ROTOR_SHORTFALL))
-            release(s);
     } else {
         if (s.mode == OT_ROTOR)
             s.mode = OT_ACCELERATE;
@@ -143,7 +153,10 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
             s.elapsed = increment(s.elapsed, timeout);
             s.mode = x.tilt_min > .45 && x.support > .28 && y.reserve > .55 ? OT_TRANSFER
                                                                             : OT_ACCELERATE;
-            s.stable = unloaded ? increment(s.stable, acquisition) : 0u;
+            if (!unloaded)
+                s.stable = 0u;
+            else if (!x.request.repeated_feedback)
+                s.stable = increment(s.stable, acquisition);
             // Do not wait for the full outbound timeout if vertical
             // support is persistently inadequate during load transfer.
             const bool poor_flow = y.flow.limiting && x.tilt_min > .50 && x.support > .28;
@@ -163,6 +176,12 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
                 y.flags |= OT_WAIT_STABLE;
         }
     }
+    if (s.returning && s.mode != OT_FALLBACK) {
+        if (!opentriplex::update_rotor_release(x, s, y))
+            return false;
+        if (y.reload.flags & OT_RELOAD_RELEASE)
+            release(s);
+    }
     if (s.returning)
         y.flags |= OT_RETURN_LATCH;
     if (s.timed_out)
@@ -174,6 +193,18 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     const bool hold_transfer =
         (y.flags & (OT_LIFT_FORECAST | OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL)) != 0u;
     double goal = s.mode == OT_WING ? 1. : s.mode == OT_TRANSFER ? .60 * capacity : 0.;
+    // On a planned, healthy return retain only the wing share that is
+    // still credible. Neither the old timer nor rotor command angle is
+    // evidence of delivered rotor lift. A protection exit never borrows
+    // this gradual handover and a lost wing share cannot be re-acquired.
+    if (intent == OT_INBOUND && from_wing && s.mode == OT_RELOAD && x.rotor.active &&
+        !flow_limited && !incidence && !s.protection && !s.timed_out &&
+        !(y.flags & (OT_FRAME_GAP | OT_ROTOR_SHORTFALL | OT_ALLOCATION_LIMIT | OT_LIFT_FORECAST)) &&
+        x.airspeed <= 78. && s.blend > 0.) {
+        const double unpaid = clamp(1. - x.rotor.measured_fraction, 0., 1.);
+        goal = fmin(s.blend, fmin(capacity, unpaid));
+        s.measured_reload = 1u;
+    }
     // A modelled lift shortfall blocks any increase. A signed allocation
     // residual blocks full acquisition but retains bounded transfer control
     // so a command in the corrective direction can unwind the integrators.
@@ -204,12 +235,13 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
             y.tilt_ceiling = limit;
         }
     }
-    if (s.mode == OT_RELOAD) {
+    if (s.mode == OT_RELOAD || s.mode == OT_DECELERATE || (y.reload.flags & OT_RELOAD_RELEASE)) {
         // Returning the load to the rotors must never command more
         // forward tilt, even with a cruise trim solution in this frame.
         y.tilt_ceiling = fmin(y.tilt_ceiling, x.tilt_command);
-        y.tilt_rate = .30;
+        y.tilt_rate = opentriplex::maximum_return_tilt_rate;
     }
+    return true;
 }
 
 } // namespace wing
@@ -235,7 +267,7 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
     if (x.request.wind_blocked)
         y.flags |= OT_WIND_LIMIT;
     if (gap) {
-        s.stable = s.poor = s.vertical = s.recovery = 0;
+        s.stable = s.poor = s.vertical = s.recovery = s.release_deferred = 0;
         s.power_i = s.balance_i = 0.;
         s.blend = 0.;
         if (s.mode == OT_TRANSFER || s.mode == OT_ACCELERATE)
@@ -244,13 +276,23 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
     }
     measure_airspeed(s, x, y, !s.started || gap);
     protect_flow(s, x, y, !s.started || gap);
-    schedule(s, x, y);
+    if (!schedule(s, x, y))
+        return false;
+    if (bool(x.request.pair_release) != bool(y.reload.flags & OT_RELOAD_PAIRED) ||
+        bool(x.request.defer_release) != bool(y.reload.flags & OT_RELOAD_PEER))
+        return false;
+    const bool was_reload = s.mode == OT_RELOAD;
     if (!energy(s, x, y, !s.started || gap))
         return false;
     if (s.mode == OT_RELOAD) {
         // A protection conflict can supersede acquisition in this frame.
         // Use the incoming authority, never the provisional increase.
-        s.blend = y.blend = fmin(s.blend, fmax(0., state->blend - 1.25 * dt));
+        if (!was_reload && !opentriplex::update_rotor_release(x, s, y))
+            return false;
+        if (!s.measured_reload || s.protection)
+            s.blend = y.blend = fmin(s.blend, fmax(0., state->blend - 1.25 * dt));
+        if (s.protection)
+            s.measured_reload = 0u;
         s.stable = 0;
         y.flags &= ~static_cast<unsigned>(OT_WAIT_STABLE);
     }

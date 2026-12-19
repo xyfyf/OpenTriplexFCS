@@ -45,7 +45,9 @@ enum OtWingFlag {
     OT_ENERGY_DEFICIT = 16777216u,
     OT_CORRIDOR_HELD = 33554432u,
     OT_CORRIDOR_CORRECTION = 67108864u,
-    OT_CORRIDOR_RESTRICTED = 134217728u
+    OT_CORRIDOR_RESTRICTED = 134217728u,
+    OT_RELOAD_LIMITED = 268435456u,
+    OT_WAIT_FOR_ROTORS = 536870912u
 };
 enum OtPathKind { OT_TANGENT, OT_LINE, OT_ORBIT };
 
@@ -74,7 +76,10 @@ typedef struct {
     unsigned wind_blocked;   /* no authorized speed can maintain this bearing */
     unsigned pause_transfer; /* no increase in tilt or wing authority */
     OtCorridorLimits corridor;
-    OtPath corridor_path; /* original line or orbit even during selected heading */
+    OtPath corridor_path;       /* original line or orbit even during selected heading */
+    unsigned repeated_feedback; /* same actuator observation as last accepted frame */
+    unsigned defer_release;     /* compatible peer still needs rotor-borne evidence */
+    unsigned pair_release;      /* peer has just caught up to a one-frame deferral */
 } OtFlightRequest;
 typedef struct {
     double north, east, vn, ve, wind_n, wind_e;
@@ -93,6 +98,29 @@ typedef struct {
     unsigned active, can_support;
     double measured_fraction, combined_fraction, thrust_bound_n, tilt_ceiling;
 } OtRotorSupport;
+
+enum OtReloadReason {
+    OT_RELOAD_OBSERVED = 1u,
+    OT_RELOAD_NO_DATA = 2u,
+    OT_RELOAD_SUPPORT = 4u,
+    OT_RELOAD_TILT = 8u,
+    OT_RELOAD_SINK = 16u,
+    OT_RELOAD_RESIDUAL = 32u,
+    OT_RELOAD_PROJECTED = 64u,
+    OT_RELOAD_REPEAT = 128u,
+    OT_RELOAD_HOVER_SAMPLE = 256u,
+    OT_RELOAD_PEER = 512u,
+    OT_RELOAD_RELEASE = 1024u,
+    OT_RELOAD_COMMAND_LIMIT = 2048u, /* present allocation vetoed the dwell */
+    OT_RELOAD_PAIRED = 4096u         /* prior deferred sample plus a fresh peer */
+};
+typedef struct {
+    unsigned flags, samples;
+    double tilt_lag_rad, tilt_spread_rad, horizontal_mps, climb_mps;
+    double future_axial_mps, usable_wing_fraction, required_rotor_fraction;
+    double rotor_fraction, combined_fraction;
+    double previous_thrust_residual_n, previous_pitch_residual_nm;
+} OtReloadReport;
 
 /* Input has no truth, plant, fault-injection or simulation-time pointers.
  * residual is the previous signed request minus allocation in N and N m. */
@@ -153,6 +181,8 @@ typedef struct {
     OtFlowHistory flow;
     OtEnergyHistory energy_guard;
     OtCorridorHistory corridor;
+    unsigned measured_reload;  /* retain only previously established wing control */
+    unsigned release_deferred; /* fresh, complete dwell held for one publication */
 } OtWing;
 /* Predicted reserve is a short trend extrapolation, not a guarantee.
  * Forces are normalized by mass. Positive climb acceleration is up. */
@@ -176,6 +206,7 @@ typedef struct {
     OtFlowProtection flow;
     OtEnergyProtection energy_guard;
     OtCorridorReport corridor;
+    OtReloadReport reload;
 } OtWingCommand;
 
 typedef struct {

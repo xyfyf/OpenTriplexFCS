@@ -51,6 +51,7 @@ enum class LaneHealth {
     ReversedAirData,
     StaleReadback,
     ReversedReadback,
+    ChangedReadback,
     InvalidAirData,
     AirDataDisagreement,
     InvalidEstimate,
@@ -86,6 +87,7 @@ struct WingDiagnostics {
     OtFlowProtection flow{};
     OtEnergyProtection energy_guard{};
     OtCorridorReport corridor{};
+    OtReloadReport reload{};
 
     // Scalar sanity and internal ordering only. The executive also
     // compares the selected report against the sample and last command.
@@ -110,6 +112,7 @@ struct FlightOutput {
     WingDiagnostics wing{};
     RotorReport rotor{};
     OtApproachReport approach{};
+    OtTangentReport tangent{};
     OtWindReport wind{};
     // Distinguish which limits were imposed and which the solver reached.
     unsigned capped_stations{}, binding_stations{};
@@ -166,8 +169,11 @@ class FlightController final
     struct History {
         bool valid{};
         Microseconds navigation_us{}, air_us{}, readback_us{};
+        Actuators readback{};
     };
     [[nodiscard]] LaneHealth qualify(const SensorFrame& frame, unsigned lane) const noexcept;
+    [[nodiscard]] bool confirms_reload(const SensorFrame& frame, const FlightOutput& output,
+                                       bool repeated) const noexcept;
 
     Aircraft aircraft_{};
     AirDataMonitor air_monitor_{};

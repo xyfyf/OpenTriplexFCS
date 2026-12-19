@@ -4,6 +4,8 @@
 #include "tilt_internal.h"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "RotorSupport.hpp"
+#include "Reload.hpp"
+#include "YawReference.hpp"
 #endif
 #include <stddef.h>
 
@@ -114,6 +116,10 @@ static bool managed_reference(F11Law *s, const F11Sense *m, const AirframeEstima
         !opentriplex::rotor_support(*m, flight->previous, x.rotor, flight->thrust_limits))
         return false;
     if (!ot_wing_step(&s->wing, &x, &y->wing))
+        return false;
+    const auto& evidence = y->wing.reload;
+    if (evidence.flags && (evidence.previous_thrust_residual_n != s->residual[0] ||
+                           evidence.previous_pitch_residual_nm != s->residual[2]))
         return false;
     if (!x.degraded)
         s->tilt_ref = x.tilt_command;
@@ -451,16 +457,12 @@ LateralReference rotor_reference(F11Law& state, const F11Sense& sample, const F1
 }
 
 #if defined(OT_RATE_PID) && OT_RATE_PID
-void blend_lateral(const F11Law& state, const F11Sense& sample, const F11Flight *flight,
-                   OtWingCommand& wing, LateralReference& ref)
+void blend_bank(const OtWingCommand& wing, LateralReference& ref)
 {
     // 航向与滚转分开交接。先扣除机身侧向力，再决定需要的坡度。
     // Heading and bank transfer independently. The aerodynamic side
     // force already acts on the aircraft and must be counted only once.
     if (wing.blend > 0.) {
-        const double offset = sample.fixed_heading ? 0. : state.wing.yaw_offset;
-        ref.yaw_rad += wing.heading_blend * (offset - state.crab);
-        ref.yaw_rate_rad_s += wing.heading_blend * (wing.rate_ff - ref.yaw_rate_rad_s);
         const double limit = wing.lateral_limit;
         const double bank = bound(wing.track.lateral - ref.side_force_mps2, -limit, limit);
         ref.bank_accel_mps2 += wing.lateral_blend * (bank - ref.bank_accel_mps2);
@@ -472,17 +474,50 @@ void blend_lateral(const F11Law& state, const F11Sense& sample, const F11Flight 
             ref.bank_accel_mps2 = bank;
         ref.vertical_mps2 += wing.lateral_blend * (wing.load.vertical_mps2 - F11_G);
     }
-    if (state.wing.started)
+}
+
+bool managed_lateral(F11Law& state, const F11Sense& sample, const F11Flight& flight,
+                     OtWingCommand& wing, double previous_crab, LateralReference& ref)
+{
+    if (wing.mode == OT_FALLBACK) {
+        // No wing authority. Preserve the fallback's rotor-only command
+        // and discard history before a later managed acquisition.
+        state.yaw = {};
         ref.yaw_rad = rm11_atan2(rm11_sin(ref.yaw_rad), rm11_cos(ref.yaw_rad));
-    if (!flight || flight->request.heading_limit <= 0.)
-        return;
-    const double limit = flight->request.heading_limit;
-    if (fabs(ref.yaw_rad) > limit) {
-        wing.flags |= OT_WIND_LIMIT;
-        ref.yaw_rad = bound(ref.yaw_rad, -limit, limit);
-        if (ref.yaw_rate_rad_s * ref.yaw_rad > 0.)
-            ref.yaw_rate_rad_s = 0.;
+        const double limit = flight.request.heading_limit;
+        if (limit > 0. && limit < 2. * F11_HALF_PI) {
+            const double yaw = bound(ref.yaw_rad, -limit, limit);
+            const double rate =
+                bound(ref.yaw_rate_rad_s, (-limit - yaw) / F11_DT, (limit - yaw) / F11_DT);
+            if (yaw != ref.yaw_rad || rate != ref.yaw_rate_rad_s)
+                wing.flags |= OT_WIND_LIMIT;
+            ref.yaw_rad = yaw;
+            ref.yaw_rate_rad_s = rate;
+        }
+        return true;
     }
+
+    blend_bank(wing, ref);
+    const opentriplex::YawDemand demand{.frame = flight.request.frame,
+                                        .course_rad = wing.track.course,
+                                        .course_rate_rad_s = ref.yaw_rate_rad_s,
+                                        .rotor_crab_rad = state.crab,
+                                        .rotor_crab_rate_rad_s =
+                                            (state.crab - previous_crab) / F11_DT,
+                                        .wing_offset_rad = state.wing.yaw_offset,
+                                        .wing_rate_rad_s = wing.rate_ff,
+                                        .heading_blend = wing.heading_blend,
+                                        .heading_limit_rad = flight.request.heading_limit,
+                                        .fixed_heading = sample.fixed_heading,
+                                        .frame_gap = bool(wing.flags & OT_FRAME_GAP)};
+    opentriplex::YawReference heading{};
+    if (!opentriplex::yaw_reference(demand, state.yaw, heading))
+        return false;
+    ref.yaw_rad = heading.yaw_rad;
+    ref.yaw_rate_rad_s = heading.rate_rad_s;
+    if (heading.heading_limited)
+        wing.flags |= OT_WIND_LIMIT;
+    return true;
 }
 
 bool rate_demand(F11Law& state, const F11Sense& sample, const F11Action& action,
@@ -541,9 +576,12 @@ bool attitude(F11Law& state, const F11Sense& sample, const F11Target& target,
               F11Action& action)
 {
     // 1. Build a ground-track reference, then transfer heading and bank.
+    [[maybe_unused]] const double previous_crab = state.crab;
     auto ref = rotor_reference(state, sample, target, air);
 #if defined(OT_RATE_PID) && OT_RATE_PID
-    blend_lateral(state, sample, flight, action.wing, ref);
+    if (flight && !managed_lateral(state, sample, *flight, action.wing, previous_crab, ref))
+        return false;
+    action.yaw_rate_rad_s = ref.yaw_rate_rad_s;
 #endif
     action.yaw_ref = ref.yaw_rad;
     const double bank = rm11_atan2(ref.bank_accel_mps2, ref.vertical_mps2);
@@ -722,8 +760,11 @@ static bool control(F11Law *state, const F11Sense *m, const F11Target *target, d
     if (!allocate(m, &e, request, flight, &result))
         return false;
 #if defined(OT_RATE_PID) && OT_RATE_PID
-    if (flight && !f11_publication_ok(m, flight, &result))
-        return false;
+    if (flight) {
+        opentriplex::confirm_rotor_release(state->wing, next.wing, result);
+        if (!f11_publication_ok(m, flight, &result))
+            return false;
+    }
     if (!request) {
         double shortfall[3];
         for (unsigned i = 0; i < 3; ++i)

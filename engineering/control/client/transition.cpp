@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Four independent calculations, no simulated vehicle or hardware.
+// Fixed inputs, no simulated vehicle or hardware.
 #include <CorridorProtection.hpp>
 #include <Departure.hpp>
+#include <FinalApproach.hpp>
 #include <FlightController.hpp>
+#include <Reload.hpp>
 #include <TrackCapture.hpp>
 #include <cstdio>
 
@@ -60,8 +62,35 @@ int main()
                                              .response_s = plan.corridor.response_s});
     std::printf("lateral margin %.3f m, requested correction %.2f m/s^2\n", guard.margin_m,
                 guard.lateral_mps2);
-    return (departure.flags & OT_LAUNCH_PAUSE) && path.within_limits() &&
-                   guard.status == CaptureStatus::Restricted && guard.margin_m < 0.
-               ? 0
-               : 4;
+    if (!(departure.flags & OT_LAUNCH_PAUSE) || !path.within_limits() ||
+        guard.status != CaptureStatus::Restricted || guard.margin_m >= 0.)
+        return 4;
+
+    // 5. A reading of 1.00 times weight can hide too little rotor lift
+    // for the next deceleration. Use the same guard as the route follower.
+    const ReloadSample sample{.rotor = {1u, 1u, .05, 1., 25000., 1.4},
+                              .mass_kg = 2400.,
+                              .density_kg_m3 = 1.225,
+                              .axial_mps = 28.,
+                              .horizontal_mps = 35.,
+                              .wing_fraction = .95};
+    OtReloadReport reload{};
+    if (!assess_reload(sample, reload))
+        return 5;
+    OtApproachState prior{
+        .active = 1, .speed_mps = 30., .braking_mps2 = 1.2, .last_along_mps = 35.};
+    const ApproachPoint observation{.along_mps = sample.horizontal_mps,
+                                    .remaining_m = 400.,
+                                    .plan_speed_mps = 60.,
+                                    .elapsed_s = F11_DT,
+                                    .pause_braking = reload_blocks_braking(reload)};
+    OtApproachReport approach{};
+    if (!update_approach(example_approach, observation, prior, approach))
+        return 6;
+    std::printf("rotor fraction %.3f, required %.3f, projected axial %.1f m/s\n",
+                reload.rotor_fraction, reload.required_rotor_fraction, reload.future_axial_mps);
+    std::printf("braking %.3f m/s^2, motion %.2f m, room %.2f m, short samples %u\n",
+                approach.braking_mps2, approach.motion_m, approach.remaining_m,
+                approach.shortage_samples);
+    return (approach.flags & OT_APPROACH_PAUSED) && approach.shortage_samples == 1u ? 0 : 7;
 }

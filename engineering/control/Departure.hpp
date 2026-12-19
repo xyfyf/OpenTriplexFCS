@@ -31,8 +31,11 @@ struct LaunchPoint {
                                       const F11Law& lane, const F11ThrustLimits& limits,
                                       uint32_t frame, OtLaunchEvidence& out) noexcept;
 
-// The state and report are unchanged on failure. On abort, the last
-// admitted speed and acceleration feed the independent tangent stop.
+// During OT_LAUNCH_CAPTURE the signed along-track hold correction fades
+// to zero at 0.60 m/s³. Supply the last accepted correction as evidence,
+// even after a voter change. Speed and ramp acceleration stay at zero.
+// On abort only the forward ramp feeds the tangent stop. On failure
+// both the state and report are unchanged.
 [[nodiscard]] bool update_departure(const OtLaunchLimits& limits, const LaunchPoint& point,
                                     const OtLaunchEvidence& evidence, OtLaunchState& state,
                                     OtLaunchReport& report) noexcept;

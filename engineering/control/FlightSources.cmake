@@ -6,6 +6,9 @@ set(flight_sources
     runtime/src/control10.cpp
     runtime/src/hover11.cpp
     runtime/src/pilot11.cpp
+    runtime/src/PilotLane.cpp
+    runtime/src/PilotGates.cpp
+    runtime/src/PilotVote.cpp
     runtime/src/publication11.cpp
     runtime/src/supply11.cpp
     runtime/src/tilt_alloc11.cpp
@@ -14,6 +17,7 @@ set(flight_sources
     runtime/src/vote11.cpp
     engineering/control/rate.cpp
     engineering/control/track.cpp
+    engineering/control/YawReference.cpp
     engineering/control/TrackCapture.cpp
     engineering/control/CorridorProtection.cpp
     engineering/control/ProtectionVote.cpp
@@ -31,8 +35,11 @@ set(flight_sources
     engineering/control/PathRetiming.cpp
     engineering/control/StoppingDistance.cpp
     engineering/control/FinalApproach.cpp
+    engineering/control/TangentBrake.cpp
     engineering/control/Departure.cpp
     engineering/control/DepartureEvidence.cpp
+    engineering/control/Reload.cpp
+    engineering/control/ReloadEvidence.cpp
     engineering/control/AccelerationProfile.cpp
     engineering/control/WindTriangle.cpp
     engineering/control/WindDirector.cpp
@@ -64,6 +71,7 @@ set(computer_sources
     engineering/navigation/eskf.cpp
     engineering/navigation/NavigationLane.cpp
     engineering/navigation/FlightComputer.cpp
+    engineering/navigation/GuidanceReview.cpp
     engineering/navigation/ActuatorMonitor.cpp
     engineering/navigation/ActuatorPackets.cpp
     engineering/navigation/CommandReceiver.cpp

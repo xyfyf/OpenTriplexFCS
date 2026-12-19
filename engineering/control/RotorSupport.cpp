@@ -2,9 +2,11 @@
 // 旋翼垂直分力 / Project every measured thrust vector onto local up.
 // A commanded common angle can differ from every measured nacelle.
 #include "RotorSupport.hpp"
+#include "FlightInputs.hpp"
 #include "ThrustBounds.hpp"
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 namespace opentriplex
 {
@@ -19,9 +21,8 @@ struct VerticalProjection {
     }
 };
 
-bool body_projection(const C10Estimate& state, VerticalProjection& projection) noexcept
+bool body_projection(std::span<const double, 4> q, VerticalProjection& projection) noexcept
 {
-    const auto& q = state.q;
     double norm = 0.;
     for (double component : q)
         norm += component * component;
@@ -32,6 +33,16 @@ bool body_projection(const C10Estimate& state, VerticalProjection& projection) n
     projection.forward = 2. * (q[0] * q[2] - q[1] * q[3]) / norm;
     projection.up = 1. - 2. * (q[1] * q[1] + q[2] * q[2]) / norm;
     return projection.up > 0.;
+}
+
+double vertical_force_n(const VerticalProjection& axis,
+                        std::span<const double, F11_STATIONS> thrust,
+                        std::span<const double, F11_STATIONS> tilt) noexcept
+{
+    double upward = 0.;
+    for (unsigned i = 0; i < F11_STATIONS; ++i)
+        upward += thrust[i] * axis.fraction(tilt[i]);
+    return upward;
 }
 
 double support_ceiling(const VerticalProjection& axis, double required, double capacity,
@@ -52,6 +63,17 @@ double support_ceiling(const VerticalProjection& axis, double required, double c
 }
 } // namespace
 
+std::optional<double> measured_rotor_fraction(const LaneSample& lane, double mass_kg) noexcept
+{
+    const auto& m = lane.measured;
+    const auto& attitude = lane.navigation.attitude;
+    const double q[]{attitude.w, attitude.x, attitude.y, attitude.z};
+    VerticalProjection axis{};
+    if (!(mass_kg >= 1600. && mass_kg <= 3000.) || !m.within_limits() || !body_projection(q, axis))
+        return std::nullopt;
+    return vertical_force_n(axis, m.thrust_newtons, m.tilt_radians) / (mass_kg * F11_G);
+}
+
 bool rotor_support(const F11Sense& sample, const F11Actuators& previous, OtRotorSupport& result,
                    const F11ThrustLimits& limits) noexcept
 {
@@ -62,13 +84,13 @@ bool rotor_support(const F11Sense& sample, const F11Actuators& previous, OtRotor
         sample.inhibit_unloading || sample.locked_surface || sample.layout > 1u)
         return false;
     VerticalProjection axis{};
-    if (!body_projection(sample.nav, axis) || !valid_thrust_bounds(previous, limits))
+    if (!body_projection(sample.nav.q, axis) || !valid_thrust_bounds(previous, limits))
         return false;
-    double upward = 0., capacity = 0.;
+    const double upward = vertical_force_n(axis, sample.feedback.thrust, sample.feedback.tilt);
+    double capacity = 0.;
     for (unsigned i = 0; i < F11_STATIONS; ++i) {
         if (std::abs(previous.tilt[i] - previous.tilt[0]) > 1.e-9)
             return false;
-        upward += sample.feedback.thrust[i] * axis.fraction(sample.feedback.tilt[i]);
         // The previous publication, never the lagged measurement,
         // defines the mathematical upper bound on the next request.
         capacity += thrust_upper_bound(previous, limits, i);

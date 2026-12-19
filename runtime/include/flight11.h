@@ -22,6 +22,13 @@ typedef struct {
     unsigned active;
     double upper_n[F11_STATIONS];
 } F11ThrustLimits;
+/* Last accepted yaw reference. Kept distinct from the measured attitude
+ * and the per-lane rate controller. Angles in radians. */
+typedef struct {
+    unsigned active;
+    uint32_t frame;
+    double yaw_rad, heading_blend;
+} F11YawHistory;
 /* The preceding accepted publication, not the lagged position readback,
  * defines the local movement box for the next allocation. */
 typedef struct {
@@ -49,6 +56,7 @@ typedef struct {
 #if defined(OT_RATE_PID) && OT_RATE_PID
     OtRate rate;
     OtWing wing;
+    F11YawHistory yaw;
 #endif
 } F11Law;
 typedef struct {
@@ -58,6 +66,7 @@ typedef struct {
 #if defined(OT_RATE_PID) && OT_RATE_PID
     OtWingCommand wing;
     unsigned slew_mask;
+    double yaw_rate_rad_s; /* yaw feed-forward applied to attitude control */
 #endif
 } F11Action;
 typedef struct {

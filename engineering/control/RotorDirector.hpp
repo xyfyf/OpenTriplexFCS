@@ -47,7 +47,10 @@ enum class RotorReason : unsigned {
     GroundReference = 32u,
     WrongPhase = 64u,
     EarlyReturn = 128u,
-    EscapeRequested = 256u
+    EscapeRequested = 256u,
+    MeasuredSupport = 512u,
+    Readback = 1024u,
+    AwaitingPeer = 2048u
 };
 
 struct RotorReport {
@@ -55,6 +58,9 @@ struct RotorReport {
     unsigned reasons{}, tracking_lanes{}, stable_lanes{}, range_lanes{}, evidence_lanes{};
     // Nonzero only when clearance is being used to authorize this frame.
     unsigned clearance_lanes{};
+    // A one-frame stagger may contribute one *held* readback. Its
+    // matching new observation must be on another accepted channel.
+    unsigned fresh_stable_lanes{}, carried_lanes{};
     std::array<unsigned, lane_count> stable_samples{};
     double reference_height_m{}, reference_climb_mps{}, reference_acceleration_mps2{};
     [[nodiscard]] bool has(RotorReason reason) const noexcept
@@ -72,7 +78,8 @@ class RotorDirector final
 
     // The controller calls prepare() on a copy. observe() sees only the
     // accepted ballot. Both are public for standalone guidance evaluation.
-    [[nodiscard]] bool start(const RotorProcedure& procedure, const OtPlan& plan) noexcept;
+    [[nodiscard]] bool start(const RotorProcedure& procedure, const OtPlan& plan,
+                             const Aircraft& aircraft) noexcept;
     [[nodiscard]] bool prepare(const SensorFrame& frame, unsigned eligible,
                                F11RotorReference& reference, RotorReport& report) noexcept;
     void observe(const F11PilotOutput& accepted) noexcept;
@@ -84,13 +91,26 @@ class RotorDirector final
     };
     struct Evidence {
         Microseconds readback_us{};
+        Actuators measured{};
+        double wing_fraction{};
         unsigned count{};
         bool seen{};
         std::optional<GroundClearance> range{};
+        [[nodiscard]] bool accept(const LaneSample& lane, Microseconds now, bool& fresh) noexcept;
     };
 
-    void qualify(const SensorFrame& frame, unsigned eligible, bool arrival,
-                 RotorReport& report) noexcept;
+    struct ReleaseWindow {
+        RotorAction action{RotorAction::Hold};
+        FrameNumber frame{}, issued{};
+        unsigned fresh{}, eligible{};
+        bool committed{};
+    };
+
+    // Return only the stable lanes with new physical readbacks this frame.
+    [[nodiscard]] unsigned qualify(const SensorFrame& frame, unsigned eligible, bool arrival,
+                                   RotorReport& report) noexcept;
+    [[nodiscard]] unsigned release_pair(const SensorFrame& frame, RotorAction action,
+                                        RotorReport& report) noexcept;
     void departure(const SensorFrame& frame, RotorAction action, RotorReport& report) noexcept;
     void arrival(const SensorFrame& frame, RotorAction action, RotorReport& report) noexcept;
     void move_to(double height, double speed) noexcept;
@@ -99,8 +119,9 @@ class RotorDirector final
     RotorProcedure procedure_{};
     Anchor origin_{}, destination_{};
     RotorPhase phase_{RotorPhase::Disabled};
-    double height_{}, climb_{};
+    double mass_kg_{}, height_{}, climb_{};
     std::array<Evidence, lane_count> evidence_{};
+    ReleaseWindow pending_{};
     FrameNumber ready_frame_{}, last_frame_{};
     unsigned final_leg_{};
     bool numbered_{}, diverted_{}, approach_started_{}, release_held_{};

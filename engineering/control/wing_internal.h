@@ -51,7 +51,14 @@ constexpr double planned_turn_limit = 1.25; // leave part of 1.4 m/s^2 for captu
 
 // Only the pilot may reconcile a terminal crossing. These decisions
 // cannot release a brake or authorize hover above the speed threshold.
-enum class ApproachCrossing { Local, BeginBraking, WaitForStop };
+enum class ApproachCrossing {
+    Local,
+    BeginBraking,
+    WaitForStop,
+    WaitForBrake,
+    BeginLeg,
+    WaitForLeg
+};
 bool follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *position, OtSetpoint *out,
             ApproachCrossing crossing, opentriplex::LaunchConstraint launch);
 
@@ -61,12 +68,12 @@ bool flow_consistent(const OtWingCommand& command);
 void protect_flow(OtWing& state, const OtWingInput& input, OtWingCommand& command, bool fresh);
 void measure_airspeed(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh);
 void predict_lift(const OtWing& s, const OtWingInput& x, OtWingCommand& y);
-void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y);
+bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y);
 void airspeed_reference(const OtWing& s, const OtWingInput& x, OtWingCommand& y);
 bool energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh);
 bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y);
 bool load_consistent(const OtWingCommand& y);
-double coordinated_yaw_rate(const OtTrackSample& sample, double lateral);
+double coordinated_yaw_rate(const OtTrackSample& sample, double lateral, double longitudinal = 0.);
 bool preview_turn(const OtPlan& plan, OtCursor& cursor, double progress, OtTurnPreview& turn);
 bool valid_preview(const OtFlightRequest& request);
 bool capture(double& value, double& rate, double target, double target_rate, double peak,

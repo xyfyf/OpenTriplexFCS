@@ -18,7 +18,7 @@ Each lane estimates motion and computes a complete command. If one lane diverges
 
 ## Start with one control frame
 
-The project uses C++20. Choose the example that matches your input. Each returns six thrust demands, six tilt angles and four surface deflections.
+Flight software uses C++20 and `.cpp` implementations. The `.h` files expose C-compatible interfaces and `.hpp` files provide C++ types and algorithms. Each of the four examples below returns six thrust demands, six tilt angles and four surface deflections.
 
 | Available input | Working example | Where the decisions happen |
 |---|---|---|
@@ -40,7 +40,7 @@ cmake --build "$b" --parallel 4
 ctest --test-dir "$b" -L controller --output-on-failure
 ```
 
-**Reading the control laws?** The [tilt and fixed-wing guide](docs/Transition.md) maps decisions to code and output fields. Start with why the wing may refuse a handover, how climb limits a turn or why a speed selection drops out.
+**To read the control laws, start with [five fixed-input examples](engineering/control/client/transition.cpp).** Why would the controller pause braking when measured wing and rotor support add up to the aircraft's weight? The [tilt and fixed-wing guide](docs/Transition.md) starts with that frame and covers departure, turns in wind, airspeed protection and the return to hover.
 
 ## Optional aircraft simulation
 

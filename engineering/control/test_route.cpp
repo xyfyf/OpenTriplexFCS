@@ -230,10 +230,10 @@ static void tangent_turn(int hand)
     CLOSE(y.acceleration, 0.);
     ++x.frame;
     x.east += hand * 5.;
-    CLOSE(sample(&p, &s, &x).acceleration, -.8);
+    CLOSE(sample(&p, &s, &x).acceleration, -.003);
     ++x.frame;
     x.east -= hand * 10.;
-    CLOSE(sample(&p, &s, &x).acceleration, .8);
+    CLOSE(sample(&p, &s, &x).acceleration, 0.);
 }
 
 static void loiter(int hand)
@@ -511,6 +511,7 @@ static void endpoint_regressions(void)
     assert(ot_follow(&p, &cursor, &sample, &target));
     assert(target.phase == OT_BRAKE && cursor.entry_accel > .7);
     cursor.clock = 12000;
+    cursor.tangent.speed_mps = cursor.tangent.acceleration_mps2 = 0.;
     ++sample.frame;
     sample.north = 1262.;
     sample.vn = 0.;

@@ -16,6 +16,56 @@
 
 在 [FlightOutput](../engineering/control/FlightController.hpp) 和 `FlightOutput::wing` 中读取获选通道的诊断。它们描述本帧被接受的指令及估计量，实际执行情况需要独立反馈。
 
+## 用一帧看懂为什么暂停减速
+
+打开[五个固定输入算例](../engineering/control/client/transition.cpp)的第 5 段。给定机翼承载 95%、旋翼承载 5%，两者合计等于机重。再故意给出偏低的轴向空速 28 米/秒，检查飞控会不会继续相信这一份机翼承载。
+
+[返转保护](../engineering/control/Reload.cpp)按 1.2 米/秒² 减速外推 1.5 秒，得到 26.2 米/秒。按该速度、密度和坡度估算机翼能保留的升力，并取它与实测翼载中较小的一项。为了达到 94% 的合计承载，旋翼至少要承担 69.0% 的机重，当前只有 5%。于是本帧置位 `OT_RELOAD_PROJECTED`。在按距离减速的算例中，减速度从 1.200 降到 1.198 米/秒²。实测沿向地速 35 米/秒对应约 562.92 米运动距离，剩余 400 米，短距计数加一。暂停会消耗剩余距离，不能据此认定能在终点前停住。
+
+```mermaid
+flowchart LR
+  S["Six measured thrusts and angles"] --> M["Vertical projection"]
+  A["Wing lift and axial speed"] --> P["Lift after slowing"]
+  M --> G{"Rotor share sufficient?"}
+  P --> G
+  G -->|no| J["Ease braking at the jerk limit"]
+  G -->|yes| B["Continue braking"]
+  B --> V{"Speed and attitude settled?"}
+  J --> R["Check remaining distance"]
+  B --> R
+  V -->|yes| Q["80 readbacks per lane"]
+  Q --> C["Check current allocation and vote"]
+  R --> D["Block planned descent if restricted"]
+```
+
+### 如何打开实测前转、按距离进近和航迹保护
+
+```cpp
+#include "FlightController.hpp"
+#include "Departure.hpp"
+#include "FinalApproach.hpp"
+#include "CorridorProtection.hpp"
+using namespace opentriplex;
+FlightPlan plan{.count = 2, .cruise_ground_speed_mps = 60.,
+                .approach = example_approach, .launch = example_launch,
+                .corridor = example_corridor};
+plan.waypoints[0].height_m = 12.;
+plan.waypoints[1] = {.north_m = 4500., .height_m = 12.};
+```
+
+- [Departure.cpp](../engineering/control/Departure.cpp)把前向速度参考相对实测地速的超前量限制在示例给定的 4 米/秒附近。加速度和加加速度也受限，突然减速时可能暂时超出这个差值。高度损失、下沉、推力不足或短舱滞后会暂停继续前倾。恢复需要 40 次合格读回。剩余距离不足或严重偏离会中止出发。若还要在首点等待明确的出发指令，可另设 `plan.rotor.departure = HoverDeparture{.initial_height_m = 12.}`。
+- 从位置保持进入前转时，沿航线向前偏 0.8 米会带来 −0.20 米/秒² 的回正指令。`OT_LAUNCH_CAPTURE` 将下一帧修正到 −0.197，退至零后才允许前向速度增加。主动返转和严重保护可以直接中止这个过程。此处限制的是参考值的变化，实际加加速度仍取决于机体响应。
+- [VerticalPath.cpp](../engineering/control/VerticalPath.cpp)以沿航线距离 `s` 定义五次高度曲线。改变速度时，[选速重算](../engineering/control/PathRetiming.cpp)同时检查整段限制，并按 `h′v` 和 `h″v² + h′a` 更新爬升率和垂直加速度。查看 `vertical_path.max_speed_mps`。高度或垂速选模接管后，原曲线不再独立下发垂直指令。
+- [EnergyProtection.cpp](../engineering/control/EnergyProtection.cpp)在推力受限、低于目标空速、功率不足且动能持续损失 30 帧后，降低正爬升上限，保留推进需求并抑制同方向积分。连续恢复 100 帧后才逐步放宽。查看 `wing.energy_guard`。
+- [CorridorProtection.cpp](../engineering/control/CorridorProtection.cpp)在选择航向后仍按原始直线或圆弧检查横向余量，按剩余横向控制能力修正指令。仅余两路时，[保护协商](../engineering/control/ProtectionVote.cpp)要求选中一套同时满足两路约束的完整指令。若保速和横向修正要求选中不同通道，本帧拒绝发布。
+
+### 返转、停止和允许下降是三个判断
+
+1. 健康的主动返转可根据实测旋翼竖直分力和仍可用的机翼升力逐步交还控制权。保护退出时不能重新增加机翼权重。`reload`、`decelerate` 和最后交接帧都禁止继续前倾。六个短舱的最大实测角比上一条指令多 0.12 弧度以上，或极差超过 0.045 弧度时，触发退倾滞后保护。
+2. 计划进近读 `approach`，按时钟或主动中止后的切线返转读 `tangent`。[切线减速](../engineering/control/TangentBrake.cpp)保留原停止点，暂停时按加加速度限制逐步消除加速度，恢复时从上次发布的参考继续。运动距离持续不足会置位限制。切线的主动备降始终置位 `diverted`，不能进入原计划下降。
+3. 水平速度不大于 1.25 米/秒且速度参考与加速度均为零才进入位置保持。交回纯旋翼模式还要有垂直模式请求、最大实测倾角小于 0.05 弧度、爬升率绝对值不超过 0.5 米/秒、合格承载与零机翼权重。每个支持通道独立累计 80 次读回。重复读回不加分，分配残差超限会撤销本帧交接并清除计数。
+4. 三路按完整指令表决。仅有一对相容观测时，先达标的一路可等一帧。若两路 100 Hz 总线交替更新，前一路只能沿用刚才已达标且仍合格的读回，另一路必须在本帧补齐自己的证据。两路都停更不能放行。见[固定输入反例](../engineering/control/test_reload.cpp)。实际下降还由独立的垂直程序检查位置、测距和新指令。
+
 ## 不飞航线，先检查巡航段
 
 `review_cruise` 按指定的巡航地速逐段检查编译后的航线。假设风和密度恒定，并给出轴向空速与水平空速之比的下界。可以直接调用，也可以在 `start` 前填写 `ExecutiveConfig::cruise`，此时未通过航前检查就不能启动。省略该配置时监督器返回 `NotRequested`，实时保护仍然生效。
@@ -92,11 +142,19 @@ route.waypoints[1] = {.north_m = 4200., .height_m = 12.};
 
 示例中，地速为 60 米/秒，减速度在 3 秒内增至 1.2 米/秒²，保持 47 秒，再用 3 秒退回零。[StoppingDistance.cpp](../engineering/control/StoppingDistance.cpp)对三段分别解析积分，低速时使用没有匀减速段的三角形曲线。运动距离 1,590 米，加上 0.5 秒响应预留的 30 米和悬停捕获的 1 米，**在终点前 1,621 米触发**。航前检查按 64 米/秒预留更长的末段直线。数值均为研究假设，不能用来证明真实飞行器的制动能力。
 
-1. 看 `output.approach.gate_m` 获取触发距离。`margin_m` 为剩余距离减去含响应时间的估计减速距离。只有实测减速能缩短估计距离，计入的减速度不得超过指令值及能在停车前退出的上限。采样间隔超过 25 毫秒就取消这项抵扣。
+1. 看 `output.approach.gate_m` 获取触发距离。`margin_m` 为剩余距离减去含响应时间的估计减速距离。只有实测减速能缩短估计距离，计入的减速度不得超过指令值及能在停车前退出的上限。采样间隔偏离 5 毫秒就取消这项抵扣。
 2. 每帧最多二分 18 次调整减速度。减速期间速度参考不再增加。参考归零且实测水平速度降到 1.25 米/秒及以下才进入 `OT_HOLD`。减速度刚退到零的那一帧，悬停位置环不能再使用一次加加速度余量。
 3. 两路相容通道跨越减速门的时刻不同时，取较早的减速时刻，转悬停则等两路都达标。三路按多数判断。各通道保留自己的地速和控制历史。若选模尚未交回控制权，就沿最后接受的切线减速并置位 `diverted`。
 4. 入口处剩余距离不足以完成减速、进入后地速超过预留上限、过快冲过终点或越过终点 3 米以上，都会锁存 `OT_APPROACH_RESTRICTED`，禁止原计划下降。已经下降时若丢失位置保持条件，则转入复飞。主动提前返转单独使用 `ot_brake`。可直接读[减速算例](../engineering/control/test_final_approach.cpp)、[三路表决](../engineering/control/test_pilot.cpp)和[垂直程序](../engineering/control/test_rotor_director.cpp)。
 
+
+若只是动用了响应预留，`OT_APPROACH_RESERVE_USED` 会置位。若连不含响应时间的 `motion_m` 都放不下，入口立即限制，途中则按连续 20 帧短缺锁存。停稳后微小的位置误差交给悬停环处理。传感器重复读回、估计量共同偏差和未知的实际制动能力仍需单独评估。
+
+## 侧风下加速，机头为什么要转
+
+[航向参考](../engineering/control/YawReference.cpp)将旋翼偏流修正和固定翼迎风角按当前控制权混合。地速方向上的对空分量为 `u`，右侧横风为 `w`。在水平恒风近似下，转弯和变速共同产生 `(u·a横 + w·a纵) / (u² + w²)` 的航向变化率。地速 60 米/秒、向右横风 15 米/秒、纵向加速度 1.2 米/秒² 时，即使直飞也需要约 +0.00471 弧度/秒。低速区降低权重，分母下限取 225 平方米/秒²。
+
+交接时，变化率还包含两支路航向差与控制权变化率的乘积。相邻发布帧从上一次获选的航向出发，按最短弧最多变化 0.00055 弧度。首帧直接初始化，丢帧期间不估算变化率。若显式收紧航向限制，禁止区优先于变化率限制。查看 `wing.yaw_rate_rad_s` 和[固定输入](../engineering/control/test_yaw_reference.cpp)。
 
 ## 转弯为什么会改变空速需求
 

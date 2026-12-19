@@ -4,6 +4,8 @@
 #include "tilt_internal.h"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "RotorSupport.hpp"
+#include "Reload.hpp"
+#include "YawReference.hpp"
 #include "ThrustBounds.hpp"
 #include "EnergyProtection.hpp"
 #include "CorridorProtection.hpp"
@@ -121,11 +123,12 @@ static bool credible_guidance(const OtWingCommand& wing)
         (wing.energy_guard.history.active && (wing.mode != OT_WING || wing.blend <= 0.)) ||
         !::wing::flow_consistent(wing) || (track.flags & ~track_flags) ||
         (track.flags & ~wing.flags) ||
-        (wing.flags & ~static_cast<unsigned>(
-                          65535u | OT_LIFT_FORECAST | OT_CLIMB_LIMIT | OT_ALLOCATION_LIMIT |
-                          OT_ROTOR_SHORTFALL | OT_TILT_SUPPORT_LIMIT | OT_FLOW_CAUTION |
-                          OT_FLOW_LIMIT | OT_TRANSFER_PAUSED | OT_ENERGY_DEFICIT |
-                          OT_CORRIDOR_HELD | OT_CORRIDOR_CORRECTION | OT_CORRIDOR_RESTRICTED)))
+        (wing.flags &
+         ~static_cast<unsigned>(65535u | OT_LIFT_FORECAST | OT_CLIMB_LIMIT | OT_ALLOCATION_LIMIT |
+                                OT_ROTOR_SHORTFALL | OT_TILT_SUPPORT_LIMIT | OT_FLOW_CAUTION |
+                                OT_FLOW_LIMIT | OT_TRANSFER_PAUSED | OT_ENERGY_DEFICIT |
+                                OT_CORRIDOR_HELD | OT_CORRIDOR_CORRECTION | OT_CORRIDOR_RESTRICTED |
+                                OT_RELOAD_LIMITED | OT_WAIT_FOR_ROTORS)))
         return false;
     // Recheck load sharing without the scheduler's pressure calculation.
     // Positive vertical acceleration cannot be counted twice as bank margin.
@@ -206,6 +209,42 @@ static bool matches_corridor(const F11Sense& sample, const OtFlightRequest& requ
            report.curvature_per_m == observed.curvature;
 }
 
+// Reconstruct the physical observation from the original sample. The
+// stateful caller separately verifies the committed residuals and count.
+static bool matches_reload(const F11Sense& sample, const F11Flight& flight,
+                           const OtWingCommand& wing)
+{
+    using namespace opentriplex;
+    const auto& r = wing.reload;
+    const auto& request = flight.request;
+    const bool returning = wing.mode == OT_RELOAD || wing.mode == OT_DECELERATE;
+    const bool release = r.flags & OT_RELOAD_RELEASE;
+    if (!valid_reload_report(r) || request.repeated_feedback > 1u || request.defer_release > 1u ||
+        bool(request.defer_release) != bool(r.flags & OT_RELOAD_PEER) ||
+        request.pair_release > 1u ||
+        bool(request.pair_release) != bool(r.flags & OT_RELOAD_PAIRED) ||
+        bool(wing.flags & OT_WAIT_FOR_ROTORS) != returning ||
+        bool(r.flags) != (returning || release) ||
+        bool(wing.flags & OT_RELOAD_LIMITED) != (returning && reload_blocks_braking(r)))
+        return false;
+    if (!r.flags)
+        return true;
+    if ((release && wing.mode != OT_ROTOR) ||
+        (r.samples && (request.intent != OT_VERTICAL || wing.blend != 0. ||
+                       (!release && wing.mode != OT_DECELERATE))) ||
+        ((r.flags & OT_RELOAD_TILT) && !(wing.flags & OT_TILT_LAG)))
+        return false;
+    F11Law previous{};
+    previous.residual[0] = r.previous_thrust_residual_n;
+    previous.residual[2] = r.previous_pitch_residual_nm;
+    double rpy[3];
+    euler11(sample.nav.q, rpy);
+    OtReloadReport measured{};
+    return observe_reload(sample, flight.previous, previous, flight.thrust_limits, rpy[0],
+                          request.repeated_feedback != 0u, measured) &&
+           same_reload_observation(r, measured);
+}
+
 static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
                                const F11Action& action)
 {
@@ -222,8 +261,12 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
             !valid(sample.nav.v[i], -100., 100.) || !valid(sample.wind[i], -30., 30.))
             return false;
     const auto& wing = action.wing;
+    if ((action.limited && wing.reload.samples) ||
+        (!action.limited && (wing.reload.flags & OT_RELOAD_COMMAND_LIMIT)))
+        return false;
     if (!credible_guidance(wing) || !matches_flow(sample, wing) ||
-        !matches_corridor(sample, flight.request, wing) || !::wing::valid_preview(flight.request))
+        !matches_reload(sample, flight, wing) || !matches_corridor(sample, flight.request, wing) ||
+        !::wing::valid_preview(flight.request))
         return false;
     const auto& turn = flight.request.turn;
     const double reference = turn.half_width_m > 0. ? turn.curvature_per_m : wing.track.curvature;
@@ -245,7 +288,8 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
     const double feed =
         wing.energy_guard.history.held ? fmin(0., flight.climb_accel) : flight.climb_accel;
     const double demand = 2.05 * (wing.energy_guard.permitted_mps + sample.nav.v[2]) + feed;
-    const double ceiling = wing.blend > 0. ? wing.load.climb_limit_mps2 : 2.;
+    const double ceiling =
+        wing.blend > 0. || (wing.flags & OT_CLIMB_LIMIT) ? wing.load.climb_limit_mps2 : 2.;
     if (wing.vertical_accel != bound(demand, -2., ceiling))
         return false;
     const bool returning = wing.mode == OT_RELOAD || wing.mode == OT_DECELERATE;
@@ -270,7 +314,12 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
     const double heading = flight->request.heading_limit;
     if (!valid(heading, 0., 2. * F11_HALF_PI) ||
         !valid(y->yaw_ref, -2. * F11_HALF_PI, 2. * F11_HALF_PI) ||
-        (heading > 0. && fabs(y->yaw_ref) > heading))
+        !valid(y->yaw_rate_rad_s, -opentriplex::maximum_yaw_rate_rad_s,
+               opentriplex::maximum_yaw_rate_rad_s) ||
+        (heading > 0. && heading < 2. * F11_HALF_PI &&
+         (fabs(y->yaw_ref) > heading ||
+          fabs(y->yaw_ref + F11_DT * y->yaw_rate_rad_s) > heading + 1.e-12 ||
+          (fabs(y->yaw_ref) == heading && y->yaw_ref * y->yaw_rate_rad_s > 0.))))
         return false;
     if (flight->request.intent > OT_INHIBIT || y->wing.mode > OT_FALLBACK ||
         !valid(y->wing.blend, 0., 1.) || !valid(y->wing.lateral_blend, 0., y->wing.blend) ||
@@ -291,6 +340,8 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
     // the support estimate from the original sample and publication.
     OtRotorSupport expected{};
     const auto& reported = y->wing.rotor;
+    const bool returning = y->wing.mode == OT_RELOAD || y->wing.mode == OT_DECELERATE ||
+                           (y->wing.reload.flags & OT_RELOAD_RELEASE);
     if (!opentriplex::rotor_support(*m, *last, expected, flight->thrust_limits) ||
         reported.active != 1u || reported.can_support != expected.can_support ||
         reported.tilt_ceiling != expected.tilt_ceiling ||
@@ -298,10 +349,10 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
         reported.combined_fraction != expected.combined_fraction ||
         reported.thrust_bound_n != expected.thrust_bound_n ||
         y->wing.tilt_ceiling > expected.tilt_ceiling ||
-        (y->wing.mode == OT_RELOAD && y->wing.tilt_ceiling > last->tilt[0]) ||
+        (returning && y->wing.tilt_ceiling > last->tilt[0]) ||
         (!expected.can_support && !(y->wing.flags & OT_ROTOR_SHORTFALL)))
         return false;
-    const double rate = y->wing.mode == OT_RELOAD ? .30 : .34;
+    const double rate = returning ? opentriplex::maximum_return_tilt_rate : .34;
     const double step = rate * F11_DT;
     if (y->wing.tilt_rate != rate)
         return false;
@@ -319,7 +370,8 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
             return false;
         if (change < -thrust_step - 1.e-9 && a->thrust[i] != cap && !(m->unavailable & (1u << i)))
             return false;
-        if (fabs(a->tilt[i] - last->tilt[i]) > step + 1.e-12 ||
+        if ((returning && a->tilt[i] > last->tilt[i]) ||
+            fabs(a->tilt[i] - last->tilt[i]) > step + 1.e-12 ||
             a->tilt[i] > fmax(y->wing.tilt_ceiling, last->tilt[i] - step) + 1.e-12)
             return false;
     }

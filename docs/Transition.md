@@ -16,6 +16,56 @@
 
 Read the selected lane's diagnostics in [FlightOutput](../engineering/control/FlightController.hpp) and `FlightOutput::wing`. They describe the accepted command and its estimates. A successful software publication cannot confirm actual motion.
 
+## Why pause braking when measured support equals weight?
+
+Open case 5 in the [fixed-input examples](../engineering/control/client/transition.cpp). The wing reports 95% of weight and the rotors report 5%. The example deliberately pairs this lift reading with a low axial airspeed of 28 m/s to test how much wing support the controller trusts.
+
+The [rotor handover guard](../engineering/control/Reload.cpp) looks 1.5 s ahead at 1.2 m/s² deceleration. The resulting axial speed is 26.2 m/s. It credits the smaller of measured wing support and the model limit at that speed, density and bank. To retain 94% combined support, the rotors would need to carry 69.0% of weight. The measured 5% sets `OT_RELOAD_PROJECTED`. In this distance-based example braking eases from 1.200 to 1.198 m/s². At 35 m/s along the leg the estimated motion takes 562.92 m, with only 400 m left. The shortage counter increments once. Easing braking consumes room and cannot guarantee a stop before the endpoint.
+
+```mermaid
+flowchart LR
+  S["Six measured thrusts and angles"] --> M["Vertical projection"]
+  A["Wing lift and axial speed"] --> P["Lift after slowing"]
+  M --> G{"Rotor share sufficient?"}
+  P --> G
+  G -->|no| J["Ease braking at the jerk limit"]
+  G -->|yes| B["Continue braking"]
+  B --> V{"Speed and attitude settled?"}
+  J --> R["Check remaining distance"]
+  B --> R
+  V -->|yes| Q["80 readbacks per lane"]
+  Q --> C["Check current allocation and vote"]
+  R --> D["Block planned descent if restricted"]
+```
+
+### Enable measured departure, distance-based arrival and corridor protection
+
+```cpp
+#include "FlightController.hpp"
+#include "Departure.hpp"
+#include "FinalApproach.hpp"
+#include "CorridorProtection.hpp"
+using namespace opentriplex;
+FlightPlan plan{.count = 2, .cruise_ground_speed_mps = 60.,
+                .approach = example_approach, .launch = example_launch,
+                .corridor = example_corridor};
+plan.waypoints[0].height_m = 12.;
+plan.waypoints[1] = {.north_m = 4500., .height_m = 12.};
+```
+
+- [Departure.cpp](../engineering/control/Departure.cpp) aims to keep the forward speed reference within 4 m/s of measured progress in this example. Acceleration and jerk limits can temporarily leave a larger lead if measured speed drops abruptly. Height loss, sink, insufficient support or nacelle lag can pause forward tilt. Recovery requires 40 qualifying readbacks. Insufficient straight distance or a severe excursion aborts departure. To wait for an explicit release at the first waypoint, also set `plan.rotor.departure = HoverDeparture{.initial_height_m = 12.}`.
+- Entering departure from position hold 0.8 m ahead of the first waypoint starts with a −0.20 m/s² correction. `OT_LAUNCH_CAPTURE` takes it to −0.197 on the next frame and releases it to zero before increasing the forward speed reference. An explicit return or severe protection can interrupt capture. The bound applies to reference shaping. Vehicle jerk depends on the physical response.
+- [VerticalPath.cpp](../engineering/control/VerticalPath.cpp) defines a quintic height curve over along-track distance `s`. A [speed change](../engineering/control/PathRetiming.cpp) checks the entire leg and updates climb and vertical acceleration as `h′v` and `h″v² + h′a`. Inspect `vertical_path.max_speed_mps`. An active altitude or vertical speed selection takes over vertical guidance from this curve.
+- [EnergyProtection.cpp](../engineering/control/EnergyProtection.cpp) lowers the positive climb ceiling after 30 frames of constrained thrust, low airspeed, a power deficit and sustained kinetic energy loss. It preserves the propulsion demand and suppresses integration in the limited direction. Relaxation starts after 100 recovery frames. Check `wing.energy_guard`.
+- [CorridorProtection.cpp](../engineering/control/CorridorProtection.cpp) keeps checking the original line or arc during heading selection and uses the remaining lateral authority for correction. With two lanes left, [protection voting](../engineering/control/ProtectionVote.cpp) requires one complete proposal to satisfy both sets of constraints. The frame is rejected if energy and lateral constraints require different winners.
+
+### Returning, stopping and descending have separate gates
+
+1. A healthy planned return can hand back wing authority gradually according to measured vertical rotor force and credible wing lift. A protective exit cannot reacquire wing authority. Forward tilt is inhibited in `reload`, `decelerate` and the final release frame. A maximum measured angle more than 0.12 rad ahead of the previous command or a station spread over 0.045 rad signals return lag.
+2. Read `approach` for a distance-based arrival and `tangent` for a timed stop or early return. [Tangent braking](../engineering/control/TangentBrake.cpp) retains the original stop, eases acceleration at bounded jerk during a pause and resumes from the last published reference. Persistent lack of room restricts descent. A diverted stop carries `diverted` and cannot authorize descent at the planned site.
+3. Position hold requires measured horizontal speed at most 1.25 m/s, zero reference speed and a completed acceleration ramp. Rotor release also needs vertical intent, maximum measured tilt below 0.05 rad, absolute climb at most 0.5 m/s, adequate measured support and zero wing authority. Each supporting lane must collect 80 qualifying observations independently. Held samples earn no credit. An excessive allocation residual vetoes handover and resets the count.
+4. Three lanes vote on entire commands. With a single compatible pair, a ready lane can wait one frame. For alternating 100 Hz feedback buses it may retain the just-qualified observation while still within limits. Its peer must complete its own dwell on this frame. Two held samples cannot release. See the [fixed-input counterexamples](../engineering/control/test_reload.cpp). Actual descent still requires position, range and command checks in the separate vertical procedure.
+
 ## Check a plan without running a trajectory
 
 `review_cruise` checks every compiled leg at the requested cruise speed. It assumes uniform wind, constant density and a lower bound on axial speed divided by horizontal airspeed. Call it directly, or set `ExecutiveConfig::cruise` before `start` to require a passing review. Without that option the supervisor reports `NotRequested`. Dynamic protections still run.
@@ -92,11 +142,19 @@ route.waypoints[1] = {.north_m = 4200., .height_m = 12.};
 
 At 60 m/s the example ramps braking to 1.2 m/s² in 3 s, holds it for 47 s and releases it in 3 s. [StoppingDistance.cpp](../engineering/control/StoppingDistance.cpp) integrates these segments analytically, using a triangle for shorter stops. Motion takes 1,590 m. A 0.5 s response allowance adds 30 m and hover capture adds 1 m. **The example triggers 1,621 m before the endpoint**. The plan reserves more room by checking 64 m/s. All values are research assumptions. They cannot establish the braking capability of a vehicle.
 
-1. Read `output.approach.gate_m` for the trigger and `margin_m` for remaining distance less the estimated stopping demand including response. The filter only credits observed slowing, capped by commanded and releasable braking. A gap over 25 ms clears that credit.
+1. Read `output.approach.gate_m` for the trigger and `margin_m` for remaining distance less the estimated stopping demand including response. The filter only credits observed slowing, capped by commanded and releasable braking. Any interval other than 5 ms clears that credit.
 2. A bounded search of at most 18 bisections adjusts the next braking value. The speed reference never increases. It must reach zero and measured horizontal speed must fall to 1.25 m/s or less before entering `OT_HOLD`. The hover loop gets its own acceleration step on the next frame.
 3. Two mutually compatible lanes split across the entry gate take the earlier decision. Hover waits for both. Three lanes use the majority. Each retains its own velocity and control history. An interrupted selection stops on the last accepted tangent and sets `diverted`.
 4. Entry too late for the motion distance, excessive entry speed, crossing the endpoint too fast or passing it by more than 3 m latches `OT_APPROACH_RESTRICTED`. This blocks a planned descent. An active descent uses the escape procedure if capture is lost. A separate early return uses `ot_brake`. See the [reference](../engineering/control/test_final_approach.cpp), [vote](../engineering/control/test_pilot.cpp) and [vertical procedure](../engineering/control/test_rotor_director.cpp) checks.
 
+
+Using the response allowance sets `OT_APPROACH_RESERVE_USED`. If even `motion_m` excluding response exceeds the available distance, the restriction latches immediately on entry or after 20 consecutive samples in progress. Small errors near a captured stop belong to the hover loop. Repeated sensor data, common estimate errors and actual braking performance still need separate evaluation.
+
+## Why heading changes when accelerating in a crosswind
+
+The [yaw reference](../engineering/control/YawReference.cpp) blends rotor crab and wing heading corrections. Let `u` be the air velocity along the ground track and `w` be wind toward the right. With steady horizontal wind the heading rate is `(u·a_lateral + w·a_forward) / (u² + w²)`. At 60 m/s ground speed, 15 m/s wind to the right and 1.2 m/s² forward acceleration, even a straight track requires about +0.00471 rad/s. Low speeds reduce confidence and the denominator has a floor of 225 m²/s².
+
+During handover, the rate includes the offset difference times the rate of change of the blend. Consecutive publications follow the shortest permitted arc from the last winning yaw, up to 0.00055 rad per frame. The first frame initializes directly. Missing frames contribute no derivative. Tightening an explicit heading sector takes priority over slew. Inspect `wing.yaw_rate_rad_s` and the [fixed-input checks](../engineering/control/test_yaw_reference.cpp).
 
 ## Why speed can change in a turn
 

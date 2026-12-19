@@ -14,10 +14,32 @@ constexpr unsigned warnings = OT_LAUNCH_HEIGHT | OT_LAUNCH_SINK | OT_LAUNCH_SUPP
                               OT_LAUNCH_LAG | OT_LAUNCH_CORRIDOR | OT_LAUNCH_ALLOCATION;
 constexpr unsigned hard_stop = OT_LAUNCH_NO_PROGRESS | OT_LAUNCH_DISTANCE | OT_LAUNCH_SPEED |
                                OT_LAUNCH_TIMEOUT | OT_LAUNCH_REQUESTED;
+constexpr double hold_limit = .8; // m/s², same bound as airborne position hold
+constexpr double hold_step = jerk * F11_DT;
 
 bool between(double value, double a, double b) noexcept
 {
     return value >= a && value <= b;
+}
+
+double release_hold(double prior) noexcept
+{
+    // 位置环交接 / A small remaining correction can reach zero in this
+    // interval. Never spend the remainder on forward acceleration too.
+    return prior - std::clamp(prior, -hold_step, hold_step);
+}
+
+bool valid_capture(const OtLaunchReport& report) noexcept
+{
+    const double current = report.acceleration_mps2;
+    const double previous = current - report.jerk_mps3 * F11_DT;
+    return (report.flags & OT_LAUNCH_PAUSE) &&
+           !(report.flags & (OT_LAUNCH_ABORT | OT_LAUNCH_ACQUIRED | OT_LAUNCH_LEAD)) &&
+           report.reference_mps == 0. && !report.stable_samples &&
+           between(current, -hold_limit, hold_limit) && report.jerk_mps3 != 0. &&
+           (current == 0. || std::signbit(current) != std::signbit(report.jerk_mps3)) &&
+           std::abs(previous) <= hold_limit + 1.e-12 &&
+           std::abs(release_hold(previous) - current) <= 1.e-12;
 }
 
 bool input_valid(const OtLaunchLimits& limits, const LaunchPoint& p, const OtLaunchEvidence& e,
@@ -33,12 +55,16 @@ bool input_valid(const OtLaunchLimits& limits, const LaunchPoint& p, const OtLau
         return false;
     if (p.constraint > LaunchConstraint::Guard)
         return false;
+    if (!between(e.hold_acceleration_mps2, -hold_limit, hold_limit) ||
+        (e.hold_acceleration_mps2 != 0. &&
+         (s.speed_mps != 0. || s.acceleration_mps2 != 0. || s.stable_samples)))
+        return false;
     if (s.initialized ? (!p.elapsed_frames || p.frame - s.frame != p.elapsed_frames ||
                          s.total_frames != p.total_frames - p.elapsed_frames)
                       : p.total_frames != 0u)
         return false;
     return e.valid == 1u && e.frame == p.frame && e.can_support <= 1u && e.wing_established <= 1u &&
-           e.allocation_limited <= 1u && between(e.climb_mps, -30., 30.) &&
+           e.allocation_limited <= 1u && e.repeated <= 1u && between(e.climb_mps, -30., 30.) &&
            between(e.combined_fraction, -4., 5.) && between(e.tilt_lag_rad, 0., F11_HALF_PI) &&
            between(e.tilt_spread_rad, 0., F11_HALF_PI) && between(e.axial_mps, 0., 100.);
 }
@@ -100,7 +126,10 @@ void pause_or_resume(const OtLaunchLimits& limits, const LaunchPoint& point,
                           e.climb_mps > -.5 * limits.sink_mps && e.combined_fraction >= .94 &&
                           e.tilt_lag_rad <= .08 && e.tilt_spread_rad <= .030 &&
                           std::abs(point.cross_track_m) <= 8.;
-        state.clear_samples = good ? state.clear_samples + 1u : 0u;
+        if (!good)
+            state.clear_samples = 0u;
+        else if (!e.repeated)
+            ++state.clear_samples;
         if (state.clear_samples == clear_dwell)
             state.paused = state.slow_samples = state.clear_samples = 0;
         else if (!good)
@@ -150,7 +179,10 @@ void qualify_cruise(const LaunchPoint& point, const OtLaunchEvidence& evidence,
         evidence.wing_established && std::abs(point.along_mps - point.plan_speed_mps) <= 2. &&
         std::abs(point.height_loss_m) <= .75 && std::abs(evidence.climb_mps) <= .5 &&
         std::abs(point.cross_track_m) <= 6. && evidence.combined_fraction >= .94;
-    state.stable_samples = stable ? std::min(release_dwell, state.stable_samples + 1u) : 0u;
+    if (!stable)
+        state.stable_samples = 0u;
+    else if (!evidence.repeated)
+        state.stable_samples = std::min(release_dwell, state.stable_samples + 1u);
     if (state.stable_samples == release_dwell && point.constraint == LaunchConstraint::Wait)
         --state.stable_samples;
     if (state.stable_samples == release_dwell)
@@ -176,12 +208,13 @@ bool valid_launch_report(const OtLaunchReport& r) noexcept
                r.jerk_mps3 == 0. && r.height_loss_m == 0. && r.climb_mps == 0. &&
                r.combined_fraction == 0. && r.tilt_lag_rad == 0. && r.tilt_spread_rad == 0. &&
                r.reserve_m == 0. && r.stop_m == 0. && r.straight_remaining_m == 0.;
-    constexpr unsigned known = (OT_LAUNCH_GUARD << 1u) - 1u;
+    constexpr unsigned known = (OT_LAUNCH_CAPTURE << 1u) - 1u;
     if (!(r.flags & OT_LAUNCH_ACTIVE) || (r.flags & ~known) ||
         r.stable_samples > departure::release_dwell || r.slow_samples > departure::warning_limit ||
         r.stalled_samples > departure::stalled_limit || !between(r.along_mps, -150., 150.) ||
         !between(r.reference_mps, 0., 75.) || r.lead_mps != r.reference_mps - r.along_mps ||
-        !between(r.acceleration_mps2, 0., departure::peak) ||
+        ((r.flags & OT_LAUNCH_CAPTURE) ? !valid_capture(r)
+                                       : !between(r.acceleration_mps2, 0., departure::peak)) ||
         std::abs(r.jerk_mps3) > departure::jerk + 1.e-7 || !std::isfinite(r.jerk_mps3) ||
         !between(r.height_loss_m, -100., 100.) || !between(r.climb_mps, -30., 30.) ||
         !between(r.combined_fraction, -4., 5.) || !between(r.tilt_lag_rad, 0., F11_HALF_PI) ||
@@ -225,12 +258,26 @@ bool update_departure(const OtLaunchLimits& limits, const LaunchPoint& point,
     next.initialized = 1u;
     next.frame = point.frame;
     next.total_frames = point.total_frames;
-    if (!distance_available(point, next, out))
+
+    // Positive carry-over may need additional room before it can die
+    // away. A negative correction gets no credit against stopping demand.
+    // This conservative calculation is never used as a brake command.
+    const double hold = evidence.hold_acceleration_mps2;
+    auto stopping = next;
+    stopping.acceleration_mps2 = std::max(stopping.acceleration_mps2, hold);
+    if (!distance_available(point, stopping, out))
         return false;
     if (out.flags & hard_stop)
         out.flags |= OT_LAUNCH_ABORT;
 
-    if (!(out.flags & OT_LAUNCH_ABORT) && point.elapsed_frames == 1u) {
+    if (hold != 0. && !(out.flags & OT_LAUNCH_ABORT)) {
+        // The first route observation has zero route age, but is still
+        // one publication after the hold. A missing lane may rejoin
+        // using this same last publication, never multiple jerk steps.
+        out.flags |= OT_LAUNCH_CAPTURE | OT_LAUNCH_PAUSE;
+        out.acceleration_mps2 = release_hold(hold);
+        out.jerk_mps3 = (out.acceleration_mps2 - hold) / F11_DT;
+    } else if (!(out.flags & OT_LAUNCH_ABORT) && point.elapsed_frames == 1u) {
         const double cap = std::max(0., point.along_mps) + limits.max_lead_mps;
         if (cap < point.plan_speed_mps &&
             next.speed_mps +
@@ -253,7 +300,10 @@ bool update_departure(const OtLaunchLimits& limits, const LaunchPoint& point,
     next.finished = bool(out.flags & (OT_LAUNCH_ACQUIRED | OT_LAUNCH_ABORT));
     out.reference_mps = next.speed_mps;
     out.lead_mps = next.speed_mps - point.along_mps;
-    out.acceleration_mps2 = next.acceleration_mps2;
+    // An abort takes priority over position capture. Only feed the
+    // actual ramp to the tangent stop, never its signed hold correction.
+    if (!(out.flags & OT_LAUNCH_CAPTURE))
+        out.acceleration_mps2 = next.acceleration_mps2;
     out.stable_samples = next.stable_samples;
     out.stalled_samples = next.stalled_samples;
     out.slow_samples = next.slow_samples;

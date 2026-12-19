@@ -151,6 +151,193 @@ void release_edge()
     }
 }
 
+void pause_and_resume()
+{
+    OtApproachState state{};
+    OtApproachReport report{};
+    ApproachPoint p{
+        .along_mps = speed, .remaining_m = 1700., .plan_speed_mps = speed, .pause_braking = true};
+    assert(update_approach(policy, p, state, report));
+    assert(report.flags == OT_APPROACH_MONITORING && !state.active);
+    p.remaining_m = 1620.;
+    assert(update_approach(policy, p, state, report));
+    assert(state.active && !state.restricted && (report.flags & OT_APPROACH_PAUSED));
+    near(report.reference_speed_mps, speed);
+    near(report.braking_mps2, 0.);
+
+    // A compatible peer can request the same release. The local speed,
+    // braking and physical stopping demand are still the only inputs.
+    state = {.active = 1, .speed_mps = 20., .braking_mps2 = .8, .last_along_mps = 20.};
+    p = {.along_mps = 20.,
+         .remaining_m = 30.,
+         .plan_speed_mps = speed,
+         .elapsed_s = .005,
+         .pause_braking = true,
+         .pause_by_peer = true};
+    assert(update_approach(policy, p, state, report));
+    assert((report.flags & OT_APPROACH_PAUSED) && (report.flags & OT_APPROACH_PEER_PAUSE));
+    assert(!(report.flags & OT_APPROACH_MAX_BRAKE));
+    near(report.braking_mps2, .798);
+    near(report.jerk_mps3, -.4);
+    near(report.reference_speed_mps, 20. - .005 * .799);
+    assert(report.shortage_samples == 1u && !state.restricted);
+    const auto prior = state;
+    p.pause_braking = false;
+    assert(!update_approach(policy, p, state, report));
+    assert(state.speed_mps == prior.speed_mps && state.shortage_samples == 1u);
+    p.pause_by_peer = false;
+    assert(update_approach(policy, p, state, report));
+    assert(!(report.flags & (OT_APPROACH_PAUSED | OT_APPROACH_PEER_PAUSE)));
+    near(report.braking_mps2, .8);
+    near(report.jerk_mps3, .4);
+
+    // Only 2.5 ms are required to shed .001 m/s². The rest of the
+    // frame is coasting. A full-frame trapezoid would double the loss.
+    state = {.active = 1, .speed_mps = 10., .braking_mps2 = .001, .last_along_mps = 10.};
+    p = {.along_mps = 10.,
+         .remaining_m = 100.,
+         .plan_speed_mps = speed,
+         .elapsed_s = .005,
+         .pause_braking = true};
+    assert(update_approach(policy, p, state, report));
+    near(state.speed_mps, 10. - .00000125);
+    near(state.braking_mps2, 0.);
+    near(report.jerk_mps3, -.2);
+    const double coast = state.speed_mps;
+    assert(update_approach(policy, p, state, report));
+    assert(state.speed_mps == coast && report.jerk_mps3 == 0.);
+}
+
+void persistent_shortage()
+{
+    OtApproachState state{};
+    OtApproachReport report{};
+    ApproachPoint p{speed, 1600., speed, 0.};
+    assert(update_approach(policy, p, state, report));
+    near(report.motion_m, 1590.);
+    near(report.stopping_m, 1620.);
+    near(report.margin_m, -20.);
+    // The response reserve is partly spent. The speed profile itself
+    // still fits, so this is not an unreachable entry.
+    assert(report.flags & OT_APPROACH_RESERVE_USED);
+    assert(!(report.flags & OT_APPROACH_UNREACHABLE) && !state.restricted);
+    auto late = OtApproachState{};
+    p.remaining_m = 1589.;
+    assert(update_approach(policy, p, late, report));
+    assert(late.restricted && report.shortage_samples == 1u);
+    assert((report.flags & OT_APPROACH_RESTRICTED) && (report.flags & OT_APPROACH_UNREACHABLE));
+
+    // Fixed measurements isolate the evidence counter. A paused speed
+    // command must not conceal a persistent measured shortfall.
+    p.elapsed_s = .005;
+    p.pause_braking = true;
+    for (unsigned sample = 1; sample < approach_shortage_dwell; ++sample) {
+        assert(update_approach(policy, p, state, report));
+        assert((report.flags & OT_APPROACH_UNREACHABLE) &&
+               !(report.flags & OT_APPROACH_RESTRICTED));
+        assert(report.shortage_samples == sample && state.shortage_samples == sample);
+    }
+    auto gap = state, recovery = state;
+    p.elapsed_s = .010;
+    gap.braking_mps2 = gap.measured_braking_mps2 = .1;
+    assert(update_approach(policy, p, gap, report));
+    assert(report.measured_braking_mps2 == 0. && report.shortage_samples == 0u);
+    assert((report.flags & OT_APPROACH_UNREACHABLE) && !gap.restricted);
+    p.elapsed_s = .005;
+    assert(update_approach(policy, p, gap, report));
+    assert(report.shortage_samples == 1u && !gap.restricted);
+    p.remaining_m = 1600.;
+    assert(update_approach(policy, p, recovery, report));
+    assert(report.shortage_samples == 0u && !recovery.restricted);
+    assert((report.flags & OT_APPROACH_RESERVE_USED) && !(report.flags & OT_APPROACH_UNREACHABLE));
+    p.remaining_m = 1589.;
+    assert(update_approach(policy, p, state, report));
+    assert(report.shortage_samples == 20u && state.restricted);
+    assert(report.flags & OT_APPROACH_RESTRICTED);
+    assert(update_approach(policy, p, state, report));
+    assert(report.shortage_samples == 20u);
+    p.remaining_m = 1600.;
+    assert(update_approach(policy, p, state, report));
+    assert((report.flags & OT_APPROACH_RESTRICTED) && !(report.flags & OT_APPROACH_UNREACHABLE));
+    assert(!report.shortage_samples && state.restricted);
+}
+
+void captured_hover()
+{
+    OtApproachState state{.active = 1,
+                          .speed_mps = .000005,
+                          .braking_mps2 = .002,
+                          .last_along_mps = .8,
+                          .shortage_samples = 19};
+    OtApproachReport report{};
+    ApproachPoint p{.along_mps = .8,
+                    .remaining_m = -.1,
+                    .plan_speed_mps = speed,
+                    .elapsed_s = .005,
+                    .pause_braking = true};
+    assert(update_approach(policy, p, state, report));
+    assert(state.speed_mps == 0. && state.braking_mps2 == 0.);
+    assert(!(report.flags & (OT_APPROACH_UNREACHABLE | OT_APPROACH_PAUSED)));
+    assert(!state.restricted && !report.shortage_samples);
+    p.along_mps = 0.;
+    state.hold_acceleration_mps2 = -.1;
+    assert(update_approach(policy, p, state, report));
+    assert(!state.restricted && !report.shortage_samples && state.hold_acceleration_mps2 == -.1);
+    auto fast = state;
+    p.along_mps = 1.26;
+    assert(update_approach(policy, p, fast, report));
+    assert(fast.restricted && (report.flags & OT_APPROACH_UNREACHABLE));
+    p.along_mps = 0.;
+    p.remaining_m = -3.1;
+    assert(update_approach(policy, p, state, report));
+    assert(state.restricted && (report.flags & OT_APPROACH_OVERRUN));
+}
+
+void report_guards()
+{
+    OtApproachState state{
+        .active = 1, .speed_mps = speed, .last_along_mps = speed, .shortage_samples = 19};
+    OtApproachReport report{};
+    ApproachPoint p{.along_mps = speed,
+                    .remaining_m = 1589.,
+                    .plan_speed_mps = speed,
+                    .elapsed_s = .005,
+                    .pause_braking = true,
+                    .pause_by_peer = true};
+    assert(valid_approach_report(report));
+    report.shortage_samples = 1;
+    assert(!valid_approach_report(report));
+    assert(update_approach(policy, p, state, report));
+    assert(valid_approach_report(report));
+    for (unsigned flag : {OT_APPROACH_ACTIVE, OT_APPROACH_RESTRICTED, OT_APPROACH_UNREACHABLE,
+                          OT_APPROACH_PAUSED, OT_APPROACH_MAX_BRAKE}) {
+        auto bad = report;
+        bad.flags ^= flag;
+        assert(!valid_approach_report(bad));
+    }
+    auto bad = report;
+    bad.shortage_samples++;
+    assert(!valid_approach_report(bad));
+    bad = report;
+    bad.motion_m = bad.stopping_m + .1;
+    assert(!valid_approach_report(bad));
+    bad = report;
+    bad.motion_m = std::numeric_limits<double>::quiet_NaN();
+    assert(!valid_approach_report(bad));
+    bad = report;
+    bad.jerk_mps3 = .1;
+    assert(!valid_approach_report(bad));
+    bad = report;
+    bad.gate_m = bad.stopping_m - .1;
+    assert(!valid_approach_report(bad));
+    state.restricted = 0;
+    assert(!update_approach(policy, p, state, report));
+    state.restricted = 1;
+    state.shortage_samples++;
+    assert(!update_approach(policy, p, state, report));
+    assert(valid_approach_report(report));
+}
+
 void route_and_capture()
 {
     const auto path = route();
@@ -254,6 +441,10 @@ int main()
     analytical_stop();
     single_steps();
     release_edge();
+    pause_and_resume();
+    persistent_shortage();
+    captured_hover();
+    report_guards();
     route_and_capture();
     flight_controller();
 }

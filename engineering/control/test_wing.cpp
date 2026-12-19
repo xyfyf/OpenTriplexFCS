@@ -270,6 +270,7 @@ static void transition(void)
     assert(tick(&s, &x).mode == OT_RELOAD);
     /* Count only consecutive rotor-borne samples toward release. */
     x.request.intent = OT_VERTICAL;
+    x.rotor = {1, 1, 1., 1., 25000., .3};
     x.tilt_min = x.tilt_max = x.tilt_command = x.support = 0.;
     x.airspeed = x.track.ground_speed = x.track.vn = 0.;
     for (unsigned i = 0; i < 79; ++i)
@@ -279,6 +280,7 @@ static void transition(void)
     for (unsigned i = 1; i < 79; ++i)
         assert(tick(&s, &x).mode == OT_DECELERATE);
     assert(tick(&s, &x).mode == OT_ROTOR && !s.returning && !s.elapsed);
+    x.rotor = {};
     x.request.intent = OT_OUTBOUND;
     assert(tick(&s, &x).mode == OT_ACCELERATE);
 }
@@ -336,6 +338,7 @@ static void loss_and_timeout(void)
     y = tick(&s, &x);
     flags(y.flags, OT_TIMED_OUT | OT_RETURN_LATCH);
     x.request.intent = OT_VERTICAL;
+    x.rotor = {1, 1, 1., 1., 25000., .3};
     x.tilt_min = x.tilt_max = x.tilt_command = x.support = 0.;
     x.airspeed = x.track.ground_speed = x.track.vn = 0.;
     for (unsigned i = 0; i < 79; ++i)

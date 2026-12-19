@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "FlightComputer.hpp"
 #include "LocalProjection.hpp"
+#include "Reload.hpp"
+#include "GuidanceReview.hpp"
+#include <algorithm>
 #include <cmath>
 
 namespace opentriplex
@@ -155,7 +158,98 @@ ComputerReport FlightComputer::prepare(const MeasurementFrame& frame, unsigned e
     report.control = controls_[staging].update(estimates, candidate);
     if (report.accepted() && !stop_fits_chart(controls_[staging].pilot_, candidate.voting_mask))
         report.control.status = FrameStatus::RouteRejected;
+    if (report.accepted() && !verified_return(estimates, candidate))
+        report.control.status = FrameStatus::ControlRejected;
     return report;
+}
+
+bool FlightComputer::verified_return(const SensorFrame& frame,
+                                     const FlightOutput& out) const noexcept
+{
+    const auto lane = out.selected_lane;
+    if (lane >= lane_count || !(out.voting_mask & (1u << lane)))
+        return false;
+    const auto& old = controls_[committed_];
+    const auto& control = old.pilot_.lane[lane].control;
+    const auto& staged = controls_[1u - committed_].pilot_.lane[lane];
+    const auto& r = out.wing.reload;
+    const bool returning = out.mode == OT_RELOAD || out.mode == OT_DECELERATE;
+    const bool release = r.flags & OT_RELOAD_RELEASE;
+    if (!valid_reload_report(r) || staged.control.wing.mode != out.mode ||
+        bool(out.protection_flags & OT_WAIT_FOR_ROTORS) != returning ||
+        bool(out.protection_flags & OT_RETURN_LATCH) != returning ||
+        bool(out.protection_flags & OT_RELOAD_LIMITED) != (returning && reload_blocks_braking(r)) ||
+        bool(r.flags) != (returning || release))
+        return false;
+
+    const auto& sample = frame.lanes[lane];
+    if (!review_yaw(old.pilot_.yaw, staged.control.yaw, out) ||
+        !review_stop(old.pilot_.plan, staged.route, sample, out))
+        return false;
+    // The previous accepted input bank is independent of the director's
+    // sample counters. Verify both halves of a staggered release against it.
+    const auto& rotor = out.rotor;
+    if (rotor.carried_lanes) {
+        const unsigned pair = rotor.evidence_lanes & out.voting_mask;
+        if (!(pair & rotor.carried_lanes) || !(pair & rotor.fresh_stable_lanes) ||
+            (pair & ~rotor.stable_lanes) || (old.pilot_.quarantine & pair))
+            return false;
+        for (unsigned i = 0; i < lane_count; ++i) {
+            const unsigned bit = 1u << i;
+            if (!(pair & bit))
+                continue;
+            const auto& last = old.history_[i];
+            const auto elapsed = frame.lanes[i].readback_time_us - last.readback_us;
+            if (!last.valid || elapsed >= 0x80000000u ||
+                bool(rotor.carried_lanes & bit) != (elapsed == 0u) ||
+                bool(rotor.fresh_stable_lanes & bit) != (elapsed != 0u))
+                return false;
+        }
+    }
+    if (!r.flags)
+        return true;
+
+    const auto& history = old.history_[lane];
+    const bool repeated = history.valid && sample.readback_time_us == history.readback_us;
+    if (!old.confirms_reload(frame, out, repeated) || !(r.flags & OT_RELOAD_OBSERVED) ||
+        r.rotor_fraction != out.wing.measured_rotor_fraction ||
+        r.combined_fraction != out.wing.combined_support_fraction ||
+        bool(r.flags & OT_RELOAD_PEER) != bool(staged.control.wing.release_deferred) ||
+        ((r.flags & (OT_RELOAD_PAIRED | OT_RELOAD_PEER)) && !(out.realigned_mask & (1u << lane))))
+        return false;
+
+    const bool limited = std::abs(out.residual_thrust_n) > 150. ||
+                         std::abs(out.residual_torque_nm.forward) > 150. ||
+                         std::abs(out.residual_torque_nm.right) > 150. ||
+                         std::abs(out.residual_torque_nm.down) > 50.;
+    if (!limited && (r.flags & OT_RELOAD_COMMAND_LIMIT))
+        return false;
+    const bool qualifying = !limited && (r.flags & OT_RELOAD_HOVER_SAMPLE) &&
+                            out.route_phase == OT_HOLD && (out.mode == OT_DECELERATE || release) &&
+                            out.energy_weight == 0.;
+    const auto& last = control.wing;
+    const unsigned before =
+        last.started && last.frame + 1u == out.frame && last.returning ? last.vertical : 0u;
+    const unsigned samples = qualifying ? std::min(rotor_takeover_samples, before + !repeated) : 0u;
+    if (r.samples != samples || staged.control.wing.vertical != (release ? 0u : samples))
+        return false;
+    if (r.flags & OT_RELOAD_PAIRED) {
+        if (!last.release_deferred || last.frame + 1u != out.frame || !repeated)
+            return false;
+        // The complementary fresh observation must belong to the
+        // actual winning pair, with its own uninterrupted dwell.
+        for (unsigned i = 0; i < lane_count; ++i) {
+            const auto& peer = old.pilot_.lane[i].control.wing;
+            const auto& prior = old.history_[i];
+            if (i != lane && (out.voting_mask & (1u << i)) && prior.valid &&
+                frame.lanes[i].readback_time_us != prior.readback_us && peer.returning &&
+                peer.frame + 1u == out.frame && peer.vertical + 1u >= rotor_takeover_samples &&
+                controls_[1u - committed_].pilot_.lane[i].control.wing.mode == OT_ROTOR)
+                return true;
+        }
+        return false;
+    }
+    return !release || (out.mode == OT_ROTOR && samples == rotor_takeover_samples && !repeated);
 }
 
 void FlightComputer::commit(const FlightOutput& candidate) noexcept

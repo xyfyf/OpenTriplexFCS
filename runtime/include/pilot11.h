@@ -39,6 +39,7 @@ typedef struct {
     OtSelection selection;
     F11RotorReference rotor;
     F11ThrustLimits thrust_limits;
+    unsigned reused_feedback; /* mask of lanes with an unchanged actuator sample */
 } F11PilotInput;
 typedef struct {
     F11Law control;
@@ -53,12 +54,26 @@ typedef struct {
     double speed_mps, acceleration_mps2;
 } F11LaunchReference;
 typedef struct {
+    unsigned active;
+    double speed_mps, braking_mps2, hold_acceleration_mps2;
+} F11ApproachReference;
+typedef struct {
+    unsigned active, reshaped;
+    double speed_mps, acceleration_mps2, hold_acceleration_mps2;
+} F11TangentReference;
+typedef struct {
     OtPlan plan;
     F11PilotLane lane[3];
     F11Actuators previous;
     uint32_t next;
     unsigned active, quarantine, brake, consecutive_limited;
     F11LaunchReference launch;
+    /* Last issued along-track hover correction, separate from the
+     * forward-only speed profile. Common to the next three candidates. */
+    double hold_acceleration_mps2;
+    F11ApproachReference approach;
+    F11TangentReference tangent;
+    F11YawHistory yaw;
 } F11Pilot;
 typedef struct {
     uint32_t frame;

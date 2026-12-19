@@ -4,6 +4,7 @@
 #include "FinalApproach.hpp"
 #include "WindDirector.hpp"
 #include "Departure.hpp"
+#include "Reload.hpp"
 #include "CorridorProtection.hpp"
 #include <algorithm>
 #include <cmath>
@@ -44,13 +45,23 @@ bool valid_vertical_guidance(const FlightOutput& output) noexcept
     const auto& r = output.rotor;
     const unsigned evidence = r.evidence_lanes & output.voting_mask;
     if (r.phase > RotorPhase::EscapeHover ||
-        (r.tracking_lanes | r.range_lanes | r.stable_lanes | r.evidence_lanes | r.clearance_lanes) >
-            7u ||
-        (r.stable_lanes & ~r.tracking_lanes) || (r.range_lanes & ~r.tracking_lanes) ||
+        (r.tracking_lanes | r.range_lanes | r.stable_lanes | r.evidence_lanes | r.clearance_lanes |
+         r.fresh_stable_lanes | r.carried_lanes) > 7u ||
+        (r.fresh_stable_lanes & ~r.stable_lanes) || (r.stable_lanes & ~r.tracking_lanes) ||
+        (r.range_lanes & ~r.tracking_lanes) ||
         (r.evidence_lanes && (!evidence || !(evidence & (evidence - 1u)))) ||
         (r.clearance_lanes && (!r.evidence_lanes || (r.evidence_lanes & ~r.clearance_lanes) ||
                                (r.clearance_lanes & ~r.range_lanes))))
         return false;
+    if (r.carried_lanes) {
+        const unsigned held = r.carried_lanes;
+        if ((held & (held - 1u)) || (held & r.fresh_stable_lanes) || !(held & evidence) ||
+            !(evidence & r.fresh_stable_lanes) || (r.evidence_lanes & ~r.stable_lanes) ||
+            (r.evidence_lanes & ~(held | r.fresh_stable_lanes)) ||
+            (r.phase != RotorPhase::Climbing && r.phase != RotorPhase::OnRoute &&
+             r.phase != RotorPhase::Descending && r.phase != RotorPhase::FinalHover))
+            return false;
+    }
     if (r.phase == RotorPhase::Disabled || r.phase == RotorPhase::DivertedHold ||
         r.phase == RotorPhase::OnRoute)
         return r.clearance_lanes == 0u;
@@ -182,8 +193,8 @@ bool FlightExecutive::valid_proposal() const noexcept
             return false;
     }
     const auto& profile = out.vertical_path;
-    if (!valid_vertical_guidance(out) || !valid_vertical_path_report(profile) ||
-        !in_range(out.target_acceleration_mps2, -3., 3.) ||
+    if (!computer_.verified_return(estimates_, out) || !valid_vertical_guidance(out) ||
+        !valid_vertical_path_report(profile) || !in_range(out.target_acceleration_mps2, -3., 3.) ||
         !in_range(out.target_climb_accel_mps2, -.5, .5) ||
         (profile.flags &&
          (!profile.within_limits() || out.route_phase != OT_ENROUTE ||
@@ -209,12 +220,14 @@ bool FlightExecutive::valid_proposal() const noexcept
             (aborting ? (!out.diverted || !out.returning || out.route_phase < OT_BRAKE)
                       : out.route_phase != expected) ||
             out.target_ground_speed_mps != out.launch.reference_mps ||
+            (!aborting && out.target_acceleration_mps2 != out.launch.acceleration_mps2) ||
             out.wing.combined_support_fraction != out.launch.combined_fraction ||
             out.launch.climb_mps !=
                 -estimates_.lanes[out.selected_lane].navigation.velocity_mps.down)
             return false;
     }
     if (!valid_approach_report(out.approach) ||
+        ((out.tangent.flags & OT_TANGENT_RESTRICTED) && out.rotor.clearance_lanes) ||
         (out.diverted &&
          (out.approach.flags || out.route_phase < OT_BRAKE || out.rotor.clearance_lanes)))
         return false;
@@ -251,7 +264,9 @@ bool FlightExecutive::valid_proposal() const noexcept
           out.wind.bearing_rad != out.target_course_rad || out.selected_axes ||
           out.rejoining_axes)))
         return false;
-    const double step = (out.mode == OT_RELOAD ? .30 : .34) * F11_DT;
+    const bool returning = out.mode == OT_RELOAD || out.mode == OT_DECELERATE ||
+                           (performance.reload.flags & OT_RELOAD_RELEASE);
+    const double step = (returning ? maximum_return_tilt_rate : .34) * F11_DT;
     const double ceiling = std::max(performance.tilt_ceiling_rad, previous_.tilt_radians[0] - step);
     if (!performance.within_limits() || performance.forecast_axial_mps > air.axial_speed_mps ||
         bool(performance.flow.history.active) != (air.axial_speed_mps >= 25.) ||
@@ -274,6 +289,9 @@ bool FlightExecutive::valid_proposal() const noexcept
         out.target_true_airspeed_mps < performance.min_true_airspeed_mps ||
         (out.bank_weight > 0. &&
          std::abs(performance.lateral_mps2) > performance.lateral_limit_mps2) ||
+        (returning && (performance.tilt_ceiling_rad > previous_.tilt_radians[0] ||
+                       out.command.tilt_radians[0] > previous_.tilt_radians[0] ||
+                       out.command.tilt_radians[0] < previous_.tilt_radians[0] - step - 1.e-12)) ||
         out.command.tilt_radians[0] > ceiling + 1.e-12)
         return false;
     return out.command.follows(previous_, out.mode);

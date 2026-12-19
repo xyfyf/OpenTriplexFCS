@@ -56,9 +56,11 @@ const char *rotor_phase_name(RotorPhase phase) noexcept
     return index < std::size(names) ? names[index] : "unknown";
 }
 
-bool RotorDirector::start(const RotorProcedure& procedure, const OtPlan& plan) noexcept
+bool RotorDirector::start(const RotorProcedure& procedure, const OtPlan& plan,
+                          const Aircraft& aircraft) noexcept
 {
-    if (!plan.count || plan.count > OT_MAX_LEGS)
+    if (!plan.count || plan.count > OT_MAX_LEGS ||
+        !(aircraft.mass_kg >= 1600. && aircraft.mass_kg <= 3000.))
         return false;
     const auto& first = plan.leg[0];
     const auto& last = plan.leg[plan.count - 1u];
@@ -81,6 +83,7 @@ bool RotorDirector::start(const RotorProcedure& procedure, const OtPlan& plan) n
     }
     *this = {};
     procedure_ = procedure;
+    mass_kg_ = aircraft.mass_kg;
     final_leg_ = plan.count - 1u;
     origin_ = {first.start_n, first.start_e, first.initial_h};
     destination_ = {last.end_n, last.end_e, last.final_h};
@@ -130,18 +133,29 @@ void RotorDirector::departure(const SensorFrame& frame, RotorAction action,
             // Require a new command edge after the measured dwell. A
             // departure button held throughout the climb cannot launch.
             const auto since = frame.rotor.issued_frame - ready_frame_;
-            if (!release_held_ && since && since < 0x80000000u) {
+            const unsigned release =
+                since && since < 0x80000000u ? release_pair(frame, action, report) : 0u;
+            if (!pair(report.fresh_stable_lanes) && !release)
+                flag(report, RotorReason::Readback);
+            if (release) {
                 phase_ = RotorPhase::OnRoute;
-                report.evidence_lanes = report.stable_lanes;
-            } else
+                report.evidence_lanes = release;
+            } else if (!report.has(RotorReason::AwaitingPeer))
                 flag(report, RotorReason::RenewDeparture);
         }
     } else if (action == RotorAction::Climb && !at_height && pair(report.tracking_lanes) &&
                (phase_ == RotorPhase::Climbing || stable)) {
-        report.evidence_lanes =
-            phase_ == RotorPhase::Climbing ? report.tracking_lanes : report.stable_lanes;
-        phase_ = RotorPhase::Climbing;
-        move_to(origin_.height, climb_limit);
+        report.evidence_lanes = phase_ == RotorPhase::Climbing
+                                    ? report.tracking_lanes
+                                    : release_pair(frame, action, report);
+        if (report.evidence_lanes) {
+            phase_ = RotorPhase::Climbing;
+            move_to(origin_.height, climb_limit);
+        } else {
+            flag(report, RotorReason::Readback);
+            phase_ = RotorPhase::DepartureHold;
+            arrest();
+        }
     } else {
         if (action == RotorAction::Depart)
             flag(report, RotorReason::RenewDeparture);
@@ -186,16 +200,22 @@ void RotorDirector::arrival(const SensorFrame& frame, RotorAction action,
             phase_ = RotorPhase::EscapeHover;
         return;
     }
-    if (action == RotorAction::Descend && ranging && (phase_ == RotorPhase::Descending || stable)) {
-        report.evidence_lanes = phase_ == RotorPhase::Descending
-                                    ? report.range_lanes
-                                    : report.range_lanes & report.stable_lanes;
+    // Both fresh observations must belong to lanes with valid ranging,
+    // including both frames when the two feedback buses alternate.
+    const unsigned release = action == RotorAction::Descend && phase_ != RotorPhase::Descending
+                                 ? release_pair(frame, action, report)
+                                 : 0u;
+    if (action == RotorAction::Descend && ranging &&
+        (phase_ == RotorPhase::Descending || pair(release))) {
+        report.evidence_lanes = phase_ == RotorPhase::Descending ? report.range_lanes : release;
         approach_started_ = true;
         phase_ = RotorPhase::Descending;
         move_to(goal, descent_limit);
     } else {
         if (action == RotorAction::Descend && !stable)
             flag(report, RotorReason::WaitingForStability);
+        else if (action == RotorAction::Descend && !pair(release))
+            flag(report, RotorReason::Readback);
         phase_ = RotorPhase::ArrivalHold;
         arrest();
     }
@@ -215,6 +235,8 @@ bool RotorDirector::prepare(const SensorFrame& frame, unsigned eligible,
         return false;
     numbered_ = true;
     last_frame_ = frame.number;
+    if (!pending_.committed || pending_.frame + 1u != frame.number)
+        pending_ = {};
     reference = {};
     report = {.phase = phase_};
     if (phase_ == RotorPhase::Disabled || phase_ == RotorPhase::DivertedHold)
@@ -228,7 +250,7 @@ bool RotorDirector::prepare(const SensorFrame& frame, unsigned eligible,
     }
 
     const bool before_launch = at_departure(phase_);
-    qualify(frame, eligible, !before_launch, report);
+    report.fresh_stable_lanes = qualify(frame, eligible, !before_launch, report);
     const double previous_climb = climb_;
     if (before_launch)
         departure(frame, action, report);
@@ -252,6 +274,12 @@ bool RotorDirector::prepare(const SensorFrame& frame, unsigned eligible,
 
 void RotorDirector::observe(const F11PilotOutput& accepted) noexcept
 {
+    if (pending_.fresh && pending_.frame == accepted.frame && pair(accepted.votes)) {
+        pending_.eligible &= accepted.votes;
+        pending_.fresh &= pending_.eligible;
+        pending_.committed = pending_.fresh && pair(pending_.eligible);
+    } else
+        pending_ = {};
     for (unsigned i = 0; i < lane_count; ++i)
         if (!(accepted.votes & (1u << i)))
             evidence_[i].count = 0;
@@ -260,7 +288,8 @@ void RotorDirector::observe(const F11PilotOutput& accepted) noexcept
     const auto& target = accepted.target;
     // A disturbed stop must never be silently promoted to an authorized
     // arrival just because its final hover is close to the destination.
-    if (target.diverted || (target.approach.flags & OT_APPROACH_RESTRICTED)) {
+    if (target.diverted || (target.approach.flags & OT_APPROACH_RESTRICTED) ||
+        (target.tangent.flags & OT_TANGENT_RESTRICTED)) {
         diverted_ = true;
         if (phase_ == RotorPhase::ArrivalHold || phase_ == RotorPhase::Descending ||
             phase_ == RotorPhase::FinalHover)
