@@ -32,7 +32,8 @@ double planned_roll_rate(const OtWingInput& x, const OtWingCommand& y)
     if (x.request.turn.half_width_m == 0. || track.along <= 0. || y.lateral_blend == 0. ||
         y.lateral_limit == 0. ||
         (y.flags & (OT_BANK_LIMIT | OT_WIND_LIMIT | OT_OUTSIDE_PATH | OT_HIGH_ALPHA |
-                    OT_RETURN_LATCH | OT_LIFT_FORECAST | OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL)))
+                    OT_RETURN_LATCH | OT_LIFT_FORECAST | OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL |
+                    OT_FLOW_CAUTION | OT_FLOW_LIMIT)))
         return 0.;
 
     const double speed = x.track.ground_speed;
@@ -74,7 +75,8 @@ void predict_lift(const OtWing& s, const OtWingInput& x, OtWingCommand& y)
     load.forecast_axial_mps = axial;
     load.forecast_reserve = axial * axial * pressure_factor * bank_cos / g;
     load.available_mps2 = axial * axial * pressure_factor / lift_margin;
-    load.climb_limit_mps2 = clamp(load.available_mps2 * bank_cos - g, 0., 2.);
+    load.climb_limit_mps2 =
+        clamp(load.available_mps2 * bank_cos - g, 0., 2.) * y.flow.climb_fraction;
     load.requested_turn_mps2 = scheduled_normal_acceleration(x, y.track);
 
     // Crossing the protected boundary while still above it blocks
@@ -129,7 +131,7 @@ void reserve_turn_authority(const OtWingInput& x, OtWingCommand& y)
     load.vertical_mps2 = g + fmax(0., y.vertical_accel);
     const double square =
         (load.available_mps2 - load.vertical_mps2) * (load.available_mps2 + load.vertical_mps2);
-    y.lateral_limit = fmin(x.track.lateral_budget, sqrt(fmax(0., square)));
+    y.lateral_limit = fmin(x.track.lateral_budget, sqrt(fmax(0., square))) * y.flow.bank_fraction;
     if (y.lateral_blend > 0. && fabs(y.track.lateral) > y.lateral_limit) {
         y.track.lateral = copysign(y.lateral_limit, y.track.lateral);
         y.track.yaw_rate = coordinated_yaw_rate(x.track, y.track.lateral);

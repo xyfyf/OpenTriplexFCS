@@ -38,7 +38,9 @@ enum OtWingFlag {
     OT_CLIMB_LIMIT = 131072u,
     OT_ALLOCATION_LIMIT = 262144u,
     OT_ROTOR_SHORTFALL = 524288u,
-    OT_TILT_SUPPORT_LIMIT = 1048576u
+    OT_TILT_SUPPORT_LIMIT = 1048576u,
+    OT_FLOW_CAUTION = 2097152u,
+    OT_FLOW_LIMIT = 4194304u
 };
 enum OtPathKind { OT_TANGENT, OT_LINE, OT_ORBIT };
 
@@ -92,11 +94,26 @@ typedef struct {
     OtRotorSupport rotor;
 } OtWingInput;
 
+/* Local flow estimate from navigation and wind. These are research
+ * limits in radians, not calibrated stall or sideslip vane readings. */
+enum OtFlowLimit { OT_FLOW_UPPER_ALPHA = 1u, OT_FLOW_LOWER_ALPHA = 2u, OT_FLOW_BETA = 4u };
+typedef struct {
+    unsigned active, held, clear_samples;
+    double alpha_rad, beta_rad, alpha_rate_rad_s, beta_rate_rad_s;
+} OtFlowHistory;
+typedef struct {
+    OtFlowHistory history;
+    unsigned limiting;
+    double min_alpha_rad, max_alpha_rad, max_abs_beta_rad;
+    double bank_fraction, climb_fraction, pitch_floor_rad, pitch_ceiling_rad;
+} OtFlowProtection;
+
 typedef struct {
     uint32_t frame;
     unsigned started, mode, stable, elapsed, poor, vertical, returning, timed_out;
     unsigned protection, recovery;
     double blend, lateral_blend, heading_blend, power_i, balance_i, tas, accel, yaw_offset;
+    OtFlowHistory flow;
 } OtWing;
 /* Predicted reserve is a short trend extrapolation, not a guarantee.
  * Forces are normalized by mass. Positive climb acceleration is up. */
@@ -117,6 +134,7 @@ typedef struct {
     OtWingLoad load;
     OtRotorSupport rotor;
     double roll_rate_ff;
+    OtFlowProtection flow;
 } OtWingCommand;
 
 typedef struct {

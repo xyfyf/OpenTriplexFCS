@@ -27,6 +27,7 @@ set(flight_sources
     engineering/control/RotorDirector.cpp
     engineering/control/RotorEvidence.cpp
     engineering/control/conversion.cpp
+    engineering/control/FlowProtection.cpp
     engineering/control/WingLoad.cpp
     engineering/control/RotorSupport.cpp
     engineering/control/energy.cpp

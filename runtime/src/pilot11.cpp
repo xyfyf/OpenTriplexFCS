@@ -234,9 +234,10 @@ static bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned la
     const auto& wing = next.control.wing;
     const auto& target = candidate.target;
     const bool last = target.leg + 1u == pilot.plan.count && pilot.plan.loiter_radius == 0.;
-    const bool ready = wing.mode == OT_WING && !wing.returning && !wing.protection && !wing.poor &&
-                       wing.blend >= .90 && wing.lateral_blend >= .90 &&
-                       wing.heading_blend >= .90 && measurement.wing_fraction >= .80;
+    const bool ready = wing.mode == OT_WING && !wing.returning && !wing.protection &&
+                       !wing.flow.held && !wing.poor && wing.blend >= .90 &&
+                       wing.lateral_blend >= .90 && wing.heading_blend >= .90 &&
+                       measurement.wing_fraction >= .80;
     const OtModeInput data{
         .selection = input.selection,
         .ground = {measurement.nav.p[0], measurement.nav.p[1], measurement.nav.v[0],

@@ -44,6 +44,10 @@ constexpr double speed_margin = 1.06;
 constexpr double height_slope_peak = 1.875, height_accel_bound = 5.774;
 constexpr double planned_turn_limit = 1.25; // leave part of 1.4 m/s^2 for capture
 
+bool valid_flow(const OtFlowHistory& history);
+bool valid_flow_report(const OtFlowProtection& report);
+bool flow_consistent(const OtWingCommand& command);
+void protect_flow(OtWing& state, const OtWingInput& input, OtWingCommand& command, bool fresh);
 void measure_airspeed(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh);
 void predict_lift(const OtWing& s, const OtWingInput& x, OtWingCommand& y);
 void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y);

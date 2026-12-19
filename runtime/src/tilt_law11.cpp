@@ -298,6 +298,10 @@ PitchSolution trim_pitch(const F11Law& state, const F11Sense& sample, const F11T
 #if defined(OT_RATE_PID) && OT_RATE_PID
     if (action.wing.blend > 0.)
         pitch = fmin(pitch, action.wing.pitch_upper);
+    // Near an incidence limit the first increment of wing authority
+    // may already have been withheld. Protect shared trim in that case too.
+    if (action.wing.flow.history.active)
+        pitch = bound(pitch, action.wing.flow.pitch_floor_rad, action.wing.flow.pitch_ceiling_rad);
 #endif
     return {pitch, weight, fixed_tilt};
 }

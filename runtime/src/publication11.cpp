@@ -41,7 +41,8 @@ void f11_reacquire(F11Law *s, unsigned intent, uint32_t frame)
 bool f11_same_authority(const F11Action *a, const F11Action *b, bool reentry)
 {
     const OtWingCommand *x = &a->wing, *y = &b->wing;
-    if ((x->flags ^ y->flags) & (OT_NO_AUTHORITY | OT_RETURN_LATCH))
+    if ((x->flags ^ y->flags) & (OT_NO_AUTHORITY | OT_RETURN_LATCH) ||
+        x->flow.history.held != y->flow.history.held || x->flow.limiting != y->flow.limiting)
         return false;
     /* Adjacent schedulers can cross an evidence threshold on different
      * frames. Active lanes still have to match in physical command space.
@@ -99,10 +100,12 @@ static bool credible_guidance(const OtWingCommand& wing)
     const auto& track = wing.track;
     const double pi = 2. * F11_HALF_PI;
     const unsigned track_flags = OT_BANK_LIMIT | OT_WIND_LIMIT | OT_OUTSIDE_PATH;
-    if ((track.flags & ~track_flags) || (track.flags & ~wing.flags) ||
+    if (!::wing::flow_consistent(wing) || (track.flags & ~track_flags) ||
+        (track.flags & ~wing.flags) ||
         (wing.flags &
          ~static_cast<unsigned>(65535u | OT_LIFT_FORECAST | OT_CLIMB_LIMIT | OT_ALLOCATION_LIMIT |
-                                OT_ROTOR_SHORTFALL | OT_TILT_SUPPORT_LIMIT)))
+                                OT_ROTOR_SHORTFALL | OT_TILT_SUPPORT_LIMIT | OT_FLOW_CAUTION |
+                                OT_FLOW_LIMIT)))
         return false;
     // Recheck load sharing without the scheduler's pressure calculation.
     // Positive vertical acceleration cannot be counted twice as bank margin.
@@ -137,6 +140,25 @@ static bool credible_guidance(const OtWingCommand& wing)
            isfinite(wing.power_measured);
 }
 
+// Recover the angles from this lane's original velocity and wind. A
+// plausible flow report from another lane or epoch is insufficient.
+static bool matches_flow(const F11Sense& sample, const OtWingCommand& wing)
+{
+    const auto& flow = wing.flow;
+    if (wing.mode == OT_FALLBACK || sample.speed < 25.)
+        return !flow.history.active;
+    double relative[3], air[3];
+    for (unsigned i = 0; i < 3; ++i)
+        relative[i] = sample.nav.v[i] - sample.wind[i];
+    rotate11(sample.nav.q, relative, true, air);
+    const double alpha = rm11_atan2(air[2], fmax(1., air[0]));
+    const double beta = rm11_atan2(air[1], fmax(1., rm11_hypot(air[0], air[2])));
+    return flow.history.active && flow.history.alpha_rad == alpha &&
+           flow.history.beta_rad == beta && wing.lateral_limit <= 1.4 * flow.bank_fraction &&
+           (!flow.limiting || wing.roll_rate_ff == 0.) &&
+           wing.pitch_upper <= flow.pitch_ceiling_rad;
+}
+
 static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
                                const F11Action& action)
 {
@@ -153,7 +175,8 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
             !valid(sample.nav.v[i], -100., 100.) || !valid(sample.wind[i], -30., 30.))
             return false;
     const auto& wing = action.wing;
-    if (!credible_guidance(wing) || !::wing::valid_preview(flight.request))
+    if (!credible_guidance(wing) || !matches_flow(sample, wing) ||
+        !::wing::valid_preview(flight.request))
         return false;
     const auto& turn = flight.request.turn;
     const double reference = turn.half_width_m > 0. ? turn.curvature_per_m : wing.track.curvature;
@@ -218,6 +241,9 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
     const double rate = y->wing.mode == OT_RELOAD ? .30 : .34;
     const double step = rate * F11_DT;
     if (y->wing.tilt_rate != rate)
+        return false;
+    if (y->wing.flow.history.held && y->wing.mode != OT_DECELERATE && y->wing.mode != OT_ROTOR &&
+        y->wing.tilt_ceiling > last->tilt[0])
         return false;
     if (y->slew_mask != f11_slew_mask(m, flight, a))
         return false;

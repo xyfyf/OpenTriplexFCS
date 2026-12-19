@@ -374,8 +374,30 @@ static void publication_guards(void)
     assert(a.yaw_ref == .64 && (a.wing.flags & OT_WIND_LIMIT));
 }
 
+static void flow_vote()
+{
+    // Nearly identical attitudes can straddle an active flow boundary.
+    // Preserve the two matching protection decisions even when the small
+    // position, attitude and command differences fit the ordinary ballot.
+    for (unsigned alerted = 1; alerted <= 2; ++alerted) {
+        start(OT_FROM_CRUISE, 5u);
+        for (unsigned lane = 0; lane < 3; ++lane) {
+            const double angle = lane < alerted ? .21801 : .21799;
+            auto& sample = in.lane[lane];
+            sample.nav.q[0] = cos(angle * .5);
+            sample.nav.q[2] = sin(angle * .5);
+            sample.speed = 60. * cos(angle);
+        }
+        accept();
+        assert(out.computed == 7u && out.votes == (alerted == 1 ? 6u : 3u));
+        assert(out.quarantine == (7u ^ out.votes));
+        assert(bool(out.action.wing.flags & OT_FLOW_LIMIT) == (alerted == 2));
+    }
+}
+
 int main(void)
 {
+    flow_vote();
     quarantine();
     bad_inputs();
     wing_and_return();

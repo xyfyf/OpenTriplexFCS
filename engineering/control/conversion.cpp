@@ -18,7 +18,7 @@ bool state_ok(const OtWing& s)
            ok(s.blend, 0., 1.) && ok(s.lateral_blend, 0., s.blend) &&
            ok(s.heading_blend, 0., s.blend) && bounded(s.power_i, 30.) &&
            bounded(s.balance_i, .75) && ok(s.tas, 0., 180.) && bounded(s.accel, 8.) &&
-           bounded(s.yaw_offset, .50);
+           bounded(s.yaw_offset, .50) && valid_flow(s.flow);
 }
 bool sample_ok(const OtWingInput& x)
 {
@@ -86,14 +86,15 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
         y.flags |= OT_HIGH_ALPHA;
     if (lag)
         y.flags |= OT_TILT_LAG;
+    const bool flow_limited = (y.flags & OT_FLOW_LIMIT) != 0u;
     const bool unloaded =
         x.support >= .80 && x.support <= 1.22 && y.reserve >= acquisition_margin &&
         x.tilt_min >= 1.46 && !lag && fabs(x.beta) < .18 && !incidence && fabs(x.climb) < 3. &&
-        x.track.ground_speed >= 30. &&
+        x.track.ground_speed >= 30. && !flow_limited &&
         !(y.flags & (OT_WIND_LIMIT | OT_OUTSIDE_PATH | OT_FRAME_GAP | OT_LIFT_FORECAST |
                      OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL));
     const bool weak = x.support < .65 || y.reserve < 1.04 || x.tilt_min < 1.30 ||
-                      fabs(x.beta) > .24 || incidence || spread ||
+                      fabs(x.beta) > .24 || incidence || spread || y.flow.limiting ||
                       (y.flags & (OT_WIND_LIMIT | OT_OUTSIDE_PATH | OT_LIFT_FORECAST |
                                   OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL)) != 0u;
     const bool vertical = x.tilt_max < .05 && hypot(x.track.vn, x.track.ve) < 5.;
@@ -136,7 +137,9 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
             s.stable = unloaded ? increment(s.stable, acquisition) : 0u;
             // Do not wait for the full outbound timeout if vertical
             // support is persistently inadequate during load transfer.
-            s.poor = (y.flags & OT_ROTOR_SHORTFALL) ? increment(s.poor, dropout) : 0u;
+            const bool poor_flow = y.flow.limiting && x.tilt_min > .50 && x.support > .28;
+            s.poor =
+                ((y.flags & OT_ROTOR_SHORTFALL) || poor_flow) ? increment(s.poor, dropout) : 0u;
             if (s.poor == dropout) {
                 s.mode = OT_RELOAD;
                 s.returning = 1;
@@ -165,7 +168,8 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     // A modelled lift shortfall blocks any increase. A signed allocation
     // residual blocks full acquisition but retains bounded transfer control
     // so a command in the corrective direction can unwind the integrators.
-    if ((y.flags & (OT_LIFT_FORECAST | OT_ROTOR_SHORTFALL)) || (hold_transfer && s.mode == OT_WING))
+    if (flow_limited || (y.flags & (OT_LIFT_FORECAST | OT_ROTOR_SHORTFALL)) ||
+        (hold_transfer && s.mode == OT_WING))
         goal = fmin(goal, s.blend);
     s.blend = clamp(s.blend + clamp(goal - s.blend, -1.25 * dt, .75 * dt), 0., 1.);
     y.mode = s.mode;
@@ -176,7 +180,8 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
         // Do not continue increasing tilt against a lagged station.
         // Initial acceleration is possible at zero indicated airspeed.
         y.tilt_ceiling = .55 + (half_pi - .55) * ramp(y.reserve, .28, 1.04);
-        if (lag || s.returning || ((incidence || hold_transfer) && x.tilt_min > .50))
+        if (lag || s.returning || flow_limited ||
+            ((incidence || hold_transfer) && x.tilt_min > .50))
             y.tilt_ceiling = fmin(y.tilt_ceiling, x.tilt_command);
         if (s.returning)
             y.tilt_ceiling = fmin(y.tilt_ceiling, 1.20);
@@ -225,6 +230,7 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
         y.flags |= OT_FRAME_GAP;
     }
     measure_airspeed(s, x, y, !s.started || gap);
+    protect_flow(s, x, y, !s.started || gap);
     schedule(s, x, y);
     energy(s, x, y, !s.started || gap);
     if (s.mode == OT_RELOAD) {
@@ -237,9 +243,9 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
     coordinate(s, x, y);
     s.started = 1;
     s.frame = x.request.frame;
-    if (!state_ok(s) || !load_consistent(y) || !bounded(y.thrust_accel, 3.) ||
-        !bounded(y.vertical_accel, 2.) || !bounded(y.rate_ff, .12) ||
-        !ok(y.tilt_ceiling, 0., half_pi))
+    if (!state_ok(s) || !load_consistent(y) || !flow_consistent(y) ||
+        !bounded(y.thrust_accel, 3.) || !bounded(y.vertical_accel, 2.) ||
+        !bounded(y.rate_ff, .12) || !ok(y.tilt_ceiling, 0., half_pi))
         return false;
     *state = s;
     *out = y;

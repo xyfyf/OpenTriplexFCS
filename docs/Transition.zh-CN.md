@@ -8,6 +8,7 @@
 | 风和速度是否允许按计划转弯？ | [CruiseReview.cpp](../engineering/control/CruiseReview.cpp) | `restricted_legs`、`min_ground_mps`、`max_ground_mps` |
 | 为什么拒绝选速或选航向？ | [FixedWingModes.cpp](../engineering/control/FixedWingModes.cpp) | `selected_axes`、`rejoining_axes`、`selection_flags` |
 | 短舱还能不能继续前倾？ | [RotorSupport.cpp](../engineering/control/RotorSupport.cpp) | `combined_support_fraction`、`tilt_ceiling_rad` |
+| 迎角或侧滑角是否正在接近边界？ | [FlowProtection.cpp](../engineering/control/FlowProtection.cpp) | `flow.limiting`、`flow.history.held`、`flow.bank_fraction` |
 | 固定翼为何还没有完全接管？ | [conversion.cpp](../engineering/control/conversion.cpp) | `mode`、`protection_flags`、`energy_weight` |
 | 爬升后还剩多少升力用来转弯？ | [WingLoad.cpp](../engineering/control/WingLoad.cpp) | `forecast_lift_ratio`、`climb_limit_mps2`、`lateral_limit_mps2` |
 | 转弯为什么会改变推进需求？ | [energy.cpp](../engineering/control/energy.cpp) | `airspeed_feedforward_mps2`、`energy_rate_request_w_kg` |
@@ -42,6 +43,20 @@ const CruiseReview review = review_cruise(aircraft, route, air);
 3. **判断承载不足。** 若上述推力上界下不存在能维持平飞的共同倾角，或总承载低于重量的 90% 且实际爬升率比指令低超过 0.5 米/秒，则置位 `OT_ROTOR_SHORTFALL`。前转加速或交接期间暂停继续前倾，连续 20 帧后请求返转。已进入固定翼的状态还有其他即时和持续退出条件。`reload` 期间指令不得继续前倾。
 4. **查看空速趋势。** 假设迎角与侧滑角暂时不变，按滤波后的负空速变化率向前推算 0.75 秒。正变化率不会提前增加可用升力。当前余量仍满足 1.08、预测值会跌破时置位 `OT_LIFT_FORECAST`。丢帧会重置导数。这种外推不能预测阵风。
 5. **分配升力。** 预测最大机翼升力除以质量，再除以 1.08，得到 `A`，单位为米/秒²。在实测坡度角 `φ` 下，向上加速度上限是 `clamp(A cos φ − g, 0, 2)`。先预留 `Z = g + max(0, a_up)`，剩余横向加速度受 `sqrt(max(0, A² − Z²))` 和制导上限共同约束。下降不能额外增加转弯余量。限幅后重新计算协调转弯偏航率。可对照[解析检查](../engineering/control/test_wing_load.cpp)。
+
+## 为什么角度还没超限，倾转就暂停了
+
+[FlowProtection.cpp](../engineering/control/FlowProtection.cpp) 用地速减去风速，转换到机体系后估计迎角 `α` 和侧滑角 `β`。轴向空速达到 25 米/秒时开始使用。每路先把输入变化率限制在 ±0.50 弧度/秒，再经过时间常数 75 毫秒的一阶滤波。对每个危险方向，取当前角度与 0.25 秒外推值中较不利的一端。丢帧会清空导数历史和恢复计数。
+
+| 角度，单位为弧度 | 开始收缩余量 | 暂停前转 | 恢复区间 |
+|---|---:|---:|---:|
+| 最大 `α` | 0.185 | ≥ 0.218 | ≤ 0.175 |
+| 最小 `α` | −0.090 | ≤ −0.120 | ≥ −0.080 |
+| `β` 绝对值上界 | 0.145 | ≥ 0.220 | ≤ 0.130 |
+
+例如 `α = 0.210` 弧度，滤波后的增加速度为 0.04 弧度/秒，预测上界就是 `0.220` 弧度。看 `output.wing.flow.limiting` 可知本帧触发了哪个方向，`history.held` 记录仍在锁存的方向。预警区内用 `bank_fraction` 缩减上面的横向余量，高迎角还会用 `climb_fraction` 缩减正爬升余量。高、低迎角分别压低俯仰上限、抬高俯仰下限，仍遵守俯仰变化率限制。旋翼承担的部分不计入机翼升力预算。
+
+锁存后，直到三个量连续 50 帧都回到恢复区间，才允许恢复前转和增加机翼控制权。固定翼飞行中，本帧越限会计入连续 20 帧的返转判断。前转期间还要求最小倾角超过 0.50 弧度、实测机翼承载超过 28%。空速低于 25 米/秒时重置气流角估计，另有低速和升力检查。[固定读数测试](../engineering/control/test_flow_protection.cpp)与[三路表决](../engineering/control/test_pilot.cpp)覆盖上述逻辑。风或姿态发生共同偏差时，三路可能同时判断错误。这些门限没有经过失速试验验证。
 
 ## 固定翼怎样进弯和出弯
 

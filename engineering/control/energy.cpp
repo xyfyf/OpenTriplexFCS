@@ -11,14 +11,16 @@ namespace
 constexpr double speed_max = max_tas_target + 1.;
 void protect(OtWing& s, const OtWingInput& x, OtWingCommand& y)
 {
-    if (s.blend <= 0. || s.mode == OT_FALLBACK) {
+    // An active flow limit can block the first transfer increment.
+    // Still check for conflicting overspeed and incidence protection.
+    if ((s.blend <= 0. && !(s.mode == OT_TRANSFER && y.flow.limiting)) || s.mode == OT_FALLBACK) {
         s.recovery = s.protection = 0;
         return;
     }
     unsigned alarms = 0;
     if (y.reserve < 1.065)
         alarms |= OT_LOW_SPEED;
-    if (x.alpha > .218)
+    if (x.alpha > .218 || (y.flow.limiting & OT_FLOW_UPPER_ALPHA))
         alarms |= OT_HIGH_ALPHA;
     if (y.tas > speed_max)
         alarms |= OT_OVERSPEED;
@@ -112,7 +114,9 @@ void energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh)
         // common pitch slew limit still applies during this protection.
         y.pitch_upper = clamp(x.pitch + .195 - x.alpha, -.10, .21);
     }
-    if (y.vertical_accel != az || fabs(x.pitch_deficit) > 150. || slow)
+    y.pitch_upper = fmin(y.pitch_upper, y.flow.pitch_ceiling_rad);
+    if (y.vertical_accel != az || fabs(x.pitch_deficit) > 150. || slow ||
+        y.flow.pitch_floor_rad > -.18 || y.flow.pitch_ceiling_rad < .21)
         y.flags |= OT_PITCH_LIMIT;
     if (s.blend <= 0.) {
         s.power_i = s.balance_i = 0.;

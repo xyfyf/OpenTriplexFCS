@@ -78,6 +78,7 @@ struct WingDiagnostics {
     double energy_error_j_kg{}, energy_rate_request_w_kg{};
     double measured_rotor_fraction{}, combined_support_fraction{}, tilt_ceiling_rad{};
     bool level_support_possible{};
+    OtFlowProtection flow{};
 
     // Scalar sanity and internal ordering only. The executive also
     // compares the selected report against the sample and last command.

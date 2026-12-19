@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "FlightController.hpp"
+#include "wing_internal.h"
 #include <cmath>
 
 namespace opentriplex
@@ -150,6 +151,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
                 .combined_support_fraction = transfer.rotor.combined_fraction,
                 .tilt_ceiling_rad = transfer.tilt_ceiling,
                 .level_support_possible = transfer.rotor.can_support != 0,
+                .flow = transfer.flow,
             },
     };
 }
@@ -191,7 +193,9 @@ bool Actuators::follows(const Actuators& previous, unsigned mode) const noexcept
 
 bool WingDiagnostics::within_limits() const noexcept
 {
-    return in_range(lift_ratio, 0., 10.) && in_range(forecast_lift_ratio, 0., lift_ratio) &&
+    return wing::valid_flow_report(flow) && lateral_limit_mps2 <= 5. * flow.bank_fraction &&
+           climb_limit_mps2 <= 2. * flow.climb_fraction && in_range(lift_ratio, 0., 10.) &&
+           in_range(forecast_lift_ratio, 0., lift_ratio) &&
            in_range(forecast_axial_mps, 0., 100.) && in_range(available_lift_mps2, 0., 80.) &&
            in_range(climb_limit_mps2, 0., 2.) && in_range(lateral_limit_mps2, 0., 5.) &&
            in_range(min_true_airspeed_mps, 0., 76.) &&

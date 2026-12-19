@@ -8,6 +8,7 @@
 | Does a planned turn fit the wind and speed limits? | [CruiseReview.cpp](../engineering/control/CruiseReview.cpp) | `restricted_legs`, `min_ground_mps`, `max_ground_mps` |
 | Why was a pilot selection refused? | [FixedWingModes.cpp](../engineering/control/FixedWingModes.cpp) | `selected_axes`, `rejoining_axes`, `selection_flags` |
 | Can the nacelles tilt farther forward? | [RotorSupport.cpp](../engineering/control/RotorSupport.cpp) | `combined_support_fraction`, `tilt_ceiling_rad` |
+| Will the estimated flow angles remain inside the local envelope? | [FlowProtection.cpp](../engineering/control/FlowProtection.cpp) | `flow.limiting`, `flow.history.held`, `flow.bank_fraction` |
 | Why is wing acquisition paused? | [conversion.cpp](../engineering/control/conversion.cpp) | `mode`, `protection_flags`, `energy_weight` |
 | How much lift is left for a turn? | [WingLoad.cpp](../engineering/control/WingLoad.cpp) | `forecast_lift_ratio`, `climb_limit_mps2`, `lateral_limit_mps2` |
 | How does a turn change propulsion demand? | [energy.cpp](../engineering/control/energy.cpp) | `airspeed_feedforward_mps2`, `energy_rate_request_w_kg` |
@@ -42,6 +43,20 @@ For each arc, the code checks both endpoints and the interior extrema of along-w
 3. **Watch for a shortfall.** `OT_ROTOR_SHORTFALL` indicates that no common angle at this bound provides level support, or combined support is below 90% of weight while climb falls more than 0.5 m/s below its command. During outbound acceleration or transfer it holds forward tilt. Twenty consecutive such samples request reload. Established wing flight has additional immediate and persistent exit conditions. In `reload` the command cannot move farther forward.
 4. **Check the airspeed trend.** A filtered negative airspeed slope is projected 0.75 s ahead, with incidence and sideslip held constant. A positive trend earns no lift credit. `OT_LIFT_FORECAST` identifies a predicted crossing below 1.08 when current reserve still meets that limit. A frame gap resets the derivative. The extrapolation cannot predict a gust.
 5. **Share the lift.** Divide forecast maximum wing lift by mass and by 1.08 to obtain `A` in m/s². At the measured bank angle `φ`, the positive climb-acceleration limit is `clamp(A cos φ − g, 0, 2)`. Reserve `Z = g + max(0, a_up)`. The remaining lateral acceleration is bounded by `sqrt(max(0, A² − Z²))` and the guidance limit. A descent does not create extra turning credit. Recompute coordinated yaw rate after limiting the turn. See the [analytic checks](../engineering/control/test_wing_load.cpp).
+
+## Why a transfer can pause before the current angle reaches its limit
+
+[FlowProtection.cpp](../engineering/control/FlowProtection.cpp) reads angle of attack `α` and sideslip `β` from the velocity relative to wind, expressed in body axes. The estimate becomes active at an axial airspeed of 25 m/s. Each lane limits the input slope to ±0.50 rad/s and applies a first-order filter with a 75 ms time constant. It compares the current angles with a 0.25 s extrapolation and uses the worse endpoint in each direction. A frame gap drops derivative history and recovery credit.
+
+| Quantity in radians | Start reducing authority | Stop forward transfer | Recovery region |
+|---|---:|---:|---:|
+| Maximum `α` | 0.185 | ≥ 0.218 | ≤ 0.175 |
+| Minimum `α` | −0.090 | ≤ −0.120 | ≥ −0.080 |
+| Maximum absolute `β` | 0.145 | ≥ 0.220 | ≤ 0.130 |
+
+At `α = 0.210` rad with a filtered increase of 0.04 rad/s, the upper estimate is `0.220` rad. Read `output.wing.flow.limiting` for current excursions and `history.held` for the latch. In the caution region, `bank_fraction` scales the lateral budget above. High incidence also scales positive climb authority by `climb_fraction`. High and low angles move the pitch ceiling and floor in opposite directions. The pitch slew limit still applies. The rotor portion of control does not use the wing lift budget.
+
+A held limit pauses further forward tilt and wing acquisition until all three quantities stay in their recovery regions for 50 consecutive frames. A current excursion contributes to the 20-frame return counter in wing flight, and during outbound transfer above 0.50 rad minimum tilt and 28% measured wing support. Below 25 m/s the flow estimator resets and separate low-speed and lift checks apply. The [fixed samples](../engineering/control/test_flow_protection.cpp) and [three-lane vote](../engineering/control/test_pilot.cpp) exercise the logic. A common wind or attitude bias can still mislead every lane. These angles have no validated stall margin.
 
 ## Entering and leaving a fixed-wing turn
 
