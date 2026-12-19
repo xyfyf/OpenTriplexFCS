@@ -70,7 +70,7 @@ cmake --build "$b" --parallel 4
 
 | 子系统 | 从哪里读起 |
 |---|---|
-| 感知与导航 | [五类设备驱动](engineering/sensors/drivers)通过模拟总线读取惯导、气压、空速、磁场和卫星导航数据。[24 维误差状态滤波器](engineering/navigation/eskf.cpp)融合导航观测，并利用合成斜距和差压估计地形与水平风。 |
+| 感知与导航 | [七类设备驱动](engineering/sensors/drivers)覆盖惯性、静压、空速管、磁场、卫星导航、温湿度和测距。[24 维误差状态滤波器](engineering/navigation/eskf.cpp)估计运动、地形和水平风。[大气数据检查](engineering/control/AirDataMonitor.cpp)在控制计算前比对三路完整观测。 |
 | 余度管理 | [三通道任务循环](runtime/src/mission11.cpp)每 5 毫秒更新一次，比较候选指令、隔离异常并检查重入条件。[独立的悬停试验](runtime/README.md)还提供双备份研究路径。 |
 | 控制与飞机模型 | [姿态控制](runtime/src/tilt_law11.cpp)、[角速度 PID](engineering/control/rate.cpp)和[控制分配](runtime/src/tilt_alloc11.cpp)计算推力、倾转角与舵偏指令。[六自由度模型](runtime/src/tilt_plant11.cpp)计算下一时刻的运动，反馈给传感器。 |
 | 计算机与实时软件 | [计算机架构](docs/references/Architecture.zh-CN.md)讨论电源、时钟、通信和监控独立性。[VxWorks 653 与 INTEGRITY-178 接入](runtime/avionics/README.zh-CN.md)用两套主机替身测试分区接口，尚未运行商业内核。 |

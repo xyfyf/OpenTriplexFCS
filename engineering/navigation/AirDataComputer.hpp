@@ -33,6 +33,7 @@ enum class PitotStatus {
     InvalidCalibration,
     InvalidProbe,
     WaitingForStatic,
+    WaitingForTemperature,
     StaleStatic,
     InvalidStatic,
     StaleTemperature,

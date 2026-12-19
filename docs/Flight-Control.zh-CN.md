@@ -111,6 +111,30 @@ IMU 中断超过 10 ms 后，被隔离通道需独立重新对准。航线中断
 以空速管采样时刻为准，静压和外界静温的年龄上限分别为 75 ms 和 475 ms，为压差在下游保留 25 ms 留出时间。[解析检查](../engineering/navigation/test_air_computer.cpp)覆盖已知马赫数和计时器回绕。模型假设探头对准来流且未堵塞，尚未修正湿度、安装误差或旋翼下洗。
 
 
+### 可选温湿度与测距探头
+
+各通道在初始化前独立配置，两个选项默认都关闭。[寄存器用例](../engineering/navigation/test_acquisition.cpp)将解码结果传给实际估计器。一次采集调用成功时仍可能有单项缺测，需分别查看设备状态和可选样本。
+
+```cpp
+SensorConfiguration config{};
+cal_identity(&config.calibration);
+config.sht3x_address = 0x44;
+config.lidar_lite_v3 = true;
+SensorAcquisition suite{};
+Measurements data{};
+AcquisitionStatus status{};
+if (suite.initialize(bus, config) == S_OK) {
+    const bool acquired = suite.poll_from_probes(now_us, data, status);
+    // Continue polling this same suite at each acquisition epoch.
+}
+```
+
+- [SHT3x-DIS](../engineering/sensors/drivers/Sht3x.cpp)使用 `0x44` 或 `0x45`，每 100 毫秒发送一次 `0x2400`，至少等 16 毫秒后在后续周期读取六字节。两个数据字均须通过 CRC-8。校验失败后撤销温度缓存。干空气密度计算只用温度，安装温升和气流恢复温度误差需另行评估。见 [Sensirion 数据手册](https://sensirion.com/media/documents/213E6A3B/63A5A569/Datasheet_SHT3x_DIS.pdf)第 4.3、4.12–4.13 节。
+- [LIDAR-Lite v3](../engineering/sensors/drivers/LidarLiteV3.cpp)使用 `0x62`，写寄存器指针后必须先发 STOP，再发起读取。总线管理器应保证两次事务间不被其他访问打断。驱动使用各自成功触发的时刻给测量加时间戳，限制延迟为 25 毫秒，检查健康位、处理错误、无有效回波、次级回波和信号饱和。后两项采用项目自定的保守排除条件。0.15–40 米仅为输入量程。见 [Garmin 手册](https://static.garmin.com/pumac/LIDAR_Lite_v3_Operation_Manual_and_Technical_Specifications.pdf)第 4、6–9 页。
+
+[总线检查](../engineering/navigation/test_environment.cpp)使用固定字节。现有 Sense 图纸没有增加这两个接口。实际接入需另行设计总线、供电、电平转换与隔离。同步回调应自带超时，尚未测量端到端时序。
+
+
 ## 一帧指令什么时候能发出去
 
 先看[带发布监督的完整示例](../engineering/control/client/executive.cpp)，输入是[一帧固定读数](../engineering/control/client/ExampleInputs.hpp)，无需机体模型。顺着 [FlightExecutive.cpp](../engineering/navigation/FlightExecutive.cpp) 的 `prepare` 和 `publish` 两个函数读。直接调用 `FlightComputer::update` 或 `FlightController::update` 会绕过这层监督。

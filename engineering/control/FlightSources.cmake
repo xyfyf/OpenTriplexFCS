@@ -36,6 +36,8 @@ set(computer_sources
     engineering/sensors/drivers/icm42688p.cpp
     engineering/sensors/drivers/lis3mdl.cpp
     engineering/sensors/drivers/ms4525do.cpp
+    engineering/sensors/drivers/LidarLiteV3.cpp
+    engineering/sensors/drivers/Sht3x.cpp
     engineering/sensors/drivers/ubx_nav.cpp
     engineering/sensors/frontend/calibration.cpp
     engineering/navigation/SensorAcquisition.cpp

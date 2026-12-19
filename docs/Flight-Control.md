@@ -111,6 +111,30 @@ The sensor path projects bias-corrected IMU specific force onto local up and com
 At the pitot timestamp, static pressure and temperature may be up to 75 ms and 475 ms old. This leaves 25 ms for retaining pressure observations. [Analytic checks](../engineering/navigation/test_air_computer.cpp) cover a known Mach number and timestamp wrap. The model assumes aligned, unobstructed probes and does not correct for moisture, installation effects or rotor wash.
 
 
+### Optional temperature and range probes
+
+Set the options before initializing each acquisition context. Both are off by default. The [register fixture](../engineering/navigation/test_acquisition.cpp) passes the decoded observations to the actual estimator. An acquisition call can succeed with individual measurements unavailable. Inspect the device status and optional sample separately.
+
+```cpp
+SensorConfiguration config{};
+cal_identity(&config.calibration);
+config.sht3x_address = 0x44;
+config.lidar_lite_v3 = true;
+SensorAcquisition suite{};
+Measurements data{};
+AcquisitionStatus status{};
+if (suite.initialize(bus, config) == S_OK) {
+    const bool acquired = suite.poll_from_probes(now_us, data, status);
+    // Continue polling this same suite at each acquisition epoch.
+}
+```
+
+- [SHT3x-DIS](../engineering/sensors/drivers/Sht3x.cpp) at `0x44` or `0x45` issues `0x2400` every 100 ms. Read six bytes after at least 16 ms. Both words must pass CRC-8. A failed check withdraws the cached temperature. Only temperature enters the dry-air density calculation. Installation heating and airflow recovery require separate characterization. See the [Sensirion data sheet](https://sensirion.com/media/documents/213E6A3B/63A5A569/Datasheet_SHT3x_DIS.pdf), sections 4.3 and 4.12–4.13.
+- [LIDAR-Lite v3](../engineering/sensors/drivers/LidarLiteV3.cpp) at `0x62` requires a STOP between pointer write and read. The bus owner must serialize the two transfers. The driver stamps each sample at its own successful trigger, limits latency to 25 ms and screens health, process errors, missing echoes, secondary returns and clipping. The last two are conservative project exclusions. Range bounds of 0.15–40 m are input limits only. See the [Garmin manual](https://static.garmin.com/pumac/LIDAR_Lite_v3_Operation_Manual_and_Technical_Specifications.pdf), pages 4 and 6–9.
+
+The [bus tests](../engineering/navigation/test_environment.cpp) use fixed bytes. No new connector is fitted to the existing Sense drawing. Provide a suitable bus, power supply, voltage translation and isolation outside that drawing. The callbacks are synchronous and must have their own timeouts. No end-to-end timing measurement has been made.
+
+
 ## How a frame reaches the output
 
 The [supervised example](../engineering/control/client/executive.cpp) runs one frame from [fixed input values](../engineering/control/client/ExampleInputs.hpp). It needs no vehicle model. Read [FlightExecutive.cpp](../engineering/navigation/FlightExecutive.cpp) from `prepare` to `publish`. `FlightComputer::update` and `FlightController::update` are direct research interfaces. They bypass the supervisor.

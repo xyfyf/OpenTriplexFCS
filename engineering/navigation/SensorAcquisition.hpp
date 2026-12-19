@@ -3,16 +3,12 @@
 // No background threads. The caller serializes all events for this lane.
 #pragma once
 #include "AirDataComputer.hpp"
+#include "EnvironmentSensors.hpp"
 #include <cstdint>
 #include <optional>
 
 namespace opentriplex
 {
-
-struct SlantRange {
-    std::uint32_t time_us{};
-    double metres{};
-};
 
 // Only newly acquired measurements belong in a batch. Empty optional
 // fields do not fabricate a sample or reset a sensor's age.
@@ -30,6 +26,8 @@ struct SensorConfiguration {
     std::uint8_t barometer_address{0x76};
     std::uint8_t magnetometer_address{0x1e};
     ProbeCalibration probe{};
+    std::uint8_t sht3x_address{}; // 0 disables the optional device
+    bool lidar_lite_v3{};
 };
 
 struct AcquisitionStatus {
@@ -39,6 +37,9 @@ struct AcquisitionStatus {
     SResult conversion_start{S_WAIT};
     unsigned missed_gnss{};
     PitotSolution air{};
+    Conversion<AmbientReading> environment{};
+    Conversion<SlantRange> ranging{};
+    std::uint8_t lidar_status{};
 };
 
 class SensorAcquisition final
@@ -57,17 +58,27 @@ class SensorAcquisition final
                                              const OutsideAirTemperature& ambient,
                                              Measurements& output,
                                              AcquisitionStatus& status) noexcept;
+    [[nodiscard]] bool poll_from_probes(std::uint32_t now_us, Measurements& output,
+                                        AcquisitionStatus& status) noexcept;
     [[nodiscard]] bool ready() const noexcept { return initialized_; }
     void reset() noexcept;
 
   private:
-    [[nodiscard]] bool acquire(std::uint32_t now_us, double supplied_density,
-                               const OutsideAirTemperature *ambient, Measurements& output,
+    struct AirSource {
+        std::optional<double> density{};
+        std::optional<OutsideAirTemperature> ambient{};
+    };
+    [[nodiscard]] bool acquire(std::uint32_t now_us, AirSource source, Measurements& output,
                                AcquisitionStatus& status) noexcept;
+    void sample_environment(std::uint32_t now_us, Measurements& fresh,
+                            AcquisitionStatus& check) noexcept;
     SensorBus bus_{};
     SensorConfiguration config_{};
     Bmp barometer_{};
     std::optional<Pressure> static_pressure_{};
+    std::optional<OutsideAirTemperature> temperature_{};
+    Sht3x environment_{};
+    LidarLiteV3 laser_{};
     Ubx receiver_{};
     SResult gnss_status_{S_WAIT};
     unsigned missed_gnss_{};

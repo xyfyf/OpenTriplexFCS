@@ -70,7 +70,7 @@ The nominal mission lasts 138 seconds. Compare `pitot_mps`, `tilt_deg` and `vote
 
 | Subsystem | Where to start |
 |---|---|
-| Sensing and navigation | [Five device drivers](engineering/sensors/drivers) read inertial, pressure, airspeed, magnetic and GNSS data over simulated interfaces. The [24-state error covariance filter](engineering/navigation/eskf.cpp) estimates motion and uses synthetic range and differential pressure to estimate terrain and horizontal wind. |
+| Sensing and navigation | [Seven device drivers](engineering/sensors/drivers) cover inertial, static pressure, pitot, magnetic, GNSS, temperature/humidity and range measurements. The [24-state error filter](engineering/navigation/eskf.cpp) estimates motion, terrain and horizontal wind. [Air-data checks](engineering/control/AirDataMonitor.cpp) compare complete observations before control. |
 | Redundancy management | Every 5 ms the [triplex mission loop](runtime/src/mission11.cpp) compares candidate commands, isolates disagreements and checks conditions for re-entry. A [separate hover experiment](runtime/README.md) adds two backup lanes. |
 | Control and aircraft dynamics | The [attitude loop](runtime/src/tilt_law11.cpp), [rate PID](engineering/control/rate.cpp) and [allocator](runtime/src/tilt_alloc11.cpp) command thrust, tilt and surface deflections. A [six-degree-of-freedom model](runtime/src/tilt_plant11.cpp) advances the aircraft and feeds the next sensor cycle. |
 | Computers and real-time software | The [computer architecture](docs/references/Architecture.md) examines power, clock, network and monitor independence. [VxWorks 653 and INTEGRITY-178 integration studies](runtime/avionics/README.md) test partition interfaces with host doubles. Neither commercial kernel has run. |

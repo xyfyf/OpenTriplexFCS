@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Fixed device-register fixtures exercise the actual sensor drivers.
 #include "device_model.h"
+#include "test_environment_bus.hpp"
 #include "test_fixtures.hpp"
 
 using namespace fixtures;
@@ -11,12 +12,15 @@ namespace
 // the BMP280 also asserts im_update, invalidating cached trim data.
 struct ResettableDevices : Devices {
     decltype(SensorBus::i2c) transfer{};
+    EnvironmentRegisters extras{};
     bool reloading{};
 
     static bool i2c(void *ctx, uint8_t address, const uint8_t *tx, size_t writes, uint8_t *rx,
                     size_t reads)
     {
         auto& d = *static_cast<ResettableDevices *>(static_cast<Devices *>(ctx));
+        if (address == 0x62 || address == 0x44 || address == 0x45)
+            return d.extras.transfer(address, tx, writes, rx, reads);
         if (!d.transfer(ctx, address, tx, writes, rx, reads))
             return false;
         if (d.reloading && address == 0x76 && writes == 1 && tx[0] == 0xf3 && reads == 1)
@@ -189,6 +193,63 @@ void from_registers_to_commands()
     }
 }
 
+void optional_probes()
+{
+    RegisterFixture f;
+    f.config.sht3x_address = 0x46;
+    assert(f.acquisition.initialize(f.bus, f.config) == S_CONFIG);
+    f.config.sht3x_address = 0x44;
+    f.config.lidar_lite_v3 = true;
+    assert(f.acquisition.initialize(f.bus, f.config) == S_OK);
+
+    NavigationLane estimator;
+    auto origin = alignment();
+    origin.reference.p0 = static_cast<float>(100653.26 / (1. - 12. / 8434.5));
+    assert(estimator.align(origin));
+    LaneSample output{};
+    for (unsigned k = 1; k <= 5; ++k) {
+        const auto now = k * step;
+        f.latch();
+        if (k == 1u)
+            assert(f.gnss(5, now) == S_OK);
+        assert(f.acquisition.poll_from_probes(now, f.data, f.status));
+        if (k == 1u) {
+            assert(f.status.environment.trigger == S_OK && f.status.ranging.trigger == S_OK);
+            assert(!f.data.range);
+        } else {
+            assert(f.data.range && f.data.range->time_us == now - step &&
+                   f.data.range->metres == 12.);
+        }
+        LaneObservations sample{.sensors = f.data,
+                                .feedback = {.qualified = true,
+                                             .time_us = now,
+                                             .measured = hover(),
+                                             .external_wind_mps = NorthEastDown{}}};
+        const auto report = estimator.update(k, now, sample, output);
+        if (k < 5u) {
+            assert(!f.data.pitot && f.status.air.status == PitotStatus::WaitingForTemperature);
+            assert(report.health != NavigationHealth::Ready);
+        } else {
+            assert(f.status.environment.sample && f.status.environment.sample->time_us == step);
+            assert(f.data.pitot && f.status.air.status == PitotStatus::Corrected);
+            assert(report.health == NavigationHealth::Ready && output.navigation.clearance);
+            assert(output.navigation.clearance->time_us == now - step);
+            assert(std::abs(output.navigation.clearance->vertical_m - 12.) < .001);
+            assert(std::abs(output.air.density_kg_m3 - 1.217) < .002);
+        }
+    }
+    // A new bad CRC withdraws cached temperature without suppressing
+    // unrelated data. The pressure path never supplies a default density.
+    f.devices.extras.words[2] ^= 1u;
+    f.latch();
+    assert(f.acquisition.poll_from_probes(105000u, f.data, f.status));
+    assert(f.status.environment.trigger == S_OK);
+    f.latch();
+    assert(f.acquisition.poll_from_probes(125000u, f.data, f.status));
+    assert(f.status.environment.reading == S_CHECKSUM && f.data.imu && !f.data.pitot);
+    assert(f.status.air.status == PitotStatus::WaitingForTemperature);
+}
+
 void barometer_reset()
 {
     RegisterFixture f;
@@ -267,4 +328,5 @@ int main()
     magnetic_configuration();
     pending_gnss();
     from_registers_to_commands();
+    optional_probes();
 }

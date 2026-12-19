@@ -28,6 +28,8 @@ SResult SensorAcquisition::initialize(const SensorBus& bus,
 {
     if (initialized_ || !bus.spi || !bus.i2c || !bus.sleep_us || !cal_valid(&config.calibration) ||
         !config.probe.valid() ||
+        (config.sht3x_address != 0 && config.sht3x_address != 0x44 &&
+         config.sht3x_address != 0x45) ||
         (config.barometer_address != 0x76 && config.barometer_address != 0x77) ||
         (config.magnetometer_address != 0x1c && config.magnetometer_address != 0x1e))
         return S_CONFIG;
@@ -73,7 +75,7 @@ SResult SensorAcquisition::receive_gnss(std::uint8_t byte, std::uint32_t receive
 bool SensorAcquisition::poll(std::uint32_t now, double density, Measurements& output,
                              AcquisitionStatus& status) noexcept
 {
-    return acquire(now, density, nullptr, output, status);
+    return acquire(now, {.density = density}, output, status);
 }
 
 bool SensorAcquisition::poll_with_temperature(std::uint32_t now,
@@ -81,11 +83,37 @@ bool SensorAcquisition::poll_with_temperature(std::uint32_t now,
                                               Measurements& output,
                                               AcquisitionStatus& status) noexcept
 {
-    return acquire(now, 0., &ambient, output, status);
+    return acquire(now, {.ambient = ambient}, output, status);
 }
 
-bool SensorAcquisition::acquire(std::uint32_t now, double density,
-                                const OutsideAirTemperature *ambient, Measurements& output,
+bool SensorAcquisition::poll_from_probes(std::uint32_t now, Measurements& output,
+                                         AcquisitionStatus& status) noexcept
+{
+    return config_.sht3x_address != 0 && acquire(now, {}, output, status);
+}
+
+void SensorAcquisition::sample_environment(std::uint32_t now, Measurements& fresh,
+                                           AcquisitionStatus& check) noexcept
+{
+    if (config_.lidar_lite_v3) {
+        check.ranging = laser_.poll(bus_, now);
+        check.lidar_status = laser_.last_status();
+        fresh.range = check.ranging.sample;
+    }
+    if (config_.sht3x_address) {
+        check.environment = environment_.poll(bus_, config_.sht3x_address, now);
+        const auto& data = check.environment;
+        if (data.sample)
+            temperature_ = OutsideAirTemperature{data.sample->time_us, data.sample->celsius};
+        else if (data.reading != S_WAIT || data.trigger == S_IO)
+            temperature_.reset();
+        if (temperature_ && now - temperature_->time_us > AirDataComputer::temperature_lifetime_us -
+                                                              FlightController::max_air_age_us)
+            temperature_.reset();
+    }
+}
+
+bool SensorAcquisition::acquire(std::uint32_t now, AirSource source, Measurements& output,
                                 AcquisitionStatus& status) noexcept
 {
     if (!ready() || (started_ && (now == last_us_ || now - last_us_ >= half_range)))
@@ -132,20 +160,29 @@ bool SensorAcquisition::acquire(std::uint32_t now, double density,
     if (check.barometer == S_CONFIG || check.conversion_start == S_CONFIG)
         static_pressure_.reset();
 
+    sample_environment(now, fresh, check);
+    if (!source.ambient && !source.density)
+        source.ambient = temperature_;
+
     Pressure differential{};
     check.pitot = dp_read(&bus_, now, &differential);
     if (check.pitot == S_OK) {
-        if (!ambient)
-            check.air = AirDataComputer::from_density(differential, density, config_.probe);
+        if (source.density)
+            check.air = AirDataComputer::from_density(differential, *source.density, config_.probe);
+        else if (!source.ambient)
+            check.air.status = PitotStatus::WaitingForTemperature;
         else if (static_pressure_)
-            check.air = AirDataComputer::from_static(differential, *static_pressure_, *ambient,
-                                                     config_.probe);
+            check.air = AirDataComputer::from_static(differential, *static_pressure_,
+                                                     *source.ambient, config_.probe);
         else
             check.air.status = PitotStatus::WaitingForStatic;
         if (check.air.accepted())
             fresh.pitot = check.air.reading;
         else
-            check.pitot = check.air.status == PitotStatus::WaitingForStatic ? S_WAIT : S_BAD;
+            check.pitot = check.air.status == PitotStatus::WaitingForStatic ||
+                                  check.air.status == PitotStatus::WaitingForTemperature
+                              ? S_WAIT
+                              : S_BAD;
     }
     // Retire stale sources even if the probe bus itself is unavailable.
     if (static_pressure_ && now - static_pressure_->us > AirDataComputer::static_lifetime_us -
