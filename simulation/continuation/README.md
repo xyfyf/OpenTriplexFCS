@@ -4,14 +4,14 @@
 
 **Holding the last command after a low-altitude station loss leads to a roll excursion in this model.** In `loss0`, the mission returns `FLIGHT / NO_EXIT` at frame 1003. The first observed roll limit occurs 0.520 s later. The last valid sample is at 1.215 s. The next step exceeds the usable integration domain, leaving any subsequent ground crossing unknown.
 
-The offline experiment copies the airframe and actuator states retained by [B12](../../hardware/sil/bench12.c) and [M11](../../runtime/src/mission11.c). The original mission remains terminal. Its commit count, receipts and historical evidence are unchanged. Each branch uses only the last committed command and elapsed steps to set requests. Plant truth supports integration and analysis. No onboard access to fault truth or global knowledge of a missing vote is assumed.
+The offline experiment copies the airframe and actuator states retained by [B12](../../hardware/sil/bench12.cpp) and [M11](../../runtime/src/mission11.cpp). The original mission remains terminal. Its commit count, receipts and historical evidence are unchanged. Each branch uses only the last committed command and elapsed steps to set requests. Plant truth supports integration and analysis. No onboard access to fault truth or global knowledge of a missing vote is assumed.
 
 ## Reproduction and CI
 
 Run from the repository root. Keep builds and results outside the checkout. On Windows, the Zig option in the root guide is available. Append `.exe` to the executable name.
 
 ```sh
-cmake -S . -B ../ot-motion -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-motion -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-motion --target triplex_motion test_motion12
 ctest --test-dir ../ot-motion -R motion --output-on-failure
 ../ot-motion/triplex_motion
@@ -29,7 +29,7 @@ The default CSV has nine summary rows. Use `--trace CASE POLICY` for the initial
 | `zero` | Request zero from the first uncommitted interval | Keep the last committed values |
 | `delay` | Hold for 20 steps (100 ms), then request zero | Keep the last committed values |
 
-The common change across all six thrust requests is an experimental choice. Actual thrust follows the actuator lag, failures and supply limits of the [F11 plant](../../runtime/src/tilt_plant11.c). The [bench scenarios](../../hardware/sil/cases12.c) apply station 0 loss continuously from frame 1000 in `loss0`. At frame 200, receiver 4 alone lacks a pair in `gap`, and all ten receivers lack pairs in `blackout`. Both return `NO_PAIR / DELIVERY`. The network injections last one frame. There are no subsequent votes or recovery transactions in this experiment. The two communication scenarios produce identical motion because each branch imposes the same response across all endpoints. Real endpoint coordination remains unverified.
+The common change across all six thrust requests is an experimental choice. Actual thrust follows the actuator lag, failures and supply limits of the [F11 plant](../../runtime/src/tilt_plant11.cpp). The [bench scenarios](../../hardware/sil/cases12.cpp) apply station 0 loss continuously from frame 1000 in `loss0`. At frame 200, receiver 4 alone lacks a pair in `gap`, and all ten receivers lack pairs in `blackout`. Both return `NO_PAIR / DELIVERY`. The network injections last one frame. There are no subsequent votes or recovery transactions in this experiment. The two communication scenarios produce identical motion because each branch imposes the same response across all endpoints. Real endpoint coordination remains unverified.
 
 ## Default results
 
@@ -57,4 +57,4 @@ Link `ot_motion` and include [motion12.h](motion12.h). Call `c12_init(&r, &bench
 
 ## Verification scope
 
-The [C tests](test_motion12.c) compare position, velocity and crossing interpolation to a closed-form vertical fall with quadratic drag. A constant 8700 N·m yaw moment and 8700 kg·m² inertia provide independent yaw angle and rate checks. Exponential decay checks thrust lag. The tests also cover mixed commands, jams, equality at boundaries, invalid inputs, numeric failure and preservation of the original B12 state. When CMake finds Python 3.10 or later, CTest also runs [check.py](check.py) to reconstruct events and compare all nine summaries with the traces. Run it separately with `python -B simulation/continuation/check.py ../ot-motion/triplex_motion`. These checks cover the synthetic model and reporting only.
+The [C++ tests](test_motion12.cpp) compare position, velocity and crossing interpolation to a closed-form vertical fall with quadratic drag. A constant 8700 N·m yaw moment and 8700 kg·m² inertia provide independent yaw angle and rate checks. Exponential decay checks thrust lag. The tests also cover mixed commands, jams, equality at boundaries, invalid inputs, numeric failure and preservation of the original B12 state. When CMake finds Python 3.10 or later, CTest also runs [check.py](check.py) to reconstruct events and compare all nine summaries with the traces. Run it separately with `python -B simulation/continuation/check.py ../ot-motion/triplex_motion`. These checks cover the synthetic model and reporting only.

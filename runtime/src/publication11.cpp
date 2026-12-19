@@ -1,0 +1,172 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Research actuator movement limits. The QP and its independent physical
+ * check see the same publication. No post-allocation clipping. */
+#include "tilt_internal.h"
+
+bool f11_bounds(const F11Actuators *a)
+{
+    if (!a)
+        return false;
+    for (unsigned i = 0; i < 6; i++)
+        if (!valid(a->thrust[i], 0., 7000.) || !valid(a->tilt[i], 0., F11_HALF_PI))
+            return false;
+    for (unsigned i = 0; i < 4; i++)
+        if (!valid(a->surface[i], -.6, .6))
+            return false;
+    return true;
+}
+
+#if defined(OT_RATE_PID) && OT_RATE_PID
+/* Up to 40 kN/s per healthy station and 2.8 rad/s per free surface.
+ * A newly lost station or reduced power cap overrides the downward step. */
+static const double thrust_step = 200., surface_step = .014;
+void f11_reacquire(F11Law *s, unsigned intent, uint32_t frame)
+{
+    OtWing *w = &s->wing;
+    const uint32_t delta = frame - w->frame;
+    /* Only an already excluded lane that missed samples while established
+     * in wing flight may requalify. Never erase a real protection request.
+     * The stale stamp forces derivative and authority reset on this frame. */
+    if (w->started && w->mode == OT_WING && !w->returning && !w->protection &&
+        (intent == OT_OUTBOUND || intent == OT_CRUISE) && delta > 1u &&
+        delta < UINT32_C(0x80000000)) {
+        w->mode = OT_TRANSFER;
+        w->stable = w->elapsed = w->poor = 0;
+    }
+}
+bool f11_same_authority(const F11Action *a, const F11Action *b, bool reentry)
+{
+    const OtWingCommand *x = &a->wing, *y = &b->wing;
+    if ((x->flags ^ y->flags) & (OT_NO_AUTHORITY | OT_RETURN_LATCH))
+        return false;
+    /* Adjacent schedulers can cross an evidence threshold on different
+     * frames. Active lanes still have to match in physical command space.
+     * A quarantined candidate needs matching mode and authority as well. */
+    return !reentry || (x->mode == y->mode && fabs(x->blend - y->blend) <= .05 &&
+                        fabs(x->lateral_blend - y->lateral_blend) <= .05 &&
+                        fabs(x->heading_blend - y->heading_blend) <= .05);
+}
+bool f11_constrain(const F11Sense *m, const F11Flight *flight, F11Problem *p)
+{
+    if (!m || !flight || !p || !f11_bounds(&flight->previous))
+        return false;
+    const F11Actuators *a = &flight->previous;
+    for (unsigned j = 0; j < 6; ++j) {
+        if (m->unavailable & (1u << j))
+            continue;
+        const double before = a->thrust[j];
+        p->lo[j] = fmin(p->hi[j], fmax(p->lo[j], before - thrust_step));
+        p->hi[j] = fmin(p->hi[j], before + thrust_step);
+        if (p->lo[j] > p->hi[j])
+            return false;
+        p->preference[j] = bound(p->preference[j], p->lo[j], p->hi[j]);
+    }
+    for (unsigned j = 0; j < 4; ++j) {
+        if (m->locked_surface & (1u << j))
+            continue;
+        const double last = a->surface[j];
+        p->lo[j + 6] = fmax(p->lo[j + 6], last - surface_step);
+        p->hi[j + 6] = fmin(p->hi[j + 6], last + surface_step);
+        /* Favor a continuous trim when dynamic pressure is very low. */
+        p->preference[j + 6] =
+            bound(last * (1. - .01 * (1. - smooth(m->speed, 3., 12.))), p->lo[j + 6], p->hi[j + 6]);
+    }
+    return true;
+}
+
+unsigned f11_slew_mask(const F11Sense *m, const F11Flight *flight, const F11Actuators *a)
+{
+    const F11Actuators *prev = &flight->previous;
+    unsigned mask = 0;
+    for (unsigned i = 0; i < 6; ++i)
+        if (!(m->unavailable & (1u << i)) &&
+            fabs(a->thrust[i] - prev->thrust[i]) >= thrust_step - 1.e-9)
+            mask |= 1u << i;
+    for (unsigned i = 0; i < 4; ++i)
+        if (!(m->locked_surface & (1u << i)) &&
+            fabs(a->surface[i] - prev->surface[i]) >= surface_step - 1.e-12)
+            mask |= 1u << (6u + i);
+    return mask;
+}
+static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
+                               const F11Action& action)
+{
+    double norm = 0.;
+    for (double component : sample.nav.q)
+        norm += component * component;
+    if (!valid(norm, .9999, 1.0001) || !valid(sample.mass, 1600., 3000.) ||
+        !valid(sample.wing_fraction, -1., 2.) || !valid(action.roll_ref, -.24, .24) ||
+        !valid(action.pitch_ref, -.24, .24) || !valid(flight.climb_accel, -.5, .5))
+        return false;
+    for (unsigned i = 0; i < 3; ++i)
+        if (!valid(sample.nav.omega[i], -2., 2.) || !valid(sample.cg[i], -.35, .35) ||
+            !valid(sample.nav.p[i], -5000., i == 0 ? 10000. : 5000.) ||
+            !valid(sample.nav.v[i], -100., 100.) || !valid(sample.wind[i], -30., 30.))
+            return false;
+    const auto& wing = action.wing;
+    const unsigned intent = flight.request.intent;
+    if (wing.mode == OT_FALLBACK)
+        return true;
+    const bool returning = wing.mode == OT_RELOAD || wing.mode == OT_DECELERATE;
+    if (returning != bool(wing.flags & OT_RETURN_LATCH))
+        return false;
+    if (intent == OT_INBOUND && !returning)
+        return false;
+    if (intent == OT_VERTICAL && !returning && wing.mode != OT_ROTOR)
+        return false;
+    if ((intent == OT_CRUISE || intent == OT_OUTBOUND) && wing.mode == OT_ROTOR)
+        return false;
+    return valid(wing.tas, 0., 180.) && valid(wing.tas_sp, 0., 77.) &&
+           valid(wing.thrust_accel, -2.1, 2.5) && valid(wing.vertical_accel, -2., 2.) &&
+           valid(wing.track.course, -2. * F11_HALF_PI, 2. * F11_HALF_PI);
+}
+bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Action *y)
+{
+    if (!m || !flight || !y || !credible_reference(*m, *flight, *y) ||
+        !f11_bounds(&flight->previous) || !f11_recheck(m, y))
+        return false;
+    const F11Actuators *last = &flight->previous, *a = &y->command;
+    const double heading = flight->request.heading_limit;
+    if (!valid(heading, 0., 2. * F11_HALF_PI) ||
+        !valid(y->yaw_ref, -2. * F11_HALF_PI, 2. * F11_HALF_PI) ||
+        (heading > 0. && fabs(y->yaw_ref) > heading))
+        return false;
+    if (flight->request.intent > OT_INHIBIT || y->wing.mode > OT_FALLBACK ||
+        !valid(y->wing.blend, 0., 1.) || !valid(y->wing.lateral_blend, 0., y->wing.blend) ||
+        !valid(y->wing.heading_blend, 0., y->wing.blend) || !valid(y->wing.tilt_rate, 0., .34) ||
+        !valid(y->wing.tilt_ceiling, 0., F11_HALF_PI))
+        return false;
+    /* In degraded operation the existing jam synchronization and retained
+     * collective solver take precedence over the normal movement box. */
+    const bool degraded = flight->request.intent == OT_INHIBIT || m->unavailable ||
+                          m->supply_lost || m->jammed || m->locked_surface || m->synchronize ||
+                          m->retain || m->inhibit_unloading;
+    if (degraded != (y->wing.mode == OT_FALLBACK) ||
+        degraded != !!(y->wing.flags & OT_NO_AUTHORITY))
+        return false;
+    if (degraded)
+        return !y->slew_mask && y->wing.blend == 0.;
+    const double rate = y->wing.mode == OT_RELOAD ? .30 : .34;
+    const double step = rate * F11_DT;
+    if (y->wing.tilt_rate != rate)
+        return false;
+    if (y->slew_mask != f11_slew_mask(m, flight, a))
+        return false;
+    for (unsigned i = 0; i < 6; ++i) {
+        const double change = a->thrust[i] - last->thrust[i];
+        const double cap = f11_cap_at(m->layout, m->supply_lost, i, m->winding);
+        if (change > thrust_step + 1.e-9)
+            return false;
+        if (change < -thrust_step - 1.e-9 && a->thrust[i] != cap && !(m->unavailable & (1u << i)))
+            return false;
+        if (fabs(a->tilt[i] - last->tilt[i]) > step + 1.e-12 ||
+            a->tilt[i] > fmax(y->wing.tilt_ceiling, last->tilt[i] - step) + 1.e-12)
+            return false;
+    }
+    for (unsigned i = 0; i < 4; ++i)
+        if (!(m->locked_surface & (1u << i)) &&
+            fabs(a->surface[i] - last->surface[i]) > surface_step + 1.e-12)
+            return false;
+    return true;
+}
+#endif

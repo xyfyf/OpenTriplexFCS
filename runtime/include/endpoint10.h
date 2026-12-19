@@ -19,7 +19,13 @@ typedef struct {
     bool initialized, latched;
 } E10State;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 void e10_reset(E10State *s);
 bool e10_step(E10State *s, unsigned frame, unsigned votes, unsigned isolated,
               const double input[6], unsigned fault, double output[6]);
+#ifdef __cplusplus
+}
+#endif
 #endif

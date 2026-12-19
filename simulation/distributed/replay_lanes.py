@@ -2,7 +2,7 @@
 """Re-execute the three lanes with a trusted local build. Read-only on the run.
 
 Use alongside run.py --verify. This checks deterministic reproduction with the
-same C engine and scenario generator. It shares their assumptions and defects.
+same C++ engine and scenario generator. It shares their assumptions and defects.
 Recorded actuator requests drive the plant. The offline ballot and independent
 motion checks remain necessary.
 """

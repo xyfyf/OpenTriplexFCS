@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Read OT12 bytes and recompute ballots and individual effector commands.
-No calls to the simulator, C voter or event router."""
+No calls to the simulator, C++ voter or event router."""
 import base64
 from itertools import combinations
 import math

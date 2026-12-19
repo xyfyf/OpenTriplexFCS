@@ -4,6 +4,10 @@
 #include "apex11.h"
 #include "mission11.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 enum {
     P11_PROFILE_NOMINAL=611, P11_PROFILE_AIR, P11_PROFILE_HEIGHT,
     P11_PROFILE_JAM, P11_PROFILE_LOSS, P11_PROFILE_SUPPLY,
@@ -19,4 +23,8 @@ typedef struct {
  * No external process can supply an effector vector through this adapter. */
 P11Application p11_mission(P11Mission *state);
 const M11Run *p11_live(const P11Mission *state);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

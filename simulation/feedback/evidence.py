@@ -49,7 +49,7 @@ def extract(item, proposals, samples, winners, applied):
             offer = decode(encoded, lane, generation, k)
             proposal = Proposal(k, generation, tuple(offer[15:21]))
         proposals[lane].append(proposal)
-    # Recreate lane.c's readback of the *preceding* successful plant step.
+    # Recreate lane.cpp's readback of the *preceding* successful plant step.
     # Rounding nonnegative thrust ties upward matches C round().
     plant = item["plant"]
     require(plant[0] == k+1 and plant[1] != 3, "missing physical sample")

@@ -2,14 +2,15 @@
 
 [English](README.md)
 
-[`periodic_probe.c`](periodic_probe.c) 使用合成数据验证两个线程之间的 POSIX 消息收发。发送线程通过单调时钟设置 5 毫秒周期，接收线程通过 POSIX 消息队列的实时时钟计算超时。
+[`periodic_probe.cpp`](periodic_probe.cpp) 使用合成数据验证两个线程之间的 POSIX 消息收发。发送线程通过单调时钟设置 5 毫秒周期，接收线程通过 POSIX 消息队列的实时时钟计算超时。
 
-在支持 POSIX 消息队列的 Linux 上，从仓库根目录使用 C11 编译器运行。
+在支持 POSIX 消息队列的 Linux 上，从仓库根目录使用 C++20 编译器运行。
 
 ```bash
 build_dir="$(mktemp -d)"
-cc -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -pthread \
-  bench/rtos/periodic_probe.c -lrt -o "$build_dir/periodic_probe"
+c++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -Wconversion \
+  -Wno-missing-field-initializers -fno-exceptions -fno-rtti -fno-fast-math -ffp-contract=off -pthread \
+  bench/rtos/periodic_probe.cpp -lrt -o "$build_dir/periodic_probe"
 "$build_dir/periodic_probe"
 ```
 

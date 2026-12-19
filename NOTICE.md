@@ -5,7 +5,7 @@ OpenTriplexFCS is free software. You may redistribute it and modify it under the
 本项目原创代码、示例与文档采用 GNU 通用公共许可证第 3 版或由接收者选择的任何后续版本。分发时须遵守许可证。软件不提供担保，许可也不构成设备合格、适航或装机批准。
 
 - The project follows the licensing choice documented by [ArduPilot](https://github.com/ArduPilot/ardupilot#license). This is an independent project with no upstream affiliation. The primary control law and host interface implementations here are project-specific.
-- The offline CMake host targets rely on a C11 compiler and the platform C and math libraries. CMake, Ninja, Zig and Clang are separate build tools. No third-party toolchain, OS kernel, SDK or BSP is shipped.
+- The offline CMake host targets rely on a C++20 compiler and the platform C and math libraries. CMake, Ninja, Zig and Clang are separate build tools. No third-party toolchain, OS kernel, SDK or BSP is shipped.
 - [Historical regression dependencies](engineering/requirements.txt) are installed separately. Consult the upstream [NumPy](https://github.com/numpy/numpy), [SciPy](https://github.com/scipy/scipy), [Unicorn](https://github.com/unicorn-engine/unicorn) and [pyelftools](https://github.com/eliben/pyelftools) licenses before packaging dependencies or binaries.
 - The APEX host model is a test double. Vendor bindings, partition schedules and certification artifacts must be provided and reviewed separately. No proprietary SDK material is included.
 - Device identifiers and public protocol references identify the interfaces studied. The BMP280 compensation path cites Bosch BST-BMP280-DS001, Appendix 8.1. Aircraft names, standards and authority publications identify reference material. Their trademarks, documents and any third-party rights remain with their owners.

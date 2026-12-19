@@ -6,6 +6,15 @@
 #include "replay_math11.h"
 
 enum { F11_FRAME_US = 1000000 / F11_HZ };
+#if defined(OT_RATE_PID) && OT_RATE_PID
+bool f11_constrain(const F11Sense *sense,const F11Flight *flight,F11Problem *p);
+void f11_reacquire(F11Law *s,unsigned intent,uint32_t frame);
+bool f11_same_authority(const F11Action *a,const F11Action *b,bool reentry);
+unsigned f11_slew_mask(const F11Sense *sense,const F11Flight *flight,const F11Actuators *a);
+#else
+/* The historical baseline never receives a managed-flight request. */
+typedef struct F11Flight F11Flight;
+#endif
 /* Internal, transactional RK4 over a nonempty part of one plant frame. */
 bool f11_integrate_us(F11Plant *p, const F11World *w, const F11Actuators *cmd,
                       unsigned duration_us, unsigned substeps);

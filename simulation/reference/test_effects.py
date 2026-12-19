@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""One-step counterfactuals for actuator slices, without C simulation."""
+"""One-step counterfactuals for actuator slices, without C++ simulation."""
 from io import BytesIO
 import json
 import math

@@ -8,10 +8,10 @@
 
 ## 复现
 
-在仓库根目录使用可信工具链和新的外部构建目录。需要 Python 3.10 以上、CMake 3.20 以上、Ninja 和 C11 编译器。Windows 用户可按[构建说明](../../runtime/CMAKE.md)配置 Zig。
+在仓库根目录使用可信工具链和新的外部构建目录。需要 Python 3.10 以上、CMake 3.20 以上、Ninja 和 C++20 编译器。Windows 用户可按[构建说明](../../runtime/CMAKE.md)配置 Zig。
 
 ```sh
-cmake -S . -B ../ot-tests -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-tests -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-tests --parallel 3
 ctest --test-dir ../ot-tests -R "load10|restart10|reentry" -V
 python3 -B hardware/test/campaign.py ../ot-tests --injections-only
@@ -23,7 +23,7 @@ python3 -B runtime/avionics/reentry11.py --build ../ot-tests --event commit-afte
 
 ## 试验一　分区回调在同一调用栈里再次进入周期进程
 
-[调度适配器](../../runtime/avionics/apex11.c)在 5 ms 周期中读取输入，准备候选镜像，发送准备诊断，再提交本地状态。准备诊断只说明准备阶段的情况。用[测试程序](../../runtime/avionics/host/test_reentry11.c)在服务或应用回调尚未返回时再次调用同一入口，可以区分以下三种失效。
+[调度适配器](../../runtime/avionics/apex11.cpp)在 5 ms 周期中读取输入，准备候选镜像，发送准备诊断，再提交本地状态。准备诊断只说明准备阶段的情况。用[测试程序](../../runtime/avionics/host/test_reentry11.cpp)在服务或应用回调尚未返回时再次调用同一入口，可以区分以下三种失效。
 
 | 触发位置 | 修复前可复现的错误 | 现在逐帧检查的结果 |
 |---|---|---|
@@ -47,7 +47,7 @@ python3 -B runtime/avionics/reentry11.py --build ../ot-tests --event commit-afte
 
 ## 试验二　双槽参数独立确认与回退
 
-[三通道试验](../../runtime/tests/test_load10_triplex.c)直接调用 [L10](../../runtime/src/load10.c)。每路有 64 种不完整写入预算、完整写入后未确认和完整写入后已确认，共 66 种结果。分别检查修订 1 到 2、2 到 3，覆盖两种活动槽方向。以清除易失上下文模拟重启。
+[三通道试验](../../runtime/tests/test_load10_triplex.cpp)直接调用 [L10](../../runtime/src/load10.cpp)。每路有 64 种不完整写入预算、完整写入后未确认和完整写入后已确认，共 66 种结果。分别检查修订 1 到 2、2 到 3，覆盖两种活动槽方向。以清除易失上下文模拟重启。
 
 | 重启后采用新修订的通道数 | 组合数 | 对指定新修订的检查 |
 |---|---:|---|
@@ -60,7 +60,7 @@ python3 -B runtime/avionics/reentry11.py --build ../ot-tests --event commit-afte
 
 ### 在第 0 帧之前拦截不一致的配置
 
-[悬停仿真](../../runtime/cli.c)可以从三路参数快照启动。以下命令分别运行，前三条预期退出码为 3，标准输出为空。第四条通过启动检查，完成 3,000 帧。Windows 下给可执行文件名加上 `.exe`。
+[悬停仿真](../../runtime/cli.cpp)可以从三路参数快照启动。以下命令分别运行，前三条预期退出码为 3，标准输出为空。第四条通过启动检查，完成 3,000 帧。Windows 下给可执行文件名加上 `.exe`。
 
 ```sh
 ../ot-tests/triplex_sil track --restart 2 confirmed confirmed tried
@@ -79,9 +79,9 @@ python3 -B tools/scenarios.py ../ot-tests/triplex_sil
 | `confirmed` | 试用并确认 2 | 已确认的 2 |
 | `empty` | 两槽为空 | 无可用记录，报告 0 |
 
-[命令行核查](../../tools/scenarios.py)遍历两项计划与每路六种历史的 432 组组合。计划 1 的 27 组和计划 2 的 1 组通过，输出与同一构建的默认轨迹逐字节一致，其余 404 组均在首帧前停止。[启动试验](../../runtime/tests/test_restart10.c)还逐位破坏各路活动槽，共 1,536 次，检查本地回退后计划 2 仍被拒绝。
+[命令行核查](../../tools/scenarios.py)遍历两项计划与每路六种历史的 432 组组合。计划 1 的 27 组和计划 2 的 1 组通过，输出与同一构建的默认轨迹逐字节一致，其余 404 组均在首帧前停止。[启动试验](../../runtime/tests/test_restart10.cpp)还逐位破坏各路活动槽，共 1,536 次，检查本地回退后计划 2 仍被拒绝。
 
-[启动入口](../../runtime/src/triplex10.c)仅对副本试读，重复检查不会消耗试用机会。各修订的物理参数固定，只有编号变化。计划来自可信调用方，若三路和计划一起回到旧版，本检查无法识别。该检查只约束 T10 悬停模型的冷启动，未覆盖飞行中重新加入或倾转模型。这里没有真实闪存、三路原子提交、数字签名或可信单调计数器。CRC 不能认证来源。
+[启动入口](../../runtime/src/triplex10.cpp)仅对副本试读，重复检查不会消耗试用机会。各修订的物理参数固定，只有编号变化。计划来自可信调用方，若三路和计划一起回到旧版，本检查无法识别。该检查只约束 T10 悬停模型的冷启动，未覆盖飞行中重新加入或倾转模型。这里没有真实闪存、三路原子提交、数字签名或可信单调计数器。CRC 不能认证来源。
 
 ## 证据可追溯到哪里
 

@@ -23,8 +23,8 @@ python3 -B simulation/peripheral/loss.py --zig "$zig" --out ../loss-run
 ```
 
 [loss.py](loss.py) checks Zig 0.13.0, Unicorn 2.1.4 and pyelftools 0.33. It builds a
-fresh big-endian ARM ELF from [descent.c](../distributed/descent.c) and
-[loss_task.c](loss_task.c) in temporary storage. It links only reachable routines
+fresh big-endian ARM ELF from [descent.cpp](../distributed/descent.cpp) and
+[loss_task.cpp](loss_task.cpp) in temporary storage. It links only reachable routines
 with the math sources supplied by Zig's musl distribution. Inlining and floating-point
 contraction are disabled. [virtual.ld](virtual.ld) provides 16 KiB each for ROM and
 RAM. The harness supplies the stack and enables VFP on the R5F model. A missing
@@ -66,7 +66,7 @@ The 76 cases take 968 steps. The entry hooks count 965 calls to
 
 ### Six-station history
 
-In `compensated` mode the production C code sums all six requests from each
+In `compensated` mode the production C++ code sums all six requests from each
 successful **local** publication. It estimates the response of the other five
 stations using only earlier requests and completed measurements. The ARM bridge
 copies the current six values into the action only after detection. The 216-byte
@@ -85,7 +85,7 @@ the compensation and thrust-cap cases. For existing verified runs, use the
 applicable `loss.py` command directly.
 
 ```sh
-cmake -S . -B ../loss-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../loss-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../loss-host --target triplex_node
 python3 -B simulation/descent/run.py --build ../loss-host --id endpoint-reset --id precoast-93 --id precoast-94 --out ../loss-study
 python3 -B simulation/peripheral/loss.py --zig "$zig" --trace ../loss-study/runs/endpoint-reset --out ../loss-trace

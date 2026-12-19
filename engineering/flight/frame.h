@@ -23,6 +23,9 @@ typedef struct {
     double demand[4], proposal[6], residual[4];
 } Report8;
 typedef struct { double lo[6],hi[6]; } Bounds8;
+#ifdef __cplusplus
+extern "C" {
+#endif
 PORT int t6_triplex(State8 *,const Snapshot8 [3],Report8 [3]);
 PORT int t6_nav_select(State8 *,const Snapshot8 [3],Report8 [3]);
 PORT int t6_frame(State8 *,const Snapshot8 *,Report8 *);
@@ -30,6 +33,10 @@ PORT int t6_allocate(double,double,const double[4],const double[6],const Bounds8
 bool limits8(const State8 *,const Snapshot8 *,Bounds8 *);
 void law8(const State8 *,const Snapshot8 *,double[4]);
 bool check8(const State8 *,const Snapshot8 *,Report8 *);
+#ifdef __cplusplus
+}
+#endif
+
 static inline bool inside8(double z,double a,double b){return z>=a && z<=b;}
 static inline double clip8(double v,double a,double b){return v<a?a:v>b?b:v;}
 #endif

@@ -78,7 +78,7 @@ class Shadow:
             self.previous = sample
             return None
 
-        # Adapt the two loss screens in mission11.c to a lane's own proposal.
+        # Adapt the two loss screens in mission11.cpp to a lane's own proposal.
         # Both tests see quantized readback. No assumption of adoption is verified.
         mask = 0
         for j, goal in enumerate(request):

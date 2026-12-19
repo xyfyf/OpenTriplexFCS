@@ -4,7 +4,7 @@
 
 **At frame 200, station 4 latches at 3,400 µs.** One copy each from P1 and P2 arrives at 3,401 µs. The receiver clock runs 1 µs behind physical time. Both local packet ages are exactly 200 µs, within the specified range. At the physical cutoff neither packet has arrived. Station 4 holds its previous output.
 
-From the repository root, use Python 3.10+, CMake 3.20+, Ninja, a C11 compiler and a fresh output directory.
+From the repository root, use Python 3.10+, CMake 3.20+, Ninja, a C++20 compiler and a fresh output directory.
 
 ```sh
 python3 -B simulation/lab.py --out ../triplex-lab
@@ -26,7 +26,7 @@ Open `../triplex-lab/review/timing.html#en`. Select frame 200, then compare fram
 
 Omit the field to reproduce the historical comparison. That mode accepts packets arriving before the end of the frame and applies the new request over the entire interval, anticipating the decision. Explicit zero is invalid. The [router](execute.py) checks physical availability before sorting on local arrival timestamps. The [independent audit](audit.py) reconstructs deliveries using a separate arrival calendar.
 
-The [plant worker](worker.c) retains the complete previous request, including held components. It keeps actual actuator positions and thrust separately. The [integrator](../continuation/motion12.c) splits at the latch, with two RK4 substeps per nonempty segment. Neither segment can commit a partial state on failure. The original baseline takes only two substeps per frame. Consequently the comparison also changes integration subdivision. The [reference calculation](../reference/README.md) uses analytic actuator segments and a third-order Kutta method, checking single steps and continuous 100-step windows.
+The [plant worker](worker.cpp) retains the complete previous request, including held components. It keeps actual actuator positions and thrust separately. The [integrator](../continuation/motion12.cpp) splits at the latch, with two RK4 substeps per nonempty segment. Neither segment can commit a partial state on failure. The original baseline takes only two substeps per frame. Consequently the comparison also changes integration subdivision. The [reference calculation](../reference/README.md) uses analytic actuator segments and a third-order Kutta method, checking single steps and continuous 100-step windows.
 
 ## Five runs at station 4
 
@@ -40,13 +40,13 @@ At frame 200 the B copies from P1 and P2 to station 4 are cut. The two A copies 
 | [Restart during recovery](cases/latch-reboot.json) | 25 | P2 changes generation at 202, cancelling the attempt |
 | [Shared height error](cases/latch-common.json) | 3 | All lanes receive a 0.1 m down-position bias from 201. Three votes return at 203 with about 0.103 m of proposal error |
 
-The default remains `strict`. Optional `gap_policy: "two-clean"` requires a physical cutoff. The [local receiver](receiver.c) needs 20 preceding complete decisions. Exactly one source must remain visible in the gap with no rejections or generation changes.
+The default remains `strict`. Optional `gap_policy: "two-clean"` requires a physical cutoff. The [local receiver](receiver.cpp) needs 20 preceding complete decisions. Exactly one source must remain visible in the gap with no rejections or generation changes.
 
 1. Inspect three new proposals on the first interval after the gap. Any rejected copies must come from previously missing lanes and pass checks for the previous frame, generation, path, CRC, timing, range and consistency in a disposable inbox. These old copies never count as votes.
 2. Require two more complete frames with no rejections or generation changes. On all three observations, fresh proposals must be mutually compatible and agree with the last complete proposal accepted locally. An interruption cancels this attempt.
 3. Restore voting at this receiver only on the final successful check. Other receivers grant no permission. The fixed pre-latch delay does not count as a full-frame hold.
 
-This policy can accept a shared error or reject healthy proposals during rapid motion away from the previous reference. It imposes no upper bound on persistent holds and cannot establish clock independence. [Receiver tests](test_receiver.c) include duplicates, future frames, bad CRCs, changed generations, age violations and loss of the last source. See also the [observability counterexamples](../observability/README.md).
+This policy can accept a shared error or reject healthy proposals during rapid motion away from the previous reference. It imposes no upper bound on persistent holds and cannot establish clock independence. [Receiver tests](test_receiver.cpp) include duplicates, future frames, bad CRCs, changed generations, age violations and loss of the last source. See also the [observability counterexamples](../observability/README.md).
 
 ## Cost of a 3.5 ms latch
 

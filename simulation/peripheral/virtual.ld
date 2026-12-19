@@ -8,6 +8,9 @@ MEMORY {
 SECTIONS {
     .text : { KEEP(*(.start)) *(.text*) *(.rodata*) } > ROM
     .ARM.exidx : { *(.ARM.exidx*) } > ROM
+    /* No C++ runtime invokes global constructors or destructors. */
+    .init_array : { KEEP(*(.preinit_array* .init_array* .ctors*)) } > ROM
+    .fini_array : { KEEP(*(.fini_array* .dtors*)) } > ROM
     .data : { *(.data*) } > RAM
     .bss (NOLOAD) : {
         . = ALIGN(8);
@@ -18,6 +21,7 @@ SECTIONS {
     } > RAM
     stack_top = ORIGIN(RAM) + LENGTH(RAM);
     ASSERT(SIZEOF(.data) == 0, "This startup only initializes BSS")
+    ASSERT(SIZEOF(.init_array) == 0 && SIZEOF(.fini_array) == 0, "No dynamic initialization")
     ASSERT(bss_end <= stack_top - 1024, "Reserve stack space")
     /DISCARD/ : { *(.comment*) *(.note*) }
 }

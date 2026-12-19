@@ -8,10 +8,10 @@ The public part of an [open avionics discussion](https://homebuiltairplanes.com/
 
 ## Reproduce the experiments
 
-From the repository root, use trusted tools and a new build directory outside the checkout. Use Python 3.10+, CMake 3.20+, Ninja and a C11 compiler. The [build notes](../../runtime/CMAKE.md) cover Zig on Windows.
+From the repository root, use trusted tools and a new build directory outside the checkout. Use Python 3.10+, CMake 3.20+, Ninja and a C++20 compiler. The [build notes](../../runtime/CMAKE.md) cover Zig on Windows.
 
 ```sh
-cmake -S . -B ../ot-tests -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-tests -G Ninja -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-tests --parallel 3
 ctest --test-dir ../ot-tests -R "load10|restart10|reentry" -V
 python3 -B hardware/test/campaign.py ../ot-tests --injections-only
@@ -23,7 +23,7 @@ The last command selects 48 cases where the commit callback has already switched
 
 ## Experiment 1. A callback enters the periodic process on the same stack
 
-In each 5 ms cycle the [partition adapter](../../runtime/avionics/apex11.c) reads a sample, prepares a candidate, writes a preparation diagnostic and then commits local state. The diagnostic only describes preparation. The [fixture](../../runtime/avionics/host/test_reentry11.c) calls the same entry point while a service or application callback is still running.
+In each 5 ms cycle the [partition adapter](../../runtime/avionics/apex11.cpp) reads a sample, prepares a candidate, writes a preparation diagnostic and then commits local state. The diagnostic only describes preparation. The [fixture](../../runtime/avionics/host/test_reentry11.cpp) calls the same entry point while a service or application callback is still running.
 
 | Interruption | Reproduced before the fix | Checked now |
 |---|---|---|
@@ -47,7 +47,7 @@ The [partition campaign](../../hardware/test/campaign.py) first runs the direct 
 
 ## Experiment 2. Independent confirmation and fallback
 
-The [three-lane test](../../runtime/tests/test_load10_triplex.c) calls [L10](../../runtime/src/load10.c) directly. Each lane has 64 incomplete write budgets, one full unconfirmed trial and one confirmed trial. Revisions 1 to 2 and 2 to 3 exercise opposite slot directions. A restart clears the volatile context.
+The [three-lane test](../../runtime/tests/test_load10_triplex.cpp) calls [L10](../../runtime/src/load10.cpp) directly. Each lane has 64 incomplete write budgets, one full unconfirmed trial and one confirmed trial. Revisions 1 to 2 and 2 to 3 exercise opposite slot directions. A restart clears the volatile context.
 
 | Lanes on the new revision after restart | Combinations | Check against the planned new revision |
 |---|---:|---|
@@ -60,7 +60,7 @@ The test enumerates `2 × 66³ = 574,992` combinations and compares the read-onl
 
 ### Block incompatible configurations before frame zero
 
-The [hover simulator](../../runtime/cli.c) can start from three parameter snapshots. Run these commands separately. The first three should exit with code 3 and empty standard output. The fourth starts and completes 3,000 frames. On Windows add `.exe` to each executable name.
+The [hover simulator](../../runtime/cli.cpp) can start from three parameter snapshots. Run these commands separately. The first three should exit with code 3 and empty standard output. The fourth starts and completes 3,000 frames. On Windows add `.exe` to each executable name.
 
 ```sh
 ../ot-tests/triplex_sil track --restart 2 confirmed confirmed tried
@@ -79,9 +79,9 @@ The arguments select the plan, P1, P2 and P3 in that order. Each invocation crea
 | `confirmed` | Revision 2 tried and confirmed | Confirmed 2 |
 | `empty` | Both slots blank | Unavailable, reported as 0 |
 
-The [CLI check](../../tools/scenarios.py) covers 432 combinations of two plans and six histories per lane. The 27 runs matching plan 1 and one run matching plan 2 produce byte-identical output to the default trajectory from the same build. The other 404 stop before the first frame. The [startup test](../../runtime/tests/test_restart10.c) flips every bit in the selected slot of each lane, one at a time. All 1,536 local fallbacks must block plan 2.
+The [CLI check](../../tools/scenarios.py) covers 432 combinations of two plans and six histories per lane. The 27 runs matching plan 1 and one run matching plan 2 produce byte-identical output to the default trajectory from the same build. The other 404 stop before the first frame. The [startup test](../../runtime/tests/test_restart10.cpp) flips every bit in the selected slot of each lane, one at a time. All 1,536 local fallbacks must block plan 2.
 
-The [startup path](../../runtime/src/triplex10.c) reads private copies so repeated reviews cannot consume a trial. Physical parameters stay fixed across revision labels. The caller supplies a trusted plan. This check misses a common rollback of all stores and the plan itself. It covers cold starts of the T10 hover simulator only. In-flight rejoining and the tilt model remain outside its scope. No real flash, atomic cross-lane update, digital signature or trusted monotonic counter is modeled. CRC provides no source authentication.
+The [startup path](../../runtime/src/triplex10.cpp) reads private copies so repeated reviews cannot consume a trial. Physical parameters stay fixed across revision labels. The caller supplies a trusted plan. This check misses a common rollback of all stores and the plan itself. It covers cold starts of the T10 hover simulator only. In-flight rejoining and the tilt model remain outside its scope. No real flash, atomic cross-lane update, digital signature or trusted monotonic counter is modeled. CRC provides no source authentication.
 
 ## Traceability and remaining work
 

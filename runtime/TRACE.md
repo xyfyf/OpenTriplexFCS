@@ -30,28 +30,28 @@ SDS-020 calls for 400 Hz inertial acquisition and a 200 Hz estimate using both s
 
 ### 2. 多数一致与共同错误 / Agreement and common errors
 
-[综合试验](tests/test_triplex10.c)的 `shared_error` 应成对查看。两路主高度估计与高度参考共同偏移时，健康双备可提供替代参考。两路备份同时丢失时，错误多数可继续控制，试验专门保留 NED 向下坐标为负的非预期爬升反例。程序成功复现反例仍是未解决的危险。应对共享真值、参考来源、代码、算力、电源与安装区分别建立依赖和失效组合分析。关联 SYS-03、SW-12、SW-18、SW-19。
+[综合试验](tests/test_triplex10.cpp)的 `shared_error` 应成对查看。两路主高度估计与高度参考共同偏移时，健康双备可提供替代参考。两路备份同时丢失时，错误多数可继续控制，试验专门保留 NED 向下坐标为负的非预期爬升反例。程序成功复现反例仍是未解决的危险。应对共享真值、参考来源、代码、算力、电源与安装区分别建立依赖和失效组合分析。关联 SYS-03、SW-12、SW-18、SW-19。
 
-Read both branches of `shared_error` in the [integration test](tests/test_triplex10.c). When two primary altitude estimates and the height reference share a bias, the healthy backup pair can supply a substitute reference. Losing both backups allows the biased majority to retain control. The test deliberately preserves an erroneous negative down displacement. Reproducing that outcome leaves the hazard unresolved. Analyze dependencies and fault combinations across shared truth, references, code, computing resources, power and installation zones. See SYS-03, SW-12, SW-18 and SW-19.
+Read both branches of `shared_error` in the [integration test](tests/test_triplex10.cpp). When two primary altitude estimates and the height reference share a bias, the healthy backup pair can supply a substitute reference. Losing both backups allows the biased majority to retain control. The test deliberately preserves an erroneous negative down displacement. Reproducing that outcome leaves the hazard unresolved. Analyze dependencies and fault combinations across shared truth, references, code, computing resources, power and installation zones. See SYS-03, SW-12, SW-18 and SW-19.
 
 ### 3. 控制权限和端点 / Authority and endpoints
 
-[集中选择器](src/triplex10.c)选择完整向量，[虚拟端点](src/endpoint10.c)将同一个已选向量编码为多个来源的记录。许可掩码不能证明独立发送方分别批准了相同内容。事务拒绝时仿真停止推进，因此没有展示缺票、部分执行或保持上一帧后飞机如何运动。应把命令来源、许可代次和隔离代次与六处实际动作读回绑定，在至少两个独立时钟域下测量混合输出与持续时间。关联 SYS-05、SW-07 至 SW-09、SW-27。
+[集中选择器](src/triplex10.cpp)选择完整向量，[虚拟端点](src/endpoint10.cpp)将同一个已选向量编码为多个来源的记录。许可掩码不能证明独立发送方分别批准了相同内容。事务拒绝时仿真停止推进，因此没有展示缺票、部分执行或保持上一帧后飞机如何运动。应把命令来源、许可代次和隔离代次与六处实际动作读回绑定，在至少两个独立时钟域下测量混合输出与持续时间。关联 SYS-05、SW-07 至 SW-09、SW-27。
 
-The [central selector](src/triplex10.c) chooses a complete vector. The [virtual endpoints](src/endpoint10.c) encode that selected vector for multiple source identities. A permit mask cannot establish separate approval by autonomous senders. Transaction rejection stops the simulated plant, leaving the aircraft response to missing votes, partial execution or retained commands unknown. Bind command source, permit epoch and isolation epoch to actual readback at all six stations. Measure mixed outputs and their duration across independent clock domains. See SYS-05, SW-07 through SW-09 and SW-27.
+The [central selector](src/triplex10.cpp) chooses a complete vector. The [virtual endpoints](src/endpoint10.cpp) encode that selected vector for multiple source identities. A permit mask cannot establish separate approval by autonomous senders. Transaction rejection stops the simulated plant, leaving the aircraft response to missing votes, partial execution or retained commands unknown. Bind command source, permit epoch and isolation epoch to actual readback at all six stations. Measure mixed outputs and their duration across independent clock domains. See SYS-05, SW-07 through SW-09 and SW-27.
 
 ### 4. 物理边界和机组 / Physical limits and crew
 
-[合成机体](src/plant10.c)只覆盖固定几何的近悬停。推力衰减不等于倾转卡滞。[分配结果复核](../engineering/flight/monitor.c)可以核对边界及残差，但数值最优仍可能存在未满足的需求。应先取得可持续功率、热限制、气动力和执行机构实测数据，再分别研究持续安全飞行与着陆、受控应急着陆、接地载荷和机组处置时间。关联 SYS-01、SYS-02、SYS-04、SYS-08、SW-13 至 SW-17、SW-21、SW-25、SW-26、SW-28。
+[合成机体](src/plant10.cpp)只覆盖固定几何的近悬停。推力衰减不等于倾转卡滞。[分配结果复核](../engineering/flight/monitor.cpp)可以核对边界及残差，但数值最优仍可能存在未满足的需求。应先取得可持续功率、热限制、气动力和执行机构实测数据，再分别研究持续安全飞行与着陆、受控应急着陆、接地载荷和机组处置时间。关联 SYS-01、SYS-02、SYS-04、SYS-08、SW-13 至 SW-17、SW-21、SW-25、SW-26、SW-28。
 
-The [synthetic plant](src/plant10.c) covers near hover with fixed geometry. Thrust decay cannot represent a tilt jam. The [allocation check](../engineering/flight/monitor.c) tests bounds and residuals. A numerically optimal result can still leave unmet demand. Obtain measured sustained power, thermal limits, aerodynamics and actuator behavior. Evaluate continued safe flight and landing, controlled emergency landing, touchdown loads and crew response times separately. See SYS-01, SYS-02, SYS-04, SYS-08, SW-13 through SW-17, SW-21, SW-25, SW-26 and SW-28.
+The [synthetic plant](src/plant10.cpp) covers near hover with fixed geometry. Thrust decay cannot represent a tilt jam. The [allocation check](../engineering/flight/monitor.cpp) tests bounds and residuals. A numerically optimal result can still leave unmet demand. Obtain measured sustained power, thermal limits, aerodynamics and actuator behavior. Evaluate continued safe flight and landing, controlled emergency landing, touchdown loads and crew response times separately. See SYS-01, SYS-02, SYS-04, SYS-08, SW-13 through SW-17, SW-21, SW-25, SW-26 and SW-28.
 
 ### 5. 保护逻辑、过渡与提示 / Guards, transition and indications
 
-- SW-14、SW-26、SW-28 的[保护逻辑](src/guards10.c)和[边界测试](tests/test_guards10.c)覆盖四个合成供电区、六个倾转轴及接地信号与慢车条件。功率检查发生在分配之后，无法保证分配器在功率不足时重新求出可行解。没有物理倾转反馈或接地动力学。
-- The [guards](src/guards10.c) and [boundary tests](tests/test_guards10.c) for SW-14, SW-26 and SW-28 cover four synthetic power zones, six tilt axes and ground signals combined with idle intent. A power check after allocation cannot guarantee feasible reallocation during a shortage. Physical tilt feedback and contact dynamics are absent.
-- SW-17 的[退出图检查](TRANSITION.md)只审查表内离散路径。示例因未知气动条件拒绝过渡。SW-21 的[控制台提示](src/annunciate10.c)提供来源、受限轴位图和诊断标签。位图没有正负方向，标签也未经过驾驶舱任务和机组处置时间验证。
-- The [exit graph check](TRANSITION.md) for SW-17 covers discrete paths inside the table only. The demo rejects transition because aerodynamic conditions are unknown. The [console indication](src/annunciate10.c) for SW-21 gives the selected source, limited-axis mask and a diagnostic label. The mask lacks direction signs, and the labels have no cockpit task or crew response time validation.
+- SW-14、SW-26、SW-28 的[保护逻辑](src/guards10.cpp)和[边界测试](tests/test_guards10.cpp)覆盖四个合成供电区、六个倾转轴及接地信号与慢车条件。功率检查发生在分配之后，无法保证分配器在功率不足时重新求出可行解。没有物理倾转反馈或接地动力学。
+- The [guards](src/guards10.cpp) and [boundary tests](tests/test_guards10.cpp) for SW-14, SW-26 and SW-28 cover four synthetic power zones, six tilt axes and ground signals combined with idle intent. A power check after allocation cannot guarantee feasible reallocation during a shortage. Physical tilt feedback and contact dynamics are absent.
+- SW-17 的[退出图检查](TRANSITION.md)只审查表内离散路径。示例因未知气动条件拒绝过渡。SW-21 的[控制台提示](src/annunciate10.cpp)提供来源、受限轴位图和诊断标签。位图没有正负方向，标签也未经过驾驶舱任务和机组处置时间验证。
+- The [exit graph check](TRANSITION.md) for SW-17 covers discrete paths inside the table only. The demo rejects transition because aerodynamic conditions are unknown. The [console indication](src/annunciate10.cpp) for SW-21 gives the selected source, limited-axis mask and a diagnostic label. The mask lacks direction signs, and the labels have no cockpit task or crew response time validation.
 
 ### 6. 装载和放行 / Loading and release
 
@@ -61,7 +61,7 @@ The [dual-slot simulation](LOAD.md) checks interrupted writes and rollback of RA
 
 ## 复核索引 / Review index
 
-[控制律 / Control laws](CONTROL.md) · [双备 / Backup](BACKUP.md) · [端点 / Endpoints](ENDPOINT.md) · [综合入口 / Integrated test](tests/test_triplex10.c) · [地面试验计划 / Ground test plan](../assurance/Bench.md)
+[控制律 / Control laws](CONTROL.md) · [双备 / Backup](BACKUP.md) · [端点 / Endpoints](ENDPOINT.md) · [综合入口 / Integrated test](tests/test_triplex10.cpp) · [地面试验计划 / Ground test plan](../assurance/Bench.md)
 
 本表可核查需求到测试的关联。可重复的主机试验和符合性记录需分别管理。升版时重新核对标识、函数、构型和反例，避免沿用旧版本判断。
 

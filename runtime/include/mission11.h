@@ -3,10 +3,11 @@
 #ifndef MISSION11_H
 #define MISSION11_H
 #include "tilt11.h"
+#include "vote11.h"
 #include "guards10.h"
 #include "drift11.h"
 
-enum { M11_FRAMES=27600, M11_NONE=3 };
+enum { M11_FRAMES=27600 };
 enum { M11_WIND_STEP=1, M11_LOAD_STEP=2, M11_PRESSURE=4, M11_SUPPORT=8, M11_SIDE=16 };
 enum M11Phase {
     M11_HOVER, M11_CLIMB, M11_LEVEL, M11_OUTBOUND, M11_CRUISE, M11_INBOUND,
@@ -32,6 +33,10 @@ typedef struct {
     bool fixed_heading; /* counterfactual: suppress crosswind heading correction */
     bool hold_schedule; /* continue tilt request after a jam, counterfactual */
     bool force_return; /* counterfactual experiment only */
+#if defined(OT_RATE_PID) && OT_RATE_PID
+    bool managed; /* feedback-gated handover and wing guidance */
+    double wing_climb; /* optional change of cruise height in metres */
+#endif
 } M11Input;
 typedef struct {
     unsigned frame, phase, status, detail, primary, votes, selected;
@@ -44,6 +49,10 @@ typedef struct {
     double tilt_min,tilt_max,peak_residual,energy_kwh,hover_need;
     F11Target target;
     F11Action action;
+#if defined(OT_RATE_PID) && OT_RATE_PID
+    double climb_accel;
+    unsigned wing_votes, return_votes;
+#endif
 } M11Record;
 typedef struct {
     F11Plant plant;
@@ -65,22 +74,22 @@ typedef struct {
     double divert_speed,divert_height,hover_need,local_n[3];
     double path_n,path_e,course,turn_rad,assumed_winding;
     double start_height,start_climb,braking_time,withheld_mps;
+#if F11_TRACK_PUBLICATION
+    double entry_acceleration;
+#endif
     unsigned governed;
     bool initialized,aborted,diverted,fixed,holding;
+#if defined(OT_RATE_PID) && OT_RATE_PID
+    bool managed,return_requested;
+    double wing_climb, cruise_setting, abort_accel, abort_climb;
+    unsigned wing_frames;
+#endif
     M11Record last;
 } M11Run;
 
 /* Optional software-in-the-loop transport. Each eligible lane emits its
  * own complete offer. The transport must stage all endpoint receipts.
  * Only a successful return from m11_step_connected commits a frame. */
-typedef struct {
-    F11Actuators command;
-    C10Estimate nav;
-    double density, speed;
-} M11Offer;
-typedef struct {
-    unsigned observed, votes, selected, pairs;
-} M11Ballot;
 typedef struct {
     M11Ballot ballot;
     F11Actuators delivered;
@@ -92,9 +101,16 @@ typedef struct {
                      const M11Offer offers[3], M11Receipt *receipt);
 } M11Network;
 
-bool m11_pick(const M11Offer offers[3],unsigned observed,M11Ballot *ballot);
-bool m11_offer_valid(const M11Offer *offer);
-bool m11_commands_equal(const F11Actuators *a,const F11Actuators *b);
+/* Evaluate into a disjoint host bank. Invalid banks, overlapping inputs
+ * or an invalid network descriptor leave pending untouched. A rejected
+ * frame restores the live state in pending with failure diagnostics only.
+ * Publish only M11_OK. A callback must keep its context outside both
+ * banks and stage its own external effects. NULL network selects local voting. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+unsigned m11_prepare(const M11Run *live,M11Run *pending,const M11Input *input,
+                     const M11Network *network);
 unsigned m11_step_connected(M11Run *run,const M11Input *input,const M11Network *network);
 
 bool m11_reference(unsigned frame,double cruise_mps,F11Target *r,unsigned *phase);
@@ -102,4 +118,7 @@ bool m11_init(M11Run *run,const F11World *initial);
 unsigned m11_step(M11Run *run,const M11Input *input);
 const char *m11_phase(unsigned phase);
 const char *m11_code(unsigned status);
+#ifdef __cplusplus
+}
+#endif
 #endif

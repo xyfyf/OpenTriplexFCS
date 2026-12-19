@@ -16,15 +16,15 @@ from model import BASE, MASK
 from replay import FLAGS as POLL_FLAGS, HERE, RAM, REGION, ROM, digest, image, swap
 
 
-FLAGS = ["irq.c" if x == "startup.c" else x for x in POLL_FLAGS]
+FLAGS = ["irq.cpp" if x == "startup.cpp" else x for x in POLL_FLAGS]
 READBACK_FLAGS = [*FLAGS, "-DSINK_READBACK=1"]
-SOURCES = ("irq.c", "virtual.ld", "irq_model.py", "irq.py", "replay.py", "model.py")
+SOURCES = ("irq.cpp", "virtual.ld", "irq_model.py", "irq.py", "replay.py", "model.py")
 IRQ, SVC, I_BIT = 0x12, 0x13, 0x80
 CAP = 2048
 
 
 def build(zig, folder, flags=FLAGS):
-    for name in ("irq.c", "virtual.ld"):
+    for name in ("irq.cpp", "virtual.ld"):
         shutil.copyfile(HERE / name, folder / name)
     subprocess.run([zig, *flags], cwd=folder, capture_output=True, check=True, timeout=120)
     elf = folder / "task.elf"
@@ -139,7 +139,7 @@ def campaign(program):
     retry = run("ack-retry", "published", drop_first_ack=True)
     check(len(retry["irq_enter"]) == 2 and retry["service"] < retry["irq_enter"][1], "lost ACK")
     run("old-request", "wrong-transfer", sample_id=REQUEST - 1)
-    # Calibrate sample stamps from this ELF. Thresholds remain fixed in C.
+    # Calibrate sample stamps from this ELF. Thresholds remain fixed in C++.
     age = plain["age_at_decision"]
     limit = run("age-limit", "published", old_by=MAX_AGE - age)
     over = run("age-over", "stale", old_by=MAX_AGE + 1 - age)

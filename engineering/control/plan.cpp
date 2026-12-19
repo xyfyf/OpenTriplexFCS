@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Compile a bounded polyline to tangent line / circular-arc primitives.
+// Only the planning pass visits all fixes. No allocation or recursion.
+#include "wing_internal.h"
+#include "route.h"
+
+namespace wing
+{
+namespace
+{
+constexpr double allowance = 1.25; // Preserve part of the 1.4 m/s^2 for capture.
+bool local(double n, double e)
+{
+    return ok(n, -5000., 10000.) && bounded(e, 5000.);
+}
+bool radius_ok(double r, double speed)
+{
+    return ok(r, 50., 50000.) && speed * speed <= allowance * r;
+}
+
+unsigned append_line(OtPlan& p, const OtFix& a, const OtFix& b, double course, double begin,
+                     double finish, bool first, bool last)
+{
+    const double c = cos(course), s = sin(course);
+    const double length = hypot(b.north - a.north, b.east - a.east) - begin - finish;
+    OtLeg leg{};
+    leg.start_n = a.north + begin * c;
+    leg.start_e = a.east + begin * s;
+    leg.end_n = b.north - finish * c;
+    leg.end_e = b.east - finish * s;
+    leg.start_course = leg.end_course = course;
+    leg.initial_h = a.height;
+    leg.final_h = b.height;
+    leg.path = {OT_LINE, leg.start_n, leg.start_e, course, 0., 0.};
+    leg.length = length;
+    leg.climb_start = first ? p.takeoff_distance : 0.;
+    leg.climb_end = length - (last && p.loiter_radius == 0. ? p.braking_distance : 0.);
+    const double room = leg.climb_end - leg.climb_start;
+    if (room < 30.)
+        return OT_PLAN_LENGTH;
+    // Analytic peak velocity and acceleration of a quintic height blend.
+    const double dh = fabs(b.height - a.height), seconds = room / p.speed;
+    if (dh * 1.875 > 2. * seconds || dh * 5.774 > .50 * seconds * seconds)
+        return OT_PLAN_VERTICAL;
+    p.leg[p.count++] = leg;
+    return OT_PLAN_OK;
+}
+
+unsigned append_arc(OtPlan& p, const OtFix& at, double change, double exit, double radius,
+                    bool loiter)
+{
+    const OtLeg& prior = p.leg[p.count - 1u];
+    OtLeg arc{};
+    arc.start_n = prior.end_n;
+    arc.start_e = prior.end_e;
+    arc.start_course = prior.end_course;
+    arc.end_course = exit;
+    arc.initial_h = arc.final_h = at.height;
+    const double n = arc.start_n - radius * sin(arc.start_course);
+    const double e = arc.start_e + radius * cos(arc.start_course);
+    arc.path = {OT_ORBIT, n, e, 0., 0., radius};
+    arc.end_n = n + radius * sin(exit);
+    arc.end_e = e - radius * cos(exit);
+    arc.length = fabs(radius * change);
+    arc.climb_end = arc.length;
+    if (arc.length < 2.)
+        return OT_PLAN_LENGTH;
+    if (!local(arc.start_n, arc.start_e) || !local(arc.end_n, arc.end_e))
+        return OT_PLAN_BOUNDS;
+    // Check extrema on the traversed portion, not just its endpoints.
+    for (unsigned k = 0; k < 4; ++k) {
+        const double tangent = static_cast<double>(k) * half_pi;
+        const double angle = wrap(tangent - arc.start_course);
+        if (loiter || (angle * change >= 0. && fabs(angle) <= fabs(change))) {
+            if (!local(n + radius * sin(tangent), e - radius * cos(tangent)))
+                return OT_PLAN_BOUNDS;
+        }
+    }
+    if (!bounded(n, 50000.) || !bounded(e, 50000.))
+        return OT_PLAN_BOUNDS;
+    p.leg[p.count++] = arc;
+    return OT_PLAN_OK;
+}
+} // namespace
+} // namespace wing
+
+extern "C" unsigned ot_plan(const OtRoute *route, OtPlan *out)
+{
+    using namespace wing;
+    if (!route || !out || route->count < 2u || route->count > OT_MAX_FIXES ||
+        route->entry > OT_FROM_CRUISE || !ok(route->speed, 40., 75.) ||
+        !bounded(route->loiter_radius, 50000.))
+        return OT_PLAN_INPUT;
+    OtPlan p{};
+    p.speed = route->speed;
+    p.entry = route->entry;
+    p.loiter_radius = route->loiter_radius;
+    if (p.loiter_radius != 0. && !radius_ok(fabs(p.loiter_radius), p.speed))
+        return OT_PLAN_RADIUS;
+    // Symmetric jerk ramps at both ends of each speed profile.
+    p.takeoff_distance = p.entry == OT_FROM_HOVER ? .5 * p.speed * (p.speed / 1.8 + 3.) : 0.;
+    p.braking_distance = .5 * p.speed * (p.speed / 1.2 + 3.);
+    double course[OT_MAX_FIXES]{}, offset[OT_MAX_FIXES]{}, delta[OT_MAX_FIXES]{};
+    const OtFix *fix = route->fix;
+    for (unsigned i = 0; i < route->count; ++i) {
+        const OtFix& b = fix[i];
+        if (!local(b.north, b.east) || !ok(b.height, 2., 80.) || !ok(b.radius, 0., 50000.))
+            return OT_PLAN_INPUT;
+        if ((!i || i + 1u == route->count) && b.radius != 0.)
+            return OT_PLAN_RADIUS;
+        if (!i)
+            continue;
+        const OtFix& a = fix[i - 1u];
+        const double dn = b.north - a.north, de = b.east - a.east;
+        if (hypot(dn, de) < 30.)
+            return OT_PLAN_LENGTH;
+        course[i - 1u] = atan2(de, dn);
+        if (i == 1u)
+            continue;
+        const double turn = wrap(course[i - 1u] - course[i - 2u]);
+        if (fabs(turn) > 2.60)
+            return OT_PLAN_REVERSAL;
+        if (fabs(turn) < 1.e-9) {
+            if (a.radius != 0.)
+                return OT_PLAN_RADIUS;
+            continue;
+        }
+        if (!radius_ok(a.radius, p.speed))
+            return OT_PLAN_RADIUS;
+        delta[i - 1u] = turn;
+        offset[i - 1u] = a.radius * tan(.5 * fabs(turn));
+    }
+    for (unsigned i = 1u; i < route->count; ++i) {
+        const bool last = i + 1u == route->count;
+        unsigned result = append_line(p, fix[i - 1u], fix[i], course[i - 1u], offset[i - 1u],
+                                      offset[i], i == 1u, last);
+        if (result != OT_PLAN_OK)
+            return result;
+        if (!last && delta[i] != 0.) {
+            const double radius = copysign(fix[i].radius, delta[i]);
+            result = append_arc(p, fix[i], delta[i], course[i], radius, false);
+        } else if (last && p.loiter_radius != 0.) {
+            result = append_arc(p, fix[i], 2. * pi, course[i - 1u], p.loiter_radius, true);
+        }
+        if (result != OT_PLAN_OK)
+            return result;
+    }
+    *out = p;
+    return OT_PLAN_OK;
+}

@@ -8,10 +8,10 @@
 
 ## 复现与回放
 
-在仓库根目录执行。需要 Python 3.10 以上、CMake 3.20 以上、Ninja 和 C11 编译器。Windows 可按[构建指南](../../docs/v012/Guide.zh-CN.md)配置 Zig，并将 `python3` 换成 `py -3`。为每次运行选择仓库外的新目录。D307 私有协议需要同一版本的工具与引擎。
+在仓库根目录执行。需要 Python 3.10 以上、CMake 3.20 以上、Ninja 和 C++20 编译器。Windows 可按[构建指南](../../docs/v012/Guide.zh-CN.md)配置 Zig，并将 `python3` 换成 `py -3`。为每次运行选择仓库外的新目录。D307 私有协议需要同一版本的工具与引擎。
 
 ```sh
-cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-host --target triplex_node
 python3 -B simulation/descent/recovery.py --build ../ot-host --out ../recovery
 python3 -B simulation/descent/recovery.py --build ../ot-host --verify ../recovery --replay --view ../recovery.html
@@ -64,19 +64,19 @@ python3 -I -B -S assurance/simulation/prefix.py --study ../two-sources
 
 ### 失推和降额如何进入机体
 
-`station-loss` 将指定站目标置零。`station-cap` 用 `stations` 位掩码选择站，`thrust_n` 取 1–6,999 N 整数。区间含起点、不含终点。同站事件不能重叠。若设置物理锁存时刻，新上限同时作用于本帧前段的旧请求和后段的新请求，下一帧仍保存未限幅的原请求。[机体](../distributed/worker.c)按一阶滞后推进实际推力，[独立运动模型](../reference/README.zh-CN.md)按相同输入复算。
+`station-loss` 将指定站目标置零。`station-cap` 用 `stations` 位掩码选择站，`thrust_n` 取 1–6,999 N 整数。区间含起点、不含终点。同站事件不能重叠。若设置物理锁存时刻，新上限同时作用于本帧前段的旧请求和后段的新请求，下一帧仍保存未限幅的原请求。[机体](../distributed/worker.cpp)按一阶滞后推进实际推力，[独立运动模型](../reference/README.zh-CN.md)按相同输入复算。
 
 ### 失站如何确认
 
-[本地判据](../distributed/descent.c)只覆盖低速、小倾角下的外侧 0 和 3 号站。基础方法用连续发布、推力反馈、垂向加速度和滚转角速度变化判断是否锁存。没有足够观测时，通道无法由自己的请求判断接收端实际执行了什么。
+[本地判据](../distributed/descent.cpp)只覆盖低速、小倾角下的外侧 0 和 3 号站。基础方法用连续发布、推力反馈、垂向加速度和滚转角速度变化判断是否锁存。没有足够观测时，通道无法由自己的请求判断接收端实际执行了什么。
 
 - `sustained` 要求最后两个区间的下向加速度增量都大于 0.015 m/s²。另以对侧初始反馈减 50.25 N 为起点，用连续两份请求较小值和 0.019 或 0.222 响应比例推进下界。对侧末次测量加 50.25 N 仍低于该下界时，拒绝确认。
-- `compensated` 同时检查七个读数的 21 对区间能否对应同一衰减比例。比例范围为 0.775–0.982，测量半宽 50.25 N。C 使用整数次幂比较和固定次数二分，[Python](../distributed/descent_check.py)用分数幂独立核对。首个区间以另外五站相邻两次已发合力的均值估计补偿量，末两个区间取较小值。计算假设质量 2,400 kg，并用可疑站的响应估计其他站。因此接收延迟、不同响应速度和气动力可能破坏该估计。
+- `compensated` 同时检查七个读数的 21 对区间能否对应同一衰减比例。比例范围为 0.775–0.982，测量半宽 50.25 N。C++ 使用整数次幂比较和固定次数二分，[Python](../distributed/descent_check.py)用分数幂独立核对。首个区间以另外五站相邻两次已发合力的均值估计补偿量，末两个区间取较小值。计算假设质量 2,400 kg，并用可疑站的响应估计其他站。因此接收延迟、不同响应速度和气动力可能破坏该估计。
 - 失去一次发布会清除未完成的证据窗口。已确认的隔离继续保留，重启会清除本通道历史。五帧脉冲被拒绝的结果不能外推至六帧。六帧脉冲和永久失站在首次确认时可以有完全一样的本地输入。
 
 ### 垂速何时可用
 
-[备份估计器](../distributed/rate_backup.c)从假设的静止起点积分本通道垂向加速度。它要求 40 帧连续可信历史。主垂速和多普勒垂速扣除惯性增量后同时发生绝对值大于 0.205 m/s 的阶跃，且二者差不超过 0.045 m/s，才开始检验。单步位移残差、累积误差和 200 ms 窗口必须同时满足界限。第 3 个连续区间起可以就绪，最多持续 1,600 个区间。
+[备份估计器](../distributed/rate_backup.cpp)从假设的静止起点积分本通道垂向加速度。它要求 40 帧连续可信历史。主垂速和多普勒垂速扣除惯性增量后同时发生绝对值大于 0.205 m/s 的阶跃，且二者差不超过 0.045 m/s，才开始检验。单步位移残差、累积误差和 200 ms 窗口必须同时满足界限。第 3 个连续区间起可以就绪，最多持续 1,600 个区间。
 
 只有在原高度来源仍标为不可用、失站已确认且本路实际发布时，才把本地替代计入报告。用途限于确认时计算下降参考和之后计算总推力。原始导航报文、告警和接收端资格保持原义。惯性历史中断或通道重启后不在飞行中重新定锚。两速率一起恢复时，系统仍需排除位置参考继续漂移的可能。详见[独立速率复算](../distributed/rate_check.py)、[虚拟 ARM 失站试验](../peripheral/Loss.zh-CN.md)和[虚拟 ARM 垂速试验](../peripheral/Rate.zh-CN.md)。
 

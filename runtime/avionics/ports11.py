@@ -13,17 +13,20 @@ import intake11
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+CXXFLAGS = ("-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wconversion",
+            "-Wno-missing-field-initializers", "-fno-exceptions", "-fno-rtti",
+            "-fno-fast-math", "-ffp-contract=off")
 FAMILIES = {"vxworks653": ("P11_VXWORKS653", 653, 92), "integrity178": ("P11_INTEGRITY178", 178, 93)}
 INCLUDE = [HERE, ROOT/"runtime/include", ROOT/"engineering/flight", ROOT/"engineering/sensors/include"]
-ADAPTER = [HERE/"apex11.c", HERE/"epoch11.c", HERE/"launch11.c", HERE/"sil11.c", HERE/"mission_port11.c", HERE/"review11.c"]
+ADAPTER = [HERE/"apex11.cpp", HERE/"epoch11.cpp", HERE/"launch11.cpp", HERE/"sil11.cpp", HERE/"mission_port11.cpp", HERE/"review11.cpp"]
 SOURCES = [*ADAPTER, *(p for folder in ("runtime/src", "engineering/flight",
                                        "engineering/sensors/drivers", "engineering/sensors/frontend")
-                        for p in sorted((ROOT/folder).glob("*.c")))]
+                        for p in sorted((ROOT/folder).glob("*.cpp")))]
 HEADERS = sorted({p for parent in [*INCLUDE, ROOT/"runtime/src"] for p in parent.glob("*.h")} |
                  set((ROOT/"engineering/sensors/frontend").glob("*.inc")))
 BENCH_INCLUDE = [ROOT/"hardware"/name for name in ("logic", "sil", "partition")]
-BENCH_SOURCES = [ROOT/"hardware"/path for path in ("logic/guard12.c", "sil/transport12.c",
-                 "sil/bench12.c", "sil/cases12.c", "partition/app12.c")]
+BENCH_SOURCES = [ROOT/"hardware"/path for path in ("logic/guard12.cpp", "sil/transport12.cpp",
+                 "sil/bench12.cpp", "sil/cases12.cpp", "partition/app12.cpp")]
 BENCH_HEADERS = sorted({p for parent in BENCH_INCLUDE for p in parent.glob("*.h")})
 ITEMS = {"compiler", "mapping", "sdk_record", "bsp_record", "module_schedule", "hm_table", "memory_map"}
 
@@ -31,7 +34,7 @@ ITEMS = {"compiler", "mapping", "sdk_record", "bsp_record", "module_schedule", "
 def compile_checks(cc, directory):
     flags = [*cc, *("-I"+str(path) for path in INCLUDE)]
     negative = subprocess.run([*flags, "-DP11_EXTERNAL=1", "-DOTF11_REPLAY_MATH=1",
-                               "-fsyntax-only", str(ROOT/"runtime/src/tilt_alloc11.c")],
+                               "-fsyntax-only", str(ROOT/"runtime/src/tilt_alloc11.cpp")],
                               capture_output=True, cwd=directory, timeout=120, text=True)
     if not negative.returncode or "OTF11_REPLAY_HOST_ONLY" not in negative.stderr:
         raise RuntimeError("Replay arithmetic must stay out of external compilation")
@@ -65,24 +68,24 @@ def fixture_checks(cc, directory, family, selector):
     bench_flags = [*flags, "-DP11_ENABLE_BENCH12=1", *("-I"+str(p) for p in BENCH_INCLUDE)]
     for fits in (True, False):
         report = proposed if fits else dict(proposed, state_bytes=32768)
-        res = subprocess.run([*bench_flags, *review_flags(report), "-c", str(HERE/"review11.c"),
+        res = subprocess.run([*bench_flags, *review_flags(report), "-c", str(HERE/"review11.cpp"),
                               "-o", str(directory/(family+"-bench-review.o"))],
                              capture_output=True, text=True, cwd=directory, timeout=120)
         if fits and res.returncode:
             raise RuntimeError(res.stderr)
         if not fits and (not res.returncode or "P11_REVIEW_STATE_BYTES" not in res.stderr):
             raise RuntimeError("Expected double-buffer size rejection")
-    for src in [HERE/"launch11.c", *BENCH_SOURCES]:
+    for src in [HERE/"launch11.cpp", *BENCH_SOURCES]:
         subprocess.run([*bench_flags, *review_flags(proposed), "-c", str(src),
                         "-o", str(directory/(family+"-bench-"+src.stem+".o"))],
                        check=True, cwd=directory, timeout=120)
-    print(f"PASS {family} checked bench startup, C objects and undersized image rejection (host only)")
+    print(f"PASS {family} checked bench startup, C++ objects and undersized image rejection (host only)")
     for item in (None, "tick_ns", "priority", "stack_units", "stack_unit_bytes", "hm_code",
                  "state_bytes", *intake11.WIDTHS):
         report = proposed.copy()
         if item is not None:
             report[item] = 1 if item == "state_bytes" else report[item]+1
-        res = subprocess.run([*flags, *review_flags(report), "-c", str(HERE/"review11.c"),
+        res = subprocess.run([*flags, *review_flags(report), "-c", str(HERE/"review11.cpp"),
                               "-o", str(directory/(family+"-review.o"))],
                              capture_output=True, text=True, cwd=directory, timeout=120)
         if item is None and res.returncode:
@@ -92,10 +95,10 @@ def fixture_checks(cc, directory, family, selector):
     for field, marker in (("STACK_UNITS", "P11_STACK_FIELD_RANGE"),
                           ("PRIORITY", "P11_PRIORITY_FIELD_RANGE"), ("HM_CODE", "P11_ERROR_CODE_RANGE")):
         # Keep the expected constants equal, change only field representability.
-        test = directory / (family+"-narrow.c")
+        test = directory / (family+"-narrow.cpp")
         test.write_text(f'#include "link11.h"\n#include "binding11.h"\n'
                         f'#undef P11_{field}\n#define P11_{field} 4294967296LL\n'
-                        '#include "review11.c"\n', encoding="ascii")
+                        '#include "review11.cpp"\n', encoding="ascii")
         report = dict(proposed)
         report[field.lower()] = 2**32
         result = subprocess.run([*flags, *review_flags(report), "-fsyntax-only", str(test)],
@@ -105,7 +108,7 @@ def fixture_checks(cc, directory, family, selector):
     print(f"PASS {family} host review: positive=1 negative=13")
     # Host reference is the 64-bit C layout, never a default for external projects.
     layout = abi11.validate(abi11.synthetic(family), proposed)
-    src = directory / (family+"-abi.c")
+    src = directory / (family+"-abi.cpp")
     trials = 0
     for item in (None, *abi11.STRUCTS):
         for change in (("size", "alignment", "offset", "width") if item else ("ok",)):
@@ -126,7 +129,7 @@ def fixture_checks(cc, directory, family, selector):
             trials += int(bool(item))
     print(f"PASS {family} 64-bit fixture layout: 32 assertions, positive=1 negative={trials}")
     # Inject a bad declaration after the host declarations, at the local mapping boundary.
-    unit = directory/(family+"-signature.c")
+    unit = directory/(family+"-signature.cpp")
     for service in [*intake11.SERVICES, "ENTRY_POINT"]:
         if service == "ENTRY_POINT":
             replacement = ("typedef struct {void (*ENTRY_POINT)(int);} BadProcess;\n"
@@ -146,7 +149,7 @@ def fixture_checks(cc, directory, family, selector):
                          ("phase_ns", 500000)):
         reject = value != 500000
         result = subprocess.run([*flags, *review_flags({**proposed, field: value}),
-                                 "-c", str(HERE/"launch11.c"), "-o", str(directory/(family+"-launch.o"))],
+                                 "-c", str(HERE/"launch11.cpp"), "-o", str(directory/(family+"-launch.o"))],
                                 capture_output=True, cwd=directory, text=True, timeout=120)
         if bool(result.returncode) != reject or (reject and "P11_REVIEW_"+field.upper() not in result.stderr):
             raise RuntimeError(f"Unexpected schedule check {family} {field}: {result.stderr}")
@@ -163,8 +166,8 @@ def matrix(cc, directory, build=None):
         if not build:
             subprocess.run([*cc, *checked, "-DP11_HOST=1", "-D"+selector+"=1",
                             *("-I"+str(p) for p in INCLUDE),
-                            *map(str, SOURCES), str(HERE/"host/test_partition11.c"), str(HERE/"host/stats11.c"),
-                            str(HERE/"host/trajectory11.c"),
+                            *map(str, SOURCES), str(HERE/"host/test_partition11.cpp"), str(HERE/"host/stats11.cpp"),
+                            str(HERE/"host/trajectory11.cpp"),
                             "-lm", "-o", str(exe)], cwd=directory, check=True, timeout=300)
         cases = subprocess.check_output([exe, "--cases"], text=True, timeout=10).splitlines()
         if len(set(cases)) != count or len(cases) != count or not {
@@ -250,7 +253,7 @@ def external(target, manifest, objects, bench12=False):
     dest = outside(objects)
     dest.mkdir(parents=True, exist_ok=False)
     selector = FAMILIES[target][0]
-    compiler = [str(files["compiler"]), "-I"+str(files["mapping"].parent), *cfg["flags"],
+    compiler = [str(files["compiler"]), "-I"+str(files["mapping"].parent), *cfg["flags"], *CXXFLAGS,
                 "-DP11_EXTERNAL=1", "-D"+selector+"=1", *review_flags(report), *("-I"+str(p) for p in INCLUDE)]
     sources = list(SOURCES)
     headers = list(HEADERS)
@@ -259,7 +262,7 @@ def external(target, manifest, objects, bench12=False):
         sources.extend(BENCH_SOURCES)
         headers.extend(BENCH_HEADERS)
     records = []
-    probe = dest/"abi-review.c"
+    probe = dest/"abi-review.cpp"
     probe.write_text(abi11.unit(report["layout"]), encoding="ascii", newline="\n")
     original = {src: digest(src) for src in [probe, *sources, *headers]}
     for index, source in enumerate([probe, *sources]):

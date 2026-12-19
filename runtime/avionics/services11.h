@@ -1,11 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * C11 type compatibility at the local adapter boundary. A project with
+ * C++20 type checks at the local C ABI boundary. A project with
  * different prototypes supplies named, reviewed wrappers in its mapping.
  * There is no claim about the supplier's underlying ABI or service behavior. */
 #ifndef SERVICES11_H
 #define SERVICES11_H
+/* This adapter is also compiled without hosted C++ library headers. */
+namespace p11_detail {
+template<class A,class B> inline constexpr bool same_type=false;
+template<class A> inline constexpr bool same_type<A,A> = true;
+}
 #define P11_SERVICE(sym,...) \
-    _Static_assert(_Generic(&(sym), void (*)(__VA_ARGS__):1, default:0), "P11_SIGNATURE_" #sym)
+    static_assert(p11_detail::same_type<decltype(&(sym)),void (*)(__VA_ARGS__)>, "P11_SIGNATURE_" #sym)
 
 P11_SERVICE(GET_PARTITION_STATUS,PARTITION_STATUS_TYPE *,RETURN_CODE_TYPE *);
 P11_SERVICE(CREATE_SAMPLING_PORT,NAME_TYPE,MESSAGE_SIZE_TYPE,PORT_DIRECTION_TYPE,
@@ -24,6 +29,6 @@ P11_SERVICE(RAISE_APPLICATION_ERROR,ERROR_CODE_TYPE,MESSAGE_ADDR_TYPE,MESSAGE_SI
 P11_SERVICE(STOP_SELF,void);
 #undef P11_SERVICE
 
-_Static_assert(_Generic(((PROCESS_ATTRIBUTE_TYPE *)0)->ENTRY_POINT, void (*)(void):1, default:0),
+static_assert(p11_detail::same_type<decltype(PROCESS_ATTRIBUTE_TYPE::ENTRY_POINT),void (*)(void)>,
                "P11_SIGNATURE_ENTRY_POINT");
 #endif

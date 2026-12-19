@@ -1,17 +1,19 @@
 # OpenTriplexFCS · Runtime / 运行手册
 
+[C++20 software entry points](../docs/Flight-Control.md) · [从驱动、估计到投票](../docs/Flight-Control.zh-CN.md)
+
 [v0.12 walkthrough](../docs/v012/Guide.md) · [v0.12 逐帧指南](../docs/v012/Guide.zh-CN.md) · [Host replay](../docs/v012/Replay.html)
 
 [Engineering review](../docs/v011/Review.md) · [工程评审](../docs/v011/Review.zh-CN.md) · [Reproduce](../docs/v011/Reproduce.md) · [复现](../docs/v011/Reproduce.zh-CN.md)
 
 | Program / 程序 | Scope / 范围 |
 |---|---|
-| [triplex_bench](../hardware/sil/main12.c) | Three sources, two paths and ten voting receivers. / 三个来源、双链路与十端表决。 |
-| [triplex_wire](../hardware/analysis/wire12.c) | 480 queue and delivery schedules. / 480 组排队与到达时间试验。 |
-| [bench_vxworks653, bench_integrity178](../hardware/partition/host12.c) | Checked bench launch under two host APEX bindings. / 两套 APEX 主机接口启动台架应用。 |
-| [triplex_tilt](tilt.c) | Six moving axes, four surfaces, three primary contexts and a 138 s target. / 六倾转轴、四舵面、三主通道、138 秒目标任务。 |
-| [triplex_common](common.c), [triplex_pad](pad.c) | Shared vertical errors and paired local measurements. / 垂向共因偏差和双局部测量。 |
-| [triplex_outages](outages.c) | Explicit source outages at seven starting points. / 七个起始条件下的明确失联。 |
+| [triplex_bench](../hardware/sil/main12.cpp) | Three sources, two paths and ten voting receivers. / 三个来源、双链路与十端表决。 |
+| [triplex_wire](../hardware/analysis/wire12.cpp) | 480 queue and delivery schedules. / 480 组排队与到达时间试验。 |
+| [bench_vxworks653, bench_integrity178](../hardware/partition/host12.cpp) | Checked bench launch under two host APEX bindings. / 两套 APEX 主机接口启动台架应用。 |
+| [triplex_tilt](tilt.cpp) | Six moving axes, four surfaces, three primary contexts and a 138 s target. / 六倾转轴、四舵面、三主通道、138 秒目标任务。 |
+| [triplex_common](common.cpp), [triplex_pad](pad.cpp) | Shared vertical errors and paired local measurements. / 垂向共因偏差和双局部测量。 |
+| [triplex_outages](outages.cpp) | Explicit source outages at seven starting points. / 七个起始条件下的明确失联。 |
 | [Two partition fixtures](avionics/README.md) · [双分区接口试验](avionics/README.zh-CN.md) | Alternative host layouts, staged state and fault injection. / 两套替代布局、状态暂存和故障注入。 |
 | [triplex_schedule](CYCLIC.md) | Synchronous executive with a staged hover application. / 同步执行器与双缓冲悬停应用。 |
 
@@ -26,17 +28,17 @@ The rest of this page describes `triplex_sil` unless another binary is named. It
 
 ## Quick checks / 复算步骤
 
-After the [CMake build](CMAKE.md), run from the repository root. The Python commands require Python 3.12 with the standard library. On Windows use `.exe` paths and replace `--cc clang` with `--zig` followed by the path to Zig 0.13.0. Use a fresh external directory for each batch.<br>
+After the [CMake build](CMAKE.md), run from the repository root. The Python commands require Python 3.12 with the standard library. On Windows use `.exe` paths and replace `--cc clang++` or `--cxx clang++` with `--zig` followed by the path to Zig 0.13.0. Use a fresh external directory for each batch.<br>
 按构建指南完成编译后，在仓库根目录运行。Windows 使用带 `.exe` 的路径，并把编译器选项替换为 `--zig` 加 Zig 0.13.0 路径。每次输出到仓库外新目录。
 
 ```sh
 ../triplex-build/triplex_schedule
 ../triplex-build/triplex_schedule --profile
 ../triplex-build/triplex_sil track 1 -0.65 -0.8 0.16 > ../track.csv
-python3 -B tools/check_api.py --cc clang
+python3 -B tools/check_api.py --cxx clang++
 python3 -B tools/scenarios.py ../triplex-build/triplex_sil --out ../trials
 python3 -B tools/plot.py ../trials ../height.svg
-python3 -B runtime/avionics/run.py --cc clang
+python3 -B runtime/avionics/run.py --cc clang++
 ```
 
 `triplex_schedule` uses a virtual clock with assigned callback costs. `--profile` measures host elapsed time within each slot without pacing the releases. It can fail on a busy machine. The staged example discards the pending hover image when the executive reports an error. Its final state switch is outside that measurement. Neither mode measures board deadlines.<br>
@@ -60,10 +62,10 @@ Every normal CLI run contains 3,000 steps of 5 ms. The first injection index is 
 ## Frame architecture / 主链
 
 1. [SWL](LOAD.md) uses a RAM-only two-slot configuration model. The start test checks profile 810, 2,400 kg, 5,000 µs and 10 kN. It cannot authenticate executable images. / 参数采用内存双槽，尚无真实安全启动或受控装载。
-2. [Sensors](OBSERVE.md) synthesize register bytes and frames for three contexts. Each runs drivers, calibration and a 15-state error filter. [Control](CONTROL.md) maps the selected target and each lane’s own estimate to thrust and body moments. / 三路传感器经过驱动、标定、姿态与导航估计，各自运行控制律。
-3. [Supervisor](src/triplex10.c) checks height, commands, pairwise state proximity and full-vector compatibility. A complete three-way match uses the candidate with the smallest summed squared output difference. Otherwise the nearest compatible pair provides one whole proposal. [Two backup instances](BACKUP.md) maintain a separate lower-order hover calculation. Both reuse the same backup implementation and the primary allocation solver. / 三路两两检查后选取一组完整指令。备份有独立状态，仍共享备份代码、分配器和主机。接管后只尝试回到局部原点悬停。
+2. [Sensors](OBSERVE.md) synthesize register bytes and frames for three contexts. Each runs drivers, calibration and the configured error-state filter (24 by default, 15 in the historical replay). [Control](CONTROL.md) maps the selected target and each lane’s own estimate to thrust and body moments. / 三路传感器经过驱动、标定、姿态与导航估计，各自运行控制律。
+3. [Supervisor](src/triplex10.cpp) checks height, commands, pairwise state proximity and full-vector compatibility. A complete three-way match uses the candidate with the smallest summed squared output difference. Otherwise the nearest compatible pair provides one whole proposal. [Two backup instances](BACKUP.md) maintain a separate lower-order hover calculation. Both reuse the same backup implementation and the primary allocation solver. / 三路两两检查后选取一组完整指令。备份有独立状态，仍共享备份代码、分配器和主机。接管后只尝试回到局部原点悬停。
 4. [Power, ground and tilt guards](GUARDS.md) inspect predicted loads and synthetic installation signals. The J24 feed map is fixed. Six units at 4 kN give 300 kW per zone under the illustrative power model. [Transition screening](TRANSITION.md) rejects the example with missing aerodynamic evidence. Even a valid discrete graph cannot enable transition in this plant. / 检查四区功率、空地信号和倾角。离散过渡计划检查不能启用真实倾转。
-5. [Endpoints](ENDPOINT.md) check synthetic authorization, age, epoch and consistency. They receive copies of the selected proposal. No distributed agreement, network clock, independent monitor or actuator bus is modeled. [Plant](src/plant10.c) uses two RK4 substeps, a 45 ms thrust lag and fixed vertical axes. There is no wind, ground, battery dynamics or aerodynamic surface model. / 端点共用选定向量，仅模拟提交与拒绝。动力学采用四阶积分与推力滞后，不包含接地、气动面或真实电池耦合。
+5. [Endpoints](ENDPOINT.md) check synthetic authorization, age, epoch and consistency. They receive copies of the selected proposal. No distributed agreement, network clock, independent monitor or actuator bus is modeled. [Plant](src/plant10.cpp) uses two RK4 substeps, a 45 ms thrust lag and fixed vertical axes. There is no wind, ground, battery dynamics or aerodynamic surface model. / 端点共用选定向量，仅模拟提交与拒绝。动力学采用四阶积分与推力滞后，不包含接地、气动面或真实电池耦合。
 6. [Cyclic execution](CYCLIC.md) and [APEX contract checks](avionics/README.md) are separate harnesses. Neither embeds a commercial kernel. / 静态调度与 APEX 调用契约分别测试，不含商业内核。
 
 ## Reading the CSV / 数据判读
@@ -71,4 +73,4 @@ Every normal CLI run contains 3,000 steps of 5 ms. The first injection index is 
 - `n_m,e_m,down_m,vdown_mps` are simulated position and vertical velocity, positive down. `qw,qx,qy,qz` rotate body FRD into NED. / 北东地坐标，向下为正，四元数从机体系转至导航系。
 - `eligible` is the primary candidate mask. `votes` is the permitted set, P1…P3 in bits 0…2 and B1/B2 in bits 3…4. `selected` is a zero-based source. `backup_available` is the local B1/B2 validity mask. / 候选掩码、许可掩码、实际选中来源、两路备份有效掩码。
 - `epoch` changes with the source set or isolation state. `isolated` follows the order LO, LI, LT, RO, RI, RT. The six `*_N` columns contain commanded thrust. `unmet` bits 0…3 indicate force, roll, pitch and yaw residuals. / 代次与许可或隔离变化对应，六个通道值为推力指令，未满足位依次表示总力及滚俯偏力矩。
-- `source` and `action` are [console diagnostics](src/annunciate10.c) only. They supply no cockpit procedure. / 控制台诊断仅供开发，不可当作驾驶舱处置程序。
+- `source` and `action` are [console diagnostics](src/annunciate10.cpp) only. They supply no cockpit procedure. / 控制台诊断仅供开发，不可当作驾驶舱处置程序。

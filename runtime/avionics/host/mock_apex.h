@@ -12,6 +12,10 @@
 #define T10_STACK_SIZE 65536
 #define T10_PRIORITY 20
 #define T10_TIME_IS_NS 1
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef int64_t SYSTEM_TIME_TYPE;
 typedef unsigned PROCESS_ID_TYPE;
 typedef enum { NO_ERROR, INVALID_MODE, TIMED_OUT } RETURN_CODE_TYPE;
@@ -32,4 +36,7 @@ void GET_TIME(SYSTEM_TIME_TYPE *,RETURN_CODE_TYPE *);
 void PERIODIC_WAIT(RETURN_CODE_TYPE *);
 void STOP_SELF(void);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

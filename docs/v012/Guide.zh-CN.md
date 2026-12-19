@@ -2,7 +2,7 @@
 
 [English](Guide.md) · [首页](../../README.zh-CN.md) · [故障回放](Replay.html) · [试验结果](Results.zh-CN.md) · [硬件](../../hardware/README.zh-CN.md) · [适航工作](Assurance.zh-CN.md)
 
-**运行环境。** 当前可执行的是 Windows 或 Linux 上的 C11 软件在环（SIL）系统。每次调用推进 5 ms 仿真时间，主循环频率 200 Hz。无需实时操作系统。VxWorks 653 和 INTEGRITY-178 是候选平台，均通过自建的 ARINC 653 APEX 接口替身运行相同的仿真应用。没有取得厂商 SDK、BSP 或目标硬件的运行证据。
+**运行环境。** 本页介绍历史 15-P 配置。当前默认 24-PID 的[独立飞控入口](../Flight-Control.zh-CN.md)另有说明。这里运行的是 Windows 或 Linux 上的 C++20 软件在环（SIL）系统。每次调用推进 5 ms 仿真时间，主循环频率 200 Hz。无需实时操作系统。VxWorks 653 和 INTEGRITY-178 是候选平台，均通过自建的 ARINC 653 APEX 接口替身运行相同的仿真应用。没有取得厂商 SDK、BSP 或目标硬件的运行证据。
 
 ![从传感器到控制分配和六自由度闭环](Flow.zh-CN.svg)
 
@@ -21,14 +21,14 @@
 
 ## 从源码运行
 
-在仓库根目录执行，使用仓库外的新构建目录。CMake 3.20+、Ninja、64 位 C11 编译器即可。下列命令启用严格回放运算，以便核对发布的状态摘要。普通开发可使用[默认构建](../../runtime/CMAKE.md)。测试及数据分析脚本另用 Python 3.12 标准库。
+在仓库根目录执行，使用仓库外的新构建目录。CMake 3.20+、Ninja、64 位 C++20 编译器即可。下列命令启用严格回放运算，以便核对发布的状态摘要。普通开发可使用[默认构建](../../runtime/CMAKE.md)。测试及数据分析脚本另用 Python 3.12 标准库。
 
 ### Windows PowerShell
 
 ```powershell
 $zig = (Get-Command zig.exe).Source
 $b = "../ot12-win"
-cmake -S . -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_REPLAY_MATH=ON
+cmake -S . -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_REPLAY_MATH=ON -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build $b --parallel 4
 ctest --test-dir $b --output-on-failure -j 2
 & "$b/triplex_bench.exe" --list
@@ -45,7 +45,7 @@ Import-Csv "$b/spi.csv" | Where-Object { $_.frame -in 199,200,201,219,220 } | Fo
 
 ```sh
 b=../ot12-linux
-cmake -S . -B "$b" -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_REPLAY_MATH=ON
+cmake -S . -B "$b" -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_REPLAY_MATH=ON -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build "$b" --parallel 4
 ctest --test-dir "$b" --output-on-failure -j 2
 "$b/triplex_bench" --list
@@ -56,25 +56,25 @@ awk -F, 'NR==1 || $1==199 || $1==200 || $1==201 || $1==219 || $1==220' "$b/spi.c
 "$b/bench_integrity178" nominal --frames 512 --warm
 ```
 
-`triplex_bench split --summary` 预期返回 3。正常完成返回 0，参数错误返回 2。`--frames` 必须覆盖该场景的注入起点，最大 27,600。`--stride` 在常规抽样以外额外保留事件附近的记录。可调参数见[命令入口](../../hardware/sil/main12.c)，默认注入见[场景库](../../hardware/sil/cases12.c)。
+`triplex_bench split --summary` 预期返回 3。正常完成返回 0，参数错误返回 2。`--frames` 必须覆盖该场景的注入起点，最大 27,600。`--stride` 在常规抽样以外额外保留事件附近的记录。可调参数见[命令入口](../../hardware/sil/main12.cpp)，默认注入见[场景库](../../hardware/sil/cases12.cpp)。
 
 ## 沿代码逐级读
 
-1. **任务和运动。** [m11_reference](../../runtime/src/reference11.c) 生成 138 秒的计划。前 2 秒悬停，14 秒到达 12 m，18 至 56 秒加速倾转，巡航到 65 秒，113 秒完成减速，119 秒开始下降，132 至 138 秒目标为 2 m 悬停。台架巡航目标 62 m/s。没有接地或完整备降模型。
-2. **设备和时间。** [observe10.c](../../runtime/src/observe10.c) 根据上一帧的飞机状态生成带量化、偏差和噪声的寄存器与字节流，交给下表的 C 驱动。每路保有独立的传感器记录和滤波器状态。压力触发时保存状态，3 帧后读回，按原时间戳重放最多 4 份输入。读取失败就放弃本次转换。差压用于空速与一致性检查，未当作第五种导航更新。
-3. **状态估计。** [nav15_step](../../engineering/sensors/frontend/nav15.c) 用机体前右下系（FRD）的比力与角速度传播姿态四元数、当地北东地系（NED）位置及速度。15 个误差量是位置、速度、小姿态角、加计偏置和陀螺偏置各三轴。[观测更新](../../engineering/sensors/frontend/nav_update.inc)按时间戳和新息处理气压、磁场及 GNSS。这里假设初始近水平、已知磁场、传感器共点且同步。
-4. **交叉检查。** [evaluate](../../runtime/src/mission11.c) 顺序调用 `acquire`、`monitor_air`、`actuators`、`exit_check` 和 `route`。检查局部高度与垂向速度、差压与地速减风、机翼承载估计、推力与角度回读、供电和退出可行性。部分偏差会中止倾转，另一些会停算。三路共用若干参考和监控逻辑。
-5. **控制和分配。** [f11_control](../../runtime/src/tilt_law11.c) 按高度、升降率、速度误差和机翼承载求总推力、俯仰及六个倾角指令。航迹、侧风和姿态回路计算滚转、俯仰、偏航力矩。[f11_allocate](../../runtime/src/tilt_alloc11.c) 依据当前倾角、力臂、动压和作动限制，用有界阻尼最小二乘与 Givens QR 求六路推力和四路舵偏。倾角由纵向律单独调度。[f11_recheck](../../runtime/src/tilt_recheck11.c) 再核查候选指令。
-6. **表决和传送。** `select_lane` 检查至少两条通道相容。一对相容时用该对，两对相容时选共同通道，三对相容时选总距离最小的通道。选择整套指令，避免把不同来源的作动量拼起来。`triplex_tilt` 直接调用 `m11_pick`。`triplex_bench` 增加[许可、双链路及十端表决](../../hardware/sil/bench12.c)，还核对原始候选。A/B 同源副本只有一票。所有接收端一致是集中式仿真条件。
-7. **闭环。** `enforce` 检查动作方向、分区功率及能量。[f11_integrate](../../runtime/src/tilt_plant11.c) 对有动态滞后的作动器和六自由度机体积分。台架每帧用两步 RK4。模拟器再用真值核查包线。成功后新状态驱动下一帧，失败时保留上次提交的状态。
+1. **任务和运动。** [m11_reference](../../runtime/src/reference11.cpp) 生成 138 秒的计划。前 2 秒悬停，14 秒到达 12 m，18 至 56 秒加速倾转，巡航到 65 秒，113 秒完成减速，119 秒开始下降，132 至 138 秒目标为 2 m 悬停。台架巡航目标 62 m/s。没有接地或完整备降模型。
+2. **设备和时间。** [observe10.cpp](../../runtime/src/observe10.cpp) 根据上一帧的飞机状态生成带量化、偏差和噪声的寄存器与字节流，交给下表的 C 驱动。每路保有独立的传感器记录和滤波器状态。压力触发时保存状态，3 帧后读回，按原时间戳重放最多 4 份输入。读取失败就放弃本次转换。差压用于空速与一致性检查，未当作第五种导航更新。
+3. **状态估计。** [nav15_step](../../engineering/sensors/frontend/nav15.cpp) 用机体前右下系（FRD）的比力与角速度传播姿态四元数、当地北东地系（NED）位置及速度。15 个误差量是位置、速度、小姿态角、加计偏置和陀螺偏置各三轴。[观测更新](../../engineering/sensors/frontend/nav_update.inc)按时间戳和新息处理气压、磁场及 GNSS。这里假设初始近水平、已知磁场、传感器共点且同步。
+4. **交叉检查。** [evaluate](../../runtime/src/mission11.cpp) 顺序调用 `acquire`、`monitor_air`、`actuators`、`exit_check` 和 `route`。检查局部高度与垂向速度、差压与地速减风、机翼承载估计、推力与角度回读、供电和退出可行性。部分偏差会中止倾转，另一些会停算。三路共用若干参考和监控逻辑。
+5. **控制和分配。** [f11_control](../../runtime/src/tilt_law11.cpp) 按高度、升降率、速度误差和机翼承载求总推力、俯仰及六个倾角指令。航迹、侧风和姿态回路计算滚转、俯仰、偏航力矩。[f11_allocate](../../runtime/src/tilt_alloc11.cpp) 依据当前倾角、力臂、动压和作动限制，用有界阻尼最小二乘与 Givens QR 求六路推力和四路舵偏。倾角由纵向律单独调度。[f11_recheck](../../runtime/src/tilt_recheck11.cpp) 再核查候选指令。
+6. **表决和传送。** `select_lane` 检查至少两条通道相容。一对相容时用该对，两对相容时选共同通道，三对相容时选总距离最小的通道。选择整套指令，避免把不同来源的作动量拼起来。`triplex_tilt` 直接调用 `m11_pick`。`triplex_bench` 增加[许可、双链路及十端表决](../../hardware/sil/bench12.cpp)，还核对原始候选。A/B 同源副本只有一票。所有接收端一致是集中式仿真条件。
+7. **闭环。** `enforce` 检查动作方向、分区功率及能量。[f11_integrate](../../runtime/src/tilt_plant11.cpp) 对有动态滞后的作动器和六自由度机体积分。台架每帧用两步 RK4。模拟器再用真值核查包线。成功后新状态驱动下一帧，失败时保留上次提交的状态。
 
 | 驱动 | 仿真接口与读取频率 | 用途 |
 |---|---|---|
-| [ICM-42688-P](../../engineering/sensors/drivers/icm42688p.c) | SPI，200 Hz | 惯性传播、角速率及比力 |
-| [BMP280](../../engineering/sensors/drivers/bmp280.c) | I²C，50 Hz，延迟 15 ms | 气压高度更新 |
-| [MS4525DO](../../engineering/sensors/drivers/ms4525do.c) | I²C，50 Hz | 差压、空速与交叉检查 |
-| [LIS3MDL](../../engineering/sensors/drivers/lis3mdl.c) | I²C，40 Hz | 磁场方向更新 |
-| [UBX-NAV-PVT](../../engineering/sensors/drivers/ubx_nav.c) | 模拟串口字节流，10 Hz | GNSS 位置、速度与报文检查 |
+| [ICM-42688-P](../../engineering/sensors/drivers/icm42688p.cpp) | SPI，200 Hz | 惯性传播、角速率及比力 |
+| [BMP280](../../engineering/sensors/drivers/bmp280.cpp) | I²C，50 Hz，延迟 15 ms | 气压高度更新 |
+| [MS4525DO](../../engineering/sensors/drivers/ms4525do.cpp) | I²C，50 Hz | 差压、空速与交叉检查 |
+| [LIS3MDL](../../engineering/sensors/drivers/lis3mdl.cpp) | I²C，40 Hz | 磁场方向更新 |
+| [UBX-NAV-PVT](../../engineering/sensors/drivers/ubx_nav.cpp) | 模拟串口字节流，10 Hz | GNSS 位置、速度与报文检查 |
 
 ## 怎样读输出
 
@@ -85,23 +85,26 @@ awk -F, 'NR==1 || $1==199 || $1==200 || $1==201 || $1==219 || $1==220' "$b/spi.c
 
 ## RTOS 和代码规模
 
-[分区应用](../../hardware/partition/app12.c)在备用缓冲区准备下一帧。外部 48 字节采样报文只允许执行预定义的仿真帧。先发送 `PREPARED` 诊断，经时钟检查再切换活动缓冲区。提交后超时已无法撤回。[分区时序与对象构建](../../runtime/avionics/README.zh-CN.md)记录了两套接口的差异。`triplex_schedule` 是[另一个悬停试验](../../runtime/CYCLIC.md)中的静态循环执行器。
+[分区应用](../../hardware/partition/app12.cpp)在备用缓冲区准备下一帧。外部 48 字节采样报文只允许执行预定义的仿真帧。先发送 `PREPARED` 诊断，经时钟检查再切换活动缓冲区。提交后超时已无法撤回。[分区时序与对象构建](../../runtime/avionics/README.zh-CN.md)记录了两套接口的差异。`triplex_schedule` 是[另一个悬停试验](../../runtime/CYCLIC.md)中的静态循环执行器。
 
 用 [T10 悬停仿真的三路重启试验](../../assurance/simulation/Interfaces.zh-CN.md)检查第一帧之前选中了哪个参数修订。命令 `triplex_sil track --restart 2 confirmed confirmed tried` 应返回 3，第三路回退到修订 1，不产生 CSV。
 
-运行 `python3 -B tools/source_count.py --files` 可复算每个文件。当前源码含[分布式仿真](../../simulation/distributed/README.zh-CN.md)，126 个 C 文件、46 个头文件和 1 个被包含的 C 片段共 **19,802 个物理行，18,143 个非空非纯注释行**。其中测试 5,085 行、主机程序与工具 3,488 行。余下 9,570 行仍包含模拟飞机、虚拟总线和接口定义。另有两份 Verilog 共 172 个物理行。口径见[统计脚本](../../tools/source_count.py)。代码量不代表装机规模或覆盖率。
+运行 `python3 -B tools/source_count.py --files` 可按文件复核。当前工程含 162 个 `.cpp` 文件，其中 **25,227 行包含代码**。两套[可独立链接的飞控软件库](../../engineering/control/FlightSources.cmake)共使用其中 29 个实现文件、**4,826 行**。这个子集不计头文件、测试、演示程序、机体和 Python 脚本。
 
-| C 代码分组 | 非空非纯注释行 | 包含内容 |
+加入 57 个 `.h`、5 个 `.hpp` 和 1 个 `.inc` 后，共 30,791 个物理行，28,063 个非空非纯注释行。扣除测试与主机程序还有 14,562 行，仍包含[分布式仿真](../../simulation/distributed/README.zh-CN.md)、模型和接口定义。另有两个 Verilog 文件共 172 个物理行。[统计规则](../../tools/source_count.py)会计算预处理指令和单独占行的括号。行数不能用于推算装机大小、覆盖率或安全等级。
+
+| C++ 源码和头文件分组 | 含代码的行 | 包含内容 |
 |---|---:|---|
-| 运行库 | 4,776 | 任务管理、控制律、分配、表决、仿真模型等 |
-| 仿真 | 1,898 | 场景入口、独立进程、运动接续、失站下降与虚拟外设 |
-| 传感器 | 831 | 设备驱动、标定、导航滤波及接口 |
-| 分区接入 | 797 | APEX 适配、启动、代次、编译检查 |
-| 台架 | 813 | 许可、传输、十端接收与分区应用 |
-| 早期控制及平台 | 455 | 早期控制、执行与监控接口 |
-| 主机程序和工具 | 3,488 | 各模拟器入口、主机 APEX 服务与工具 |
-| 测试 | 5,085 | C 单元测试与集成测试 |
+| 飞控算法 | 3,307 | C++ 接口、状态估计、制导、姿态与能量 |
+| 运行库 | 6,305 | 任务管理、控制律、分配、表决和模型 |
+| 仿真 | 1,928 | 场景入口、独立进程、失站下降与虚拟外设 |
+| 传感器 | 846 | 设备驱动、标定、基线导航及接口 |
+| 分区接入 | 838 | APEX 绑定、启动和代次检查 |
+| 台架 | 868 | 许可、传输、十端接收和分区应用 |
+| 早期控制及平台 | 470 | 早期控制、执行与监控接口 |
+| 主机程序与工具 | 4,536 | 各程序入口、探针和主机 APEX 服务 |
+| 测试 | 8,965 | 单元和集成检查 |
 
-使用 `python3 -B tools/source_count.py --all` 另列 Python、Verilog 与合计。它不包含构建脚本、文档、HTML 页面、图纸和数据。运行 `python3 -B tools/check_api.py --cc gcc` 可核验 30 份头文件中 147 个外部函数与 53 份实现文件的主机链接。
+使用 `python3 -B tools/source_count.py --all` 另列 Python、Verilog 与合计。构建清单、文档、页面、图纸和数据不计入。运行 `python3 -B tools/check_api.py --cxx g++`，用临时 C11 调用端链接默认 24-PID 配置的 168 个外部 C 接口，涉及 38 份公开头文件、70 份 C++ 实现。C++ 类通过独立安装示例验证。
 
 下一步可[复现 42 个工况和全量倾转试验](Results.zh-CN.md)，或[核对处理器、传感器和台架硬件的未决事项](Assurance.zh-CN.md)。

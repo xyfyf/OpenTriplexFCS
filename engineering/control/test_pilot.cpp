@@ -1,0 +1,378 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Controller-only input fixtures. No vehicle equations or fake timebase. */
+#include "pilot11.h"
+#include "vote11.h"
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static F11Pilot pilot;
+static F11PilotInput in;
+static F11PilotOutput out;
+
+static OtRoute route(unsigned entry)
+{
+    OtRoute r = {.count = 2, .entry = entry, .speed = 60.};
+    r.fix[0] = OtFix{0., -2000., 12., 0.};
+    r.fix[1] = OtFix{4200., -2000., 12., 0.};
+    return r;
+}
+
+static void start(unsigned entry, uint32_t frame)
+{
+    OtRoute path = route(entry);
+    F11Sense sample = {.density = 1.225, .mass = 2400., .winding = .5};
+    sample.nav.q[0] = 1.;
+    sample.nav.p[1] = -2000.;
+    sample.nav.p[2] = -12.;
+    for (unsigned i = 0; i < 6; ++i)
+        sample.feedback.thrust[i] = 2400. * F11_G / 6.;
+    if (entry == OT_FROM_CRUISE) {
+        double theta = .13;
+        sample.nav.q[0] = cos(theta * .5);
+        sample.nav.q[2] = sin(theta * .5);
+        sample.nav.v[0] = path.speed;
+        sample.speed = path.speed * cos(theta);
+        sample.wing_fraction = .98;
+        for (unsigned i = 0; i < 6; ++i) {
+            sample.feedback.thrust[i] = 740.;
+            sample.feedback.tilt[i] = F11_HALF_PI;
+        }
+        sample.feedback.surface[2] = sample.feedback.surface[3] = .11;
+    }
+    in = F11PilotInput{.frame = frame, .valid = 7};
+    for (unsigned i = 0; i < 3; ++i) {
+        in.lane[i] = sample;
+        in.sample_frame[i] = frame;
+    }
+    assert(f11_pilot_init(&pilot, &path, &sample.feedback, frame) == OT_PLAN_OK);
+}
+
+static void accept(void)
+{
+    const F11Actuators previous = pilot.previous;
+    assert(f11_pilot_step(&pilot, &in, &out) == F11_PILOT_OK);
+    assert(out.frame == in.frame && out.selected < 3u && (out.votes & (1u << out.selected)));
+    assert(m11_commands_equal(&pilot.previous, &out.action.command));
+    F11Flight flight = {out.target.request, previous, out.target.climb_accel};
+    assert(f11_publication_ok(&in.lane[out.selected], &flight, &out.action));
+    for (unsigned i = 0; i < 6; ++i) {
+        assert(fabs(previous.thrust[i] - pilot.previous.thrust[i]) < 200.000000001);
+        assert(fabs(previous.tilt[i] - pilot.previous.tilt[i]) < .00170000001);
+    }
+    for (unsigned j = 0; j < 4; ++j)
+        assert(fabs(previous.surface[j] - pilot.previous.surface[j]) < .0140000001);
+    ++in.frame;
+    for (unsigned i = 0; i < 3; ++i)
+        in.sample_frame[i] = in.frame;
+}
+
+static void reject(unsigned reason)
+{
+    F11Pilot saved;
+    F11PilotOutput before;
+    memcpy(&saved, &pilot, sizeof saved);
+    memcpy(&before, &out, sizeof before);
+    assert(f11_pilot_step(&pilot, &in, &out) == reason);
+    assert(!memcmp(&saved, &pilot, sizeof saved) && !memcmp(&before, &out, sizeof before));
+}
+
+static void quarantine(void)
+{
+    start(OT_FROM_HOVER, UINT32_MAX);
+    accept();
+    assert(!in.frame && out.votes == 7 && out.target.phase == OT_DEPART);
+    ++in.frame;
+    reject(F11_PILOT_SEQUENCE);
+    --in.frame;
+    in.sample_frame[0] = in.sample_frame[1] = UINT32_MAX;
+    reject(F11_PILOT_SENSORS);
+    in.sample_frame[1] = 0;
+    accept();
+    assert(out.sensed == 6 && out.votes == 6 && out.quarantine == 1);
+    for (unsigned i = 0; i < 19; ++i) {
+        accept();
+        assert(out.quarantine == 1 && out.votes == 6);
+    }
+    accept();
+    assert(!out.quarantine && out.votes == 7);
+    /* A nav divergence is grounds for isolation even at identical thrust. */
+    in.lane[2].nav.p[0] += 1.;
+    accept();
+    assert(out.quarantine == 4 && out.votes == 3 && out.computed == 7);
+    in.lane[2].nav.p[0] -= 1.;
+    in.valid = 5;
+    reject(F11_PILOT_CONSENSUS);
+    in.valid = 7;
+    for (unsigned i = 0; i < 20; ++i)
+        accept();
+    assert(!out.quarantine && out.votes == 7);
+    in.brake = 1u;
+    accept();
+    assert(out.brake && out.target.phase == OT_BRAKE);
+    in.brake = 0u;
+    accept();
+    assert(out.brake && out.target.phase >= OT_BRAKE);
+}
+static void bad_inputs(void)
+{
+    start(OT_FROM_HOVER, 0);
+    OtRoute r = route(OT_FROM_HOVER);
+    F11Actuators bad = pilot.previous;
+    bad.tilt[1] = 1.;
+    F11Pilot original;
+    memcpy(&original, &pilot, sizeof pilot);
+    assert(f11_pilot_init(&pilot, &r, &bad, 0) == OT_PLAN_INPUT);
+    assert(!memcmp(&original, &pilot, sizeof pilot));
+    in.lane[0].unavailable = in.lane[1].unavailable = 1;
+    reject(F11_PILOT_SENSORS);
+    in.lane[0].unavailable = in.lane[1].unavailable = 0;
+    in.lane[0].speed = in.lane[1].speed = 30.;
+    reject(F11_PILOT_SENSORS);
+    in.lane[0].speed = in.lane[1].speed = 0.;
+    in.lane[0].nav.p[0] = in.lane[1].nav.p[0] = 100.;
+    reject(F11_PILOT_PATH);
+    in.lane[0].nav.p[0] = in.lane[1].nav.p[0] = 0.;
+    in.lane[0].nav.omega[1] = in.lane[1].nav.omega[1] = NAN;
+    reject(F11_PILOT_SENSORS);
+    in.lane[0].nav.omega[1] = in.lane[1].nav.omega[1] = 0.;
+    accept();
+    in.lane[0].nav.p[1] -= 1.;
+    in.lane[1].nav.p[1] += 1.;
+    reject(F11_PILOT_CONSENSUS);
+    in.lane[0].nav.p[1] += 1.;
+    in.lane[1].nav.p[1] -= 1.;
+    accept();
+}
+
+static void wing_and_return(void)
+{
+    start(OT_FROM_CRUISE, 0);
+    for (unsigned i = 0; i < 60; ++i)
+        accept();
+    assert(out.votes == 7u && out.action.wing.mode == OT_WING);
+    assert(out.target.phase == OT_ENROUTE && out.action.wing.blend > 0.);
+    for (unsigned i = 0; i < 3; ++i)
+        pilot.lane[i].control.steps = UINT32_MAX;
+    accept();
+    assert(pilot.lane[0].control.steps == UINT32_MAX);
+    /* A single low-support channel cannot request a collective return. */
+    in.lane[0].wing_fraction = .30;
+    accept();
+    assert(out.votes == 6 && out.quarantine == 1 && !out.brake);
+    in.lane[1].wing_fraction = in.lane[2].wing_fraction = .30;
+    accept();
+    assert(out.action.wing.mode == OT_RELOAD && out.brake);
+    accept();
+    assert(out.target.phase == OT_BRAKE && out.target.request.intent == OT_INBOUND);
+}
+
+static void circular_reference(void)
+{
+    start(OT_FROM_CRUISE, 0);
+    F11Sense *m = &in.lane[0];
+    const double hdg = -2. * F11_HALF_PI + .01;
+    const double theta = .13;
+    m->nav.q[0] = cos(hdg / 2.) * cos(theta / 2.);
+    m->nav.q[1] = -sin(hdg / 2.) * sin(theta / 2.);
+    m->nav.q[2] = cos(hdg / 2.) * sin(theta / 2.);
+    m->nav.q[3] = sin(hdg / 2.) * cos(theta / 2.);
+    m->nav.v[0] = -60.;
+    m->nav.p[0] = m->nav.p[1] = 0.;
+    F11Flight request = {
+        .request = {.intent = OT_CRUISE,
+                    .path = {.kind = OT_ORBIT, .north = 0., .east = -3200., .radius = 3200.}},
+        .previous = m->feedback};
+    F11Target t = {.speed = 60., .altitude = 12.};
+    F11Action action;
+    F11Law state = {.pitch_ref = theta};
+    assert(f11_fly(&state, m, &t, &request, &action));
+    assert(action.wing.track.curvature > 0. && action.roll_ref > 0.);
+    /* Wrapped yaw error is about -.01 rather than an almost full turn. */
+    assert(fabs(state.rate.target[2]) < .06);
+    assert(f11_publication_ok(m, &request, &action));
+    F11Action damaged = action;
+    damaged.slew_mask ^= 1u;
+    assert(!f11_publication_ok(m, &request, &damaged));
+    damaged = action;
+    damaged.command.surface[1] += .025;
+    assert(!f11_publication_ok(m, &request, &damaged));
+    F11Law saved;
+    memcpy(&saved, &state, sizeof state);
+    assert(!f11_fly(&state, m, &t, &request, &action));
+    assert(!memcmp(&saved, &state, sizeof state));
+    assert(!f11_control(&state, m, &t, &action));
+    assert(!memcmp(&saved, &state, sizeof state));
+}
+
+static void staggered_braking(unsigned valid, int direction)
+{
+    start(OT_FROM_CRUISE, 0);
+    OtRoute path = route(OT_FROM_CRUISE);
+    path.fix[1].north = 1620.;
+    assert(f11_pilot_init(&pilot, &path, &pilot.previous, 0) == OT_PLAN_OK);
+    in.valid = valid;
+    for (unsigned k = 0; k <= 54; ++k) {
+        double n = 14.54 + .30 * k;
+        in.lane[0].nav.p[0] = n + direction * .17;
+        in.lane[1].nav.p[0] = n - (valid == 7 ? 0. : direction * .17);
+        in.lane[2].nav.p[0] = n - direction * .17;
+        accept();
+        assert(out.votes == valid && out.quarantine == (7u ^ valid));
+        if (k == 51 || k == 52) {
+            assert(out.target.phase == (k == 51 ? OT_ENROUTE : OT_BRAKE));
+            assert(out.brake == (unsigned)(k == 52));
+            if (valid == 7u) {
+                assert(out.gate_rule == F11_GATE_PAIR);
+                assert(out.realigned == ((k == 51) == (direction > 0) ? 1u : 4u));
+            } else
+                assert(out.gate_rule == F11_GATE_MIDPOINT && out.realigned == 3u);
+        }
+    }
+}
+static void invalid_crossing_witness(void)
+{
+    for (unsigned fault = 0; fault < 5; ++fault) {
+        start(OT_FROM_CRUISE, 0);
+        OtRoute path = route(OT_FROM_CRUISE);
+        path.fix[1].north = 1620.;
+        assert(f11_pilot_init(&pilot, &path, &pilot.previous, 0) == OT_PLAN_OK);
+        accept();
+        in.lane[0].nav.p[0] = 29.82;
+        in.lane[1].nav.p[0] = 30.12;
+        in.lane[2].nav.p[0] = 30.10;
+        auto& bad = in.lane[2];
+        if (fault == 0)
+            bad.nav.omega[2] = NAN;
+        if (fault == 1)
+            bad.nav.omega[2] = 2.1;
+        if (fault == 2)
+            bad.winding = .9;
+        if (fault == 3)
+            bad.cg[0] = .36;
+        // A failure after route sequencing also removes the witness.
+        if (fault == 4)
+            pilot.lane[2].control.pitch_ref = .5;
+        accept();
+        assert(out.votes == 3u && out.quarantine == 4u && !out.brake);
+        assert(out.target.phase == OT_ENROUTE && out.gate_rule == F11_GATE_MIDPOINT);
+    }
+}
+static void requalify(void)
+{
+    start(OT_FROM_CRUISE, 0);
+    for (unsigned i = 0; i < 65; ++i)
+        accept();
+    assert(out.action.wing.mode == OT_WING);
+    in.valid = 6;
+    accept();
+    assert(out.quarantine == 1 && out.votes == 6);
+    in.valid = 7;
+    accept();
+    assert(!pilot.lane[0].control.wing.returning && !pilot.lane[0].control.wing.stable);
+    assert(pilot.lane[0].control.wing.mode == OT_TRANSFER);
+    for (unsigned i = 0; i < 79; ++i) {
+        accept();
+        assert(out.votes == 6 && out.quarantine == 1 && !out.brake);
+    }
+    unsigned recovery = 0;
+    while (out.quarantine && recovery++ < 500u)
+        accept();
+    assert(out.votes == 7 && !out.brake && !out.quarantine);
+    in.valid = 5;
+    accept();
+    assert(out.votes == 5 && !out.brake);
+}
+static void long_absence(void)
+{
+    start(OT_FROM_HOVER, UINT32_MAX - 110u);
+    accept();
+    in.valid = 6;
+    for (unsigned i = 0; i < 200u; ++i)
+        accept();
+    in.valid = 7;
+    // A bad position, inconsistent peer epochs or a protected lane
+    // cannot use a long gap to reset the control history.
+    in.lane[0].nav.p[0] = 1.;
+    accept();
+    assert(out.quarantine == 1u && out.resynchronized == 0u);
+    in.lane[0].nav.p[0] = 0.;
+    pilot.lane[0].control.wing.protection = OT_HIGH_ALPHA;
+    accept();
+    assert(out.quarantine == 1u && out.resynchronized == 0u);
+    pilot.lane[0].control.wing.protection = 0;
+    pilot.lane[2].route.clock++;
+    accept();
+    assert(out.quarantine == 1u && out.resynchronized == 0u);
+    pilot.lane[2].route.clock--;
+    accept();
+    assert(out.resynchronized == 1u && out.quarantine == 1u && out.votes == 6u);
+    assert(out.computed == 7u && pilot.lane[0].route.clock == pilot.lane[1].route.clock);
+    for (unsigned i = 0; i < 18u; ++i) {
+        accept();
+        assert(out.votes == 6u);
+    }
+    accept();
+    assert(!out.quarantine && !out.resynchronized && out.votes == 7u);
+}
+static void publication_guards(void)
+{
+    start(OT_FROM_CRUISE, 0);
+    F11Sense *m = in.lane;
+    F11Flight flight = {
+        .request = {.intent = OT_INBOUND, .path = {.kind = OT_LINE, .east = -2000.}},
+        .previous = m->feedback};
+    F11Target t = {.speed = 60., .altitude = 12.};
+    F11Law state = {.pitch_ref = .13};
+    F11Action a;
+    assert(f11_fly(&state, m, &t, &flight, &a) && a.wing.mode == OT_RELOAD);
+    assert(f11_publication_ok(m, &flight, &a));
+    F11Action broken = a;
+    broken.pitch_ref = NAN;
+    assert(!f11_publication_ok(m, &flight, &broken));
+    broken = a;
+    broken.roll_ref = NAN;
+    assert(!f11_publication_ok(m, &flight, &broken));
+    broken = a;
+    broken.wing.mode = OT_ACCELERATE;
+    assert(!f11_publication_ok(m, &flight, &broken));
+    F11Sense broken_sample = *m;
+    memset(broken_sample.nav.q, 0, sizeof broken_sample.nav.q);
+    assert(!f11_publication_ok(&broken_sample, &flight, &a));
+    flight.request.intent = OT_INHIBIT;
+    assert(!f11_publication_ok(m, &flight, &a));
+    flight.request.intent = OT_INBOUND;
+    F11Action bad = a;
+    bad.tilt_ref = F11_HALF_PI - .33 * F11_DT;
+    for (unsigned i = 0; i < 6; ++i)
+        bad.command.tilt[i] = bad.tilt_ref;
+    assert(f11_recheck(m, &bad) && !f11_publication_ok(m, &flight, &bad));
+    bad = a;
+    bad.wing.tilt_ceiling = 1.;
+    assert(!f11_publication_ok(m, &flight, &bad));
+    flight.request.intent = OT_CRUISE;
+    flight.request.heading_limit = .64;
+    flight.request.path.course = .70;
+    flight.request.frame++;
+    assert(f11_fly(&state, m, &t, &flight, &a));
+    assert(a.yaw_ref == .64 && (a.wing.flags & OT_WIND_LIMIT));
+}
+
+int main(void)
+{
+    quarantine();
+    bad_inputs();
+    wing_and_return();
+    circular_reference();
+    for (int hand = -1; hand <= 1; hand += 2) {
+        staggered_braking(7u, hand);
+        staggered_braking(3u, hand);
+    }
+    requalify();
+    long_absence();
+    invalid_crossing_witness();
+    publication_guards();
+    puts("PASS controller-only triplex route, isolation, return, publication and wrap");
+    return 0;
+}

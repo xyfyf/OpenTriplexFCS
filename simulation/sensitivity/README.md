@@ -9,7 +9,7 @@
 Run from the repository root with Python 3.10+ and the standard library. Use a new output directory outside the repository. A build containing `triplex_node` can be reused. For Windows, see the Zig option in the root guide.
 
 ```sh
-cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-host --target triplex_node
 python -B -m unittest discover -s simulation/sensitivity -v
 python -B simulation/sensitivity/run.py --build ../ot-host --out ../ot-onsets

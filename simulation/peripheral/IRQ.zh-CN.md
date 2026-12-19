@@ -18,7 +18,7 @@ python3 -B simulation/peripheral/irq.py --zig zig --readback --out ../peripheral
 
 ## 处理器执行了哪些指令
 
-1. [irq.c](irq.c) 在 ELF 入口放置八个向量槽，分别设置 IRQ 栈和管理模式栈，清零预先填充非零值的 BSS。任务在屏蔽 IRQ 时发起编号 23 的 DMA 请求，使用 `cpsid i` 和 `cpsie i` 设置与清除 ARM CPSR 的 I 位。
+1. [irq.cpp](irq.cpp) 在 ELF 入口放置八个向量槽，分别设置 IRQ 栈和管理模式栈，清零预先填充非零值的 BSS。任务在屏蔽 IRQ 时发起编号 23 的 DMA 请求，使用 `cpsid i` 和 `cpsie i` 设置与清除 ARM CPSR 的 I 位。
 2. [irq_model.py](irq_model.py) 一次写入三个大端字，依次为可回绕时间戳、样本值和请求编号。传输完成后中断保持挂起。屏蔽或线路延迟可推迟服务。
 3. **IRQ 入口由程序合成。** [irq.py](irq.py) 在满足条件的指令边界暂停 Unicorn，切换到 IRQ 模式，设置 I 位，写入 SPSR 与 IRQ 模式的 LR，从 `0x10018` 恢复执行。ARM 代码实际执行向量跳转、入栈、邮箱拷贝、应答、出栈和 `subs pc, lr, #4` 异常返回。程序核对恢复后的 PC、CPSR、r0–r12 以及管理模式的 SP 和 LR。第一次应答丢失时中断仍挂起，再次进入只补应答，不重复采样。
 4. 前台任务读取邮箱与计时器，DMA 状态只在中断程序内读取。等待达到 320 刻度时优先超时，其次检查请求编号和无符号年龄。默认策略在屏蔽 IRQ 后按最后一次计时器读数检查年龄。较弱的对照分支仅按中断服务时的读数判定。取消会清除挂起事件，并阻止尚未发生的传输。

@@ -164,7 +164,7 @@ class Project(unittest.TestCase):
             self.cfg["target"] = family
             self.save()
             report = ports11.project(family, self.manifest)[2]
-            self.assertEqual(abi11.unit(report["layout"]).count("_Static_assert"), 32)
+            self.assertEqual(abi11.unit(report["layout"]).count("static_assert"), 32)
             for name in abi11.STRUCTS:
                 for flaw in ("omit", "wrong", "bool", "overlap", "outside", "align", "structure"):
                     with self.subTest(family=family, record=name, flaw=flaw):
@@ -192,6 +192,8 @@ class Project(unittest.TestCase):
     def test_receipt(self):
         def stub(args, **unused):
             # Unit test of the receipt only. No external compiler is run.
+            self.assertTrue(set(ports11.CXXFLAGS) <= set(args))
+            self.assertTrue(args[args.index("-c")+1].endswith(".cpp"))
             self.assertIn("-DP11_EXTERNAL=1", args)
             self.assertIn("-DP11_REVIEW_TICK_NS=1", args)
             self.assertIn("-DP11_REVIEW_MAJOR_NS=100000000", args)
@@ -207,8 +209,8 @@ class Project(unittest.TestCase):
             ports11.external("vxworks653", self.manifest, dest)
         receipt = contracts11.read(dest/"object-receipt.json")
         self.assertEqual(len(receipt["objects"]), 1+len(ports11.SOURCES))
-        self.assertEqual(receipt["objects"][0]["source"], "abi-review.c")
-        self.assertEqual(receipt["objects"][0]["source_sha256"], ports11.digest(dest/"abi-review.c"))
+        self.assertEqual(receipt["objects"][0]["source"], "abi-review.cpp")
+        self.assertEqual(receipt["objects"][0]["source_sha256"], ports11.digest(dest/"abi-review.cpp"))
         self.assertEqual(len(receipt["project_headers"]), len(ports11.HEADERS))
         self.assertEqual(receipt["status"], "OBJECTS_ONLY")
         self.assertEqual(receipt["hardware"], "NOT_RUN")
@@ -246,7 +248,7 @@ class Project(unittest.TestCase):
             units = {r["source"] for r in receipt["objects"]}
             for path in ports11.BENCH_SOURCES:
                 self.assertIn(path.relative_to(ports11.ROOT).as_posix(), units)
-            self.assertFalse(any(x.endswith(("main12.c", "host12.c")) for x in units))
+            self.assertFalse(any(x.endswith(("main12.cpp", "host12.cpp")) for x in units))
             headers = receipt["project_headers"]
             self.assertIn("engineering/sensors/frontend/nav_update.inc", headers)
             for path in ports11.BENCH_HEADERS:
@@ -257,7 +259,7 @@ class Project(unittest.TestCase):
         for argv, reason in [
             ([], "require an explicit --target family"),
             (["--target", "vxworks653"], "requires the explicit object-only build"),
-            (["--target", "integrity178", "--cc", "gcc"], "Host flags are incompatible"),
+            (["--target", "integrity178", "--cc", "g++"], "Host flags are incompatible"),
         ]:
             result = subprocess.run([sys.executable, "-B", script, "--bench12", *argv],
                                     text=True, capture_output=True, timeout=30)

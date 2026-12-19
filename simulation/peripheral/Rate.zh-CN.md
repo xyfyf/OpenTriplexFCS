@@ -21,15 +21,15 @@ python3 -B simulation/peripheral/rate.py --zig "$zig" --out ../rate-run
 ```
 
 [rate.py](rate.py) 与[共用运行器](r5f.py) 检查 Zig 0.13.0、Unicorn 2.1.4 和
-pyelftools 0.33。在临时目录中将 [rate_backup.c](../distributed/rate_backup.c)、
-[rate_task.c](rate_task.c) 和 Zig 自带的 musl `fabs` 编译为大端 ARM ELF。
+pyelftools 0.33。在临时目录中将 [rate_backup.cpp](../distributed/rate_backup.cpp)、
+[rate_task.cpp](rate_task.cpp) 和 Zig 自带的 musl `fabs` 编译为大端 ARM ELF。
 运行器启用 VFP，按照 [virtual.ld](virtual.ld) 检查代码、缓冲区和栈布局。
 每步必须恰好进入一次 `d13_rate_backup` 并在 1,000,000 条指令内返回。
 回放器不会从记录目录加载可执行文件。
 
 ## ARM 执行范围
 
-各通道分别保留自己的 C 估计器状态。48 字节输入含通道本地时标、有效标志、可信标志、
+各通道分别保留自己的 C++ 估计器状态。48 字节输入含通道本地时标、有效标志、可信标志、
 复位标志、两路垂向速率、跟踪器位置和加速度。本地时标归零时清空状态。
 72 字节输出含 6 个状态字段和 6 个双精度浮点数，包括独立积分、修正量、初始跳变与输出。
 ARM 输入和输出均不含发布采用位。
@@ -51,10 +51,10 @@ ARM 输入和输出均不含发布采用位。
 ## 核对已审计的主机轨迹
 
 用可信的主机构建生成[恢复实验](../descent/recovery.py)记录。验证命令会重放主机上的
-C 通道和被控对象。最后一条命令会先重跑 ARM 合成样例，再读取指定的单个场景目录。
+C++ 通道和被控对象。最后一条命令会先重跑 ARM 合成样例，再读取指定的单个场景目录。
 
 ```sh
-cmake -S . -B ../rate-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../rate-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../rate-host --target triplex_node
 python3 -B simulation/descent/recovery.py --build ../rate-host --id common-rate --out ../rate-input
 python3 -B simulation/descent/recovery.py --build ../rate-host --id common-rate --verify ../rate-input --replay
@@ -75,7 +75,7 @@ python3 -B simulation/peripheral/rate.py --zig "$zig" --trace ../rate-input/runs
 `doppler-bias`、`tracker-bias` 和 `tracker-drift`。读取器拒绝提前锁存、通道暂停、
 外站限推和网络故障。
 
-[主机工作进程](../distributed/worker.c) 只有在本通道已发布、失站诊断已生效、高度来源不可用，
+[主机工作进程](../distributed/worker.cpp) 只有在本通道已发布、失站诊断已生效、高度来源不可用，
 且本地备份已就绪时，才记录 `used`。计算失败或发布被否决时，备份可以继续推进，
 这一帧不会采用。回放器将上述条件与主机记录的采用位逐帧核对。
 `common-rate` 的 1,555 帧共进入 ARM 函数 4,665 次，其中 1,908 次就绪、1,896 次采用、

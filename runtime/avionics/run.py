@@ -20,7 +20,7 @@ CASES = (
 
 def compile_rejection(cc, extra, marker):
     proc = subprocess.run(
-        [*cc, *extra, "-fsyntax-only", str(HERE / "apex10.c")],
+        [*cc, *extra, "-fsyntax-only", str(HERE / "apex10.cpp")],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
     )
     if proc.returncode == 0 or marker not in proc.stdout:
@@ -33,15 +33,15 @@ def build(cc, root, application):
     if os.name == "nt":
         exe = exe.with_suffix(".exe")
     flags = ["-DT10_APEX_HOST_TEST=1", "-I" + str(HERE)]
-    sources = [HERE / "apex10.c", HERE / "host" / "test_contract.c"]
+    sources = [HERE / "apex10.cpp", HERE / "host" / "test_contract.cpp"]
     if application:
         flags.append("-DT10_LINK_APPLICATION=1")
         flags += ["-I" + str(x) for x in (
             RUNTIME / "include", ENGINEERING / "flight", ENGINEERING / "sensors" / "include"
         )]
-        sources += sorted((RUNTIME / "src").glob("*.c"))
+        sources += sorted((RUNTIME / "src").glob("*.cpp"))
         for folder in ("flight", "sensors/drivers", "sensors/frontend"):
-            sources += sorted((ENGINEERING / folder).glob("*.c"))
+            sources += sorted((ENGINEERING / folder).glob("*.cpp"))
     command = [*cc, *flags, *(str(p) for p in sources), "-o", str(exe)]
     if os.name != "nt":
         command.append("-lm")
@@ -62,8 +62,8 @@ def exercise(exe, scenario):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     compilers = parser.add_mutually_exclusive_group()
-    compilers.add_argument("--zig", metavar="PATH", help="Zig executable (zig cc)")
-    compilers.add_argument("--cc", metavar="PATH", help="Host C compiler, e.g. clang")
+    compilers.add_argument("--zig", metavar="PATH", help="Zig executable (zig c++)")
+    compilers.add_argument("--cc", metavar="PATH", help="Host C++20 compiler, e.g. g++ or clang++")
     parser.add_argument("--target", choices=("host", "vxworks653", "integrity178"), default="host")
     parser.add_argument("--contract-only", action="store_true", help="Run only the legacy APEX10 contract")
     parser.add_argument("--temp-dir", type=Path, help="Existing parent for temporary test files")
@@ -93,8 +93,8 @@ def main():
     # The absolute path remains valid inside the temporary build directory.
     cc = [str(Path(compiler).absolute())]
     if not opts.cc:
-        cc.append("cc")
-    cc += ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-UNDEBUG", "-fno-fast-math", "-ffp-contract=off"]
+        cc.append("c++")
+    cc += [*ports11.CXXFLAGS, "-O2", "-UNDEBUG"]
     compile_rejection(cc, [], "T10_APEX_PLATFORM_MAPPING_REQUIRED")
     compile_rejection(cc, ["-DT10_APEX_HOST_TEST=1", "-DT10_APEX_BINDING=1"],
                       "T10_APEX_MIXED_BINDINGS")

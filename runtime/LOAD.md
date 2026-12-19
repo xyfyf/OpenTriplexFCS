@@ -1,10 +1,10 @@
 # L10 dual-slot parameter loader · L10 双槽参数装载
 
-**Scope.** This C11 host model stores two parameter records in 128 bytes of caller-owned RAM. It never executes, installs or flashes an image. It contains no bootloader, device driver, network access or physical storage operation. The image ID is a label. CRC-32 detects some accidental corruption and provides **no authentication**. There is no cryptographic verification, trusted counter or protection against deliberate modification.
+**Scope.** This C++20 host model stores two parameter records in 128 bytes of caller-owned RAM. It never executes, installs or flashes an image. It contains no bootloader, device driver, network access or physical storage operation. The image ID is a label. CRC-32 detects some accidental corruption and provides **no authentication**. There is no cryptographic verification, trusted counter or protection against deliberate modification.
 
-**范围。** 这是一个 C11 主机配置加载模拟器。两份参数记录占用调用方提供的 128 字节内存。程序不执行、安装或刷写镜像，没有引导程序、设备驱动、网络访问或物理存储操作。镜像编号只是标签。CRC-32 可检出部分意外破坏，**没有认证能力**。本模块未提供密码学验证、可信计数器或防恶意篡改能力。
+**范围。** 这是一个 C++20 主机配置加载模拟器。两份参数记录占用调用方提供的 128 字节内存。程序不执行、安装或刷写镜像，没有引导程序、设备驱动、网络访问或物理存储操作。镜像编号只是标签。CRC-32 可检出部分意外破坏，**没有认证能力**。本模块未提供密码学验证、可信计数器或防恶意篡改能力。
 
-[API / 接口](include/load10.h) · [Implementation / 实现](src/load10.c) · [Tests / 试验](tests/test_load10.c) · [Three-lane restart](../assurance/simulation/Interfaces.md) · [三路重启](../assurance/simulation/Interfaces.zh-CN.md)
+[API / 接口](include/load10.h) · [Implementation / 实现](src/load10.cpp) · [Tests / 试验](tests/test_load10.cpp) · [Three-lane restart](../assurance/simulation/Interfaces.md) · [三路重启](../assurance/simulation/Interfaces.zh-CN.md)
 
 ## Startup contract · 启动约定
 
@@ -61,10 +61,10 @@ The programming order is 0–47, 52–63, 48–51. The three mutable marker word
 
 ## Reproduction and limits · 复现与边界
 
-From the repository root, use a C11 compiler or replace `cc` with `zig cc` on Windows and run the .exe. 从仓库根目录使用 C11 编译器，Windows 可将 `cc` 换为 `zig cc` 并运行生成的 .exe。
+From the repository root, use a C++20 compiler or replace `c++` with `zig c++` on Windows and run the .exe. 从仓库根目录使用 C++20 编译器，Windows 可将 `c++` 换为 `zig c++` 并运行生成的 .exe。
 
 ```sh
-cc -std=c11 -O2 -Wall -Wextra -Werror -Wconversion -I runtime/include runtime/src/load10.c runtime/tests/test_load10.c -o test_load10
+c++ -std=c++20 -O2 -fno-exceptions -fno-rtti -Wno-missing-field-initializers -Wall -Wextra -Werror -Wconversion -I runtime/include runtime/src/load10.cpp runtime/tests/test_load10.cpp -o test_load10
 ./test_load10
 ```
 

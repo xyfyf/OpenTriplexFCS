@@ -22,7 +22,7 @@
 使用 Python 3.10 或更高版本及标准库。从仓库根目录执行。已有结果时，从第 4 行开始，指定**一个场景的结果目录**。Windows 下可按根目录说明配置 Zig。
 
 ```sh
-cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-host --target triplex_node
 python -B simulation/distributed/run.py --build ../ot-host --case simulation/distributed/cases/loss-during-climb.json --case simulation/distributed/cases/loss-feedforward.json --out ../ot-review
 python -B simulation/viewer/build.py ../ot-review/loss-during-climb --out ../loss-during-climb.html

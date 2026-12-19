@@ -58,7 +58,7 @@ python3 -B tools/transition12.py --binary "$b/triplex_tilt"
 
 ```sh
 b=../ot12-study
-cmake -S . -B "$b" -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B "$b" -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build "$b" --parallel 4
 python3 -B tools/study11.py "$b" --out ../full-study --jobs 4 --repeat 1
 python3 -B tools/evidence11.py --extract ../full-study --data ../derived
@@ -82,7 +82,7 @@ python3 -B tools/transition12.py ../derived --binary "$b/triplex_tilt"
 
 ### 为什么两处绘图值发生变化
 
-[控制分配器](../../runtime/src/tilt_alloc11.c)使用 QR 旋转求解剩余自由度。从 D307 起，普通主机构建也按固定顺序计算旋转范数。取绝对值较大的项为 `h`，较小项为 `l`，在 `h > 0` 时使用 `h × sqrt(1 + (l / h)²)`，二者均为零时返回零。这样可以减少主机数学库对末几次旋转的影响。其他常规三角函数仍使用系统数学库。
+[控制分配器](../../runtime/src/tilt_alloc11.cpp)使用 QR 旋转求解剩余自由度。从 D307 起，普通主机构建也按固定顺序计算旋转范数。取绝对值较大的项为 `h`，较小项为 `l`，在 `h > 0` 时使用 `h × sqrt(1 + (l / h)²)`，二者均为零时返回零。这样可以减少主机数学库对末几次旋转的影响。其他常规三角函数仍使用系统数学库。
 
 [独立的差异表](data/qr-changes.csv)记录 1,939 个工况中 19 个工况的 40 项连续量变化，以及 `rating-actual` 的两个绘图值。离散状态、终止原因和已提交帧数不变。下表使用主机导出的十进制文本，精度高于绘图数据。
 

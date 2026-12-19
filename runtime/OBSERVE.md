@@ -4,7 +4,7 @@
 
 **Offline SIL only.** Each lane owns its register images, random streams, bus callbacks, calibration, clock, navigation covariance and short history. The algorithm, synthetic aircraft and process are shared. There is no physical I/O, physical segregation, target deadline assurance or flight approval.
 
-[API](include/observe10.h) · [C implementation](src/observe10.c) · [Independent analytical tests](tests/test_observe10.c)
+[API](include/observe10.h) · [C++ implementation](src/observe10.cpp) · [Independent analytical tests](tests/test_observe10.cpp)
 
 ## 数据路径 / Data path
 
@@ -45,9 +45,9 @@ The pressure sample belongs to the trigger time. On arrival, restore the pre-tri
 在仓库根目录使用 Zig 0.13.0，输出到临时目录。以下为 PowerShell 命令。Run at the repository root with Zig 0.13.0. PowerShell writes the executable to the temporary directory.
 
 ```powershell
-$s = (Get-ChildItem -Path engineering/sensors/drivers/*.c,engineering/sensors/frontend/*.c).FullName
+$s = (Get-ChildItem -Path engineering/sensors/drivers/*.cpp,engineering/sensors/frontend/*.cpp).FullName
 $exe = Join-Path $env:TEMP 'test_observe10.exe'
-zig cc -std=c11 -O2 -Wall -Wextra -Werror -Wconversion -ffp-contract=off -Iruntime/include -Iengineering/sensors/include runtime/src/observe10.c runtime/tests/test_observe10.c $s -o $exe
+zig c++ -std=c++20 -O2 -fno-exceptions -fno-rtti -Wno-missing-field-initializers -Wall -Wextra -Werror -Wconversion -ffp-contract=off -Iruntime/include -Iengineering/sensors/include runtime/src/observe10.cpp runtime/tests/test_observe10.cpp $s -o $exe
 if ($LASTEXITCODE -eq 0) { & $exe }
 ```
 

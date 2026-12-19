@@ -182,7 +182,8 @@ if root.is_relative_to(src) or root.is_relative_to(build) or root.exists():
     ap.error("Use a new directory outside the source and build trees")
 cache = (build/"CMakeCache.txt").read_text(encoding="utf-8-sig").splitlines()
 for line in ("CMAKE_PROJECT_NAME:STATIC=OpenTriplexFCS","BUILD_TESTING:BOOL=ON",
-             "CMAKE_BUILD_TYPE:STRING=Release","OPENTRIPLEX_REPLAY_MATH:BOOL=OFF"):
+             "CMAKE_BUILD_TYPE:STRING=Release","OPENTRIPLEX_REPLAY_MATH:BOOL=OFF",
+             "OPENTRIPLEX_NAV:STRING=15", "OPENTRIPLEX_RATE_PID:BOOL=OFF"):
     if line not in cache:
         ap.error("Expected "+line)
 # Inspect the ten named files before creating any destination. An image
@@ -206,7 +207,7 @@ for name,buf in payload.items():
     (root/"bin"/name).write_bytes(buf)
 here=root/"lab-source"
 here.mkdir()
-for name in ("lab.c","windows.c","lab.h"):
+for name in ("lab.cpp","windows.cpp","lab.h"):
     shutil.copyfile(source_dir/name, here/name)
 for name in ("LICENSE","NOTICE.md"):
     shutil.copyfile(src/name,root/name)

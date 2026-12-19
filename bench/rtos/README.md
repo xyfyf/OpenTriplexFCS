@@ -2,14 +2,15 @@
 
 [简体中文](README.zh-CN.md)
 
-[`periodic_probe.c`](periodic_probe.c) exercises two threads, a POSIX message queue and a periodic producer against synthetic data. The producer uses a monotonic clock and requests releases 5 ms apart. The queue uses a real-time clock for the receive timeout.
+[`periodic_probe.cpp`](periodic_probe.cpp) exercises two threads, a POSIX message queue and a periodic producer against synthetic data. The producer uses a monotonic clock and requests releases 5 ms apart. The queue uses a real-time clock for the receive timeout.
 
-Run from the repository root on Linux with a C11 compiler and POSIX message queue support.
+Run from the repository root on Linux with a C++20 compiler and POSIX message queue support.
 
 ```bash
 build_dir="$(mktemp -d)"
-cc -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -pthread \
-  bench/rtos/periodic_probe.c -lrt -o "$build_dir/periodic_probe"
+c++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -Wconversion \
+  -Wno-missing-field-initializers -fno-exceptions -fno-rtti -fno-fast-math -ffp-contract=off -pthread \
+  bench/rtos/periodic_probe.cpp -lrt -o "$build_dir/periodic_probe"
 "$build_dir/periodic_probe"
 ```
 

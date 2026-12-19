@@ -11,7 +11,7 @@ This offline experiment reads existing records. It does not alter the simulation
 Use Python 3.10+ and the standard library from the repository root. If the current [distributed runner](../distributed/run.py) has already produced a local D307 run, start at the fourth command. Keep all generated evidence outside the repository.
 
 ```sh
-cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-host --target triplex_node
 python -B simulation/distributed/run.py --build ../ot-host --out ../ot-records
 python -B -m unittest discover -s simulation/feedback -v
@@ -25,13 +25,13 @@ In three fresh Python processes, median wall time for the JSON check was 5.806 s
 
 ## What the diagnostic can see
 
-Each [shadow monitor](monitor.py) gets only its own previously transmitted six thrust proposals, generation, local clock and a simulated six-station readback with quality and time information. The [reader](evidence.py) converts recorded actuator thrusts into half-newton counts, rounding ties up as in [lane.c](../distributed/lane.c). The three monitors share the same underlying sensor model. A unanimous result can reflect a common readback error.
+Each [shadow monitor](monitor.py) gets only its own previously transmitted six thrust proposals, generation, local clock and a simulated six-station readback with quality and time information. The [reader](evidence.py) converts recorded actuator thrusts into half-newton counts, rounding ties up as in [lane.cpp](../distributed/lane.cpp). The three monitors share the same underlying sensor model. A unanimous result can reflect a common readback error.
 
 An input frame lasts 5 ms. Proposal `u[k]` acts over interval `k` in this discrete model. The resulting readback is stamped `s = k + 1`. If it reaches the monitor at boundary `t = s + d`, the **recent** rule compares against `u[t−1]` and the **aligned** rule against `u[s−1]`. The terminal plant sample is never presented to a fictitious extra lane tick. The transport experiment delays only the readback sent to these offline observers. The original control loop and packet timing remain unchanged.
 
 Both rules require consecutive valid samples, a trusted timestamp and an age of zero through five frames. Five is the study's chosen history depth. Expired, duplicate, reordered, future or invalid samples break the evidence sequence. A missing proposal or sender restart also clears proposal history. Skipped comparisons are unassessed. They provide no evidence that a station is healthy.
 
-The loss screens adapt [M11's actuator checks](../../runtime/src/mission11.c). Here the local proposal can differ from what a receiver adopted. Both screens use quantized thrust. Let `p` and `q` be the preceding and current readings in N and `u` the chosen local proposal. Both screens require `u > 300 N`.
+The loss screens adapt [M11's actuator checks](../../runtime/src/mission11.cpp). Here the local proposal can differ from what a receiver adopted. Both screens use quantized thrust. Let `p` and `q` be the preceding and current readings in N and `u` the chosen local proposal. Both screens require `u > 300 N`.
 
 - Compute `b = p + c × (u − p)` with `c = 0.222` for a decrease in request relative to the reading and `0.019` otherwise. After three consecutive comparisons with `q < b − 4 N` and `q < p − 3 N`, flag a suspicion if `q < 0.90u` and `q < 3400 N`.
 - A second screen flags 18 consecutive comparisons with `q < 0.25u`.

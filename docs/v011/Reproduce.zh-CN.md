@@ -7,7 +7,7 @@
 ## 选择复现深度
 
 - **只看证据**　下载仓库后直接在浏览器打开 `docs/v011/Review.html`。语言切换在右上角。可离线使用。到「试验索引」搜索 `NO_EXIT` 或 `adc-raw`，选择对应命令。到「RTOS 主机」切换候选、故障、计时记录与延迟位置。
-- **运行单例**　使用 64 位主机、CMake 3.20+、Ninja 及 GCC、Clang 或 Zig 0.13.0。不需要供应商开发包。C11 主程序无外部 Python 依赖。
+- **运行单例**　使用 64 位主机、CMake 3.20+、Ninja 及 GCC、Clang 或 Zig 0.13.0。不需要供应商开发包。C++20 主程序无外部 Python 依赖。
 - **重算矩阵**　另需 Python 3.12。除最后一节的独立数值检查与指令仿真外，研究脚本只用标准库。以下均从仓库根目录执行。构建、原始记录与复核目录放在仓库外。每次采集使用新路径，保留上次数据。
 
 ## 编译与快速核对
@@ -16,14 +16,14 @@ Linux 示例使用 GCC。将 `gcc` 换为 `clang` 时请另建目录。
 
 ```sh
 b=../triplex-build
-cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc
+cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build "$b" --parallel 4
 ctest --test-dir "$b" --output-on-failure -j 2
 "$b/triplex_tilt" nominal --summary
 "$b/triplex_tilt" nominal --stride 10 > "$b/nominal.csv"
 "$b/host_vxworks653" tilt_checked_pre
 "$b/host_integrity178" tilt_checked_post
-python3 -B runtime/avionics/run.py --cc gcc --build "$b"
+python3 -B runtime/avionics/run.py --cc g++ --build "$b"
 ```
 
 Windows 示例使用 PowerShell 7、Zig 0.13.0 和 Python 启动器。每一步核查 `$LASTEXITCODE`。若已激活虚拟环境，可把 `py -3.12` 改为 `python`。
@@ -31,7 +31,7 @@ Windows 示例使用 PowerShell 7、Zig 0.13.0 和 Python 启动器。每一步�
 ```powershell
 $zig = (Get-Command zig.exe).Source
 $b = "../triplex-zig"
-cmake -S . -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build $b --parallel 4
 ctest --test-dir $b --output-on-failure -j 2
 & "$b/triplex_tilt.exe" nominal --summary
@@ -41,7 +41,7 @@ ctest --test-dir $b --output-on-failure -j 2
 py -3.12 -B runtime/avionics/run.py --zig $zig --build $b
 ```
 
-默认构建保留断言、禁止快速数学优化和浮点融合。`BUILD_TESTING` 须为 `ON` 才有两套主机程序。当前注册 95 个 CTest 测试，含 8 个延迟注入与 6 个启动回归。`run.py` 另做接口编译拒绝、旧版契约和两套主机用例。省略 `--build` 可核查独立编译路径。未提供受控资料时，指定 `--target vxworks653` 或 `--target integrity178` 将以 2 拒绝，绝不转用主机接口。
+默认构建保留断言、禁止快速数学优化和浮点融合。`BUILD_TESTING` 须为 `ON` 才有两套主机程序。CTest 注册的测试，含 8 个延迟注入与 6 个启动回归。`run.py` 另做接口编译拒绝、旧版契约和两套主机用例。省略 `--build` 可核查独立编译路径。未提供受控资料时，指定 `--target vxworks653` 或 `--target integrity178` 将以 2 拒绝，绝不转用主机接口。
 
 ## 先跑一次反例
 
@@ -57,7 +57,7 @@ py -3.12 -B runtime/avionics/run.py --zig $zig --build $b
 
 首条为预期停算，在启用 `set -e` 的脚本内请单独处理其退出码。2,400 kg 时，失去 0 号站后提交 1,003 帧，以 `STOP / NO_EXIT` 结束。2,100 kg 时进入 `RETAIN` 并算到终点。两者都没有证明安全着陆。两套主机的 `tilt_checked_pre` 与 `tilt_checked_post` 各发送 7,609 个诊断，只有前者能在切换前丢弃该帧。
 
-[倾转入口](../../runtime/tilt.c)的标准输出默认为 CSV，标准错误为 `TILT` 摘要。`--summary` 只保留摘要。`--states` 为每帧 392 字节的二进制流，仅供脚本捕获，勿直接显示在控制台。`--stride` 控制 CSV 步长，不能对二进制流抽样。不要把标准错误混入数据。
+[倾转入口](../../runtime/tilt.cpp)的标准输出默认为 CSV，标准错误为 `TILT` 摘要。`--summary` 只保留摘要。`--states` 为每帧 392 字节的二进制流，仅供脚本捕获，勿直接显示在控制台。`--stride` 控制 CSV 步长，不能对二进制流抽样。不要把标准错误混入数据。
 
 | 退出码 | `triplex_tilt` 的含义 |
 |---|---|
@@ -117,10 +117,10 @@ python3 -B tools/view11.py --check
 本次使用 NumPy 2.5.5、SciPy 1.18.1 做分配与静力数值复核，mpmath 1.3.0 做高精度数学对照，Unicorn 2.1.4 和 pyelftools 0.33 做大端指令仿真。均为独立开发依赖。请在隔离环境按本地审查流程安装。前两类脚本可改用 `--zig /path/to/zig`。
 
 ```sh
-python3 -B tools/check_api.py --cc gcc
-python3 -B tools/allocation_oracle11.py --cc gcc --cases 10000 --intervals 2500
-python3 -B tools/allocation_oracle11.py --cc gcc --cases 10000 --intervals 2500 --replay-math
-python3 -B tools/math_oracle11.py --cc gcc --cases 25000
+python3 -B tools/check_api.py --cxx g++
+python3 -B tools/allocation_oracle11.py --cxx g++ --cases 10000 --intervals 2500
+python3 -B tools/allocation_oracle11.py --cxx g++ --cases 10000 --intervals 2500 --replay-math
+python3 -B tools/math_oracle11.py --cxx g++ --cases 25000
 python3 -B runtime/avionics/cross11.py --zig /path/to/zig
 ```
 

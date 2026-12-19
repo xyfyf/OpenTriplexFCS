@@ -11,7 +11,7 @@
 | E | 1,656,000 | 0.5466 ms | 0 |
 | F | 1,656,000 | 48.2413 ms | 722 |
 
-[观察器](../../runtime/avionics/host/stats11.c)从帧内第一次 `GET_TIME` 计到 `PERIODIC_WAIT` 或 `STOP_SELF` 入口，用系统单调时钟，包含测试插桩。`peak_frame` 从 0 编号。F 最长一次在 `vxworks653 / tilt_jam / 1` 的第 5,652 帧，约为 5 ms 周期的 9.65 倍。**主机连续运行，模拟释放时刻由脚本提供。** 脚本可以按期提交，同时桌面操作系统上的回调已经超过窗口。这里没有测量实际分区释放抖动、抢占阻塞上界或目标 WCET。
+[观察器](../../runtime/avionics/host/stats11.cpp)从帧内第一次 `GET_TIME` 计到 `PERIODIC_WAIT` 或 `STOP_SELF` 入口，用系统单调时钟，包含测试插桩。`peak_frame` 从 0 编号。F 最长一次在 `vxworks653 / tilt_jam / 1` 的第 5,652 帧，约为 5 ms 周期的 9.65 倍。**主机连续运行，模拟释放时刻由脚本提供。** 脚本可以按期提交，同时桌面操作系统上的回调已经超过窗口。这里没有测量实际分区释放抖动、抢占阻塞上界或目标 WCET。
 
 [延迟试验](../../tools/stalls11.py)把两次共 120 个观测峰值和 73 个边界值作为假设的额外暂停，在两帧悬停试验的第二帧分别从释放、读取、计算、提交前或提交中开始施加。每个值用于两套接口、4 个计时模型、5 个位置，合计 [7,720 组](portability/delays.csv)。它只借用了延迟幅值。没有复原真实事件顺序，也没有把一次回调总时长认定为某个操作的实测延迟。
 
@@ -49,7 +49,7 @@ python3 -B tools/stalls11.py "$b" --jobs 4 --out ../placements.csv
 | `loss2-35` · `loss2 --onset 35` | 8 | 27,455 | 12.49052 N |
 | `lag-55` · `loss2 --onset 38 --thrust-tau 0.25` | 17 | 27,212 | 14.40113 N |
 
-[25 条事件](portability/selection.csv)均在 2 号站失效、`votes=7` 且保持前飞时出现。两条轨迹都以 `FORWARD` 结束。[选通算法](../../runtime/src/mission11.c)在三对相容时比较距离和，严格按更小的分数改选。接近并列时微小的数值变化可以改变整组指令的来源。默认路径和反例均保留。该差异尚未得到可接受性评价。
+[25 条事件](portability/selection.csv)均在 2 号站失效、`votes=7` 且保持前飞时出现。两条轨迹都以 `FORWARD` 结束。[选通算法](../../runtime/src/mission11.cpp)在三对相容时比较距离和，严格按更小的分数改选。接近并列时微小的数值变化可以改变整组指令的来源。默认路径和反例均保留。该差异尚未得到可接受性评价。
 
 ## 可选的有界回放
 
@@ -66,7 +66,9 @@ python3 -B tools/stalls11.py "$b" --jobs 4 --out ../placements.csv
 ```sh
 for cc in gcc clang; do
   d="../replay-$cc"
-  cmake -S . -B "$d" -G Ninja -DCMAKE_C_COMPILER="$cc" -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_REPLAY_MATH=ON
+  cxx=g++
+  if [ "$cc" = clang ]; then cxx=clang++; fi
+  cmake -S . -B "$d" -G Ninja -DCMAKE_CXX_COMPILER="$cxx" -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_REPLAY_MATH=ON -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
   cmake --build "$d" --parallel 4
 done
 a=../replay-gcc

@@ -4,20 +4,20 @@
 
 ## 可选低速下降试验
 
-[失站下降对照](../descent/README.zh-CN.md)单独生成场景，默认控制仍按原航线跟踪。将 `descent` 设为 `isolate`、`direct`、`local` 或 `endpoint`，可对 0、3 号站启用[通道本地判据](descent.c)。`confirm_frames` 取 3 或 6。`sample` 和 `windowed` 支持两种长度，`integrated` 需要 6。`feedback_noise_n` 取 5、25 或 50 N。`thrust_tau_ms` 在 45 至 250 间取整数，只传给机体。省略时沿用原始量化和 45 ms 的时间常数。
+[失站下降对照](../descent/README.zh-CN.md)单独生成场景，默认控制仍按原航线跟踪。将 `descent` 设为 `isolate`、`direct`、`local` 或 `endpoint`，可对 0、3 号站启用[通道本地判据](descent.cpp)。`confirm_frames` 取 3 或 6。`sample` 和 `windowed` 支持两种长度，`integrated` 需要 6。`feedback_noise_n` 取 5、25 或 50 N。`thrust_tau_ms` 在 45 至 250 间取整数，只传给机体。省略时沿用原始量化和 45 ms 的时间常数。
 
 四项高度检查均启用后，主动下降可将 `coast_ms` 设为 500。`coast_control: true` 还会在确认前约束用于控制的本地高度副本。辅助源不可用的告警保留。私有轨迹可增加 `descent`、`coast` 和 `coast_control`，OT12 格式及 104 列摘要保持不变。[独立复算](descent_check.py)从历史观测和已发提案重建证据。事件不能在运行中切换策略。
 
-[恢复试验](../descent/Recovery.zh-CN.md)增加两种六区间证据。`sustained` 检查末段加速度与对侧推力，`compensated` 另估计其他五站的响应。`rate_backup: true` 需要启用 `coast_control`。三路分别维护从静止开始的惯性历史，只有失站确认后才能采用备份垂速。该试验在私有轨迹中增加 `rate_backup`，每路依次为起始积分有效、连续可信数、持续区间数、就绪、已用、拒绝、恢复、惯性积分垂速、备份垂速。拒绝与恢复只在退出当帧置位。详见[实现](rate_backup.c)和[逐帧复核](rate_check.py)。
+[恢复试验](../descent/Recovery.zh-CN.md)增加两种六区间证据。`sustained` 检查末段加速度与对侧推力，`compensated` 另估计其他五站的响应。`rate_backup: true` 需要启用 `coast_control`。三路分别维护从静止开始的惯性历史，只有失站确认后才能采用备份垂速。该试验在私有轨迹中增加 `rate_backup`，每路依次为起始积分有效、连续可信数、持续区间数、就绪、已用、拒绝、恢复、惯性积分垂速、备份垂速。拒绝与恢复只在退出当帧置位。详见[实现](rate_backup.cpp)和[逐帧复核](rate_check.py)。
 
 **第 200 帧，十个接收端都有多数票，飞机收到的整组指令却可能没有任何一条通道提出过。** 这是 [station-split](cases/station-split.json) 的可复现结果。在本实验中，各接收端只更新自己的执行器。即使选源不一致，飞机也会按实际拼出的指令继续运动。
 
 ## 先看第 200 帧
 
-从仓库根目录运行。需要 Python 3.10 以上版本、CMake 3.20 以上版本、Ninja 和 C11 编译器。Windows 可按 [PowerShell 构建指南](../../docs/v012/Guide.zh-CN.md)配置 Zig。请使用新的输出目录，在本机用浏览器打开 `station-split.html`。
+从仓库根目录运行。需要 Python 3.10 以上版本、CMake 3.20 以上版本、Ninja 和 C++20 编译器。Windows 可按 [PowerShell 构建指南](../../docs/v012/Guide.zh-CN.md)配置 Zig。请使用新的输出目录，在本机用浏览器打开 `station-split.html`。
 
 ```sh
-cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-host --target triplex_node
 python -B simulation/distributed/run.py --build ../ot-host --case simulation/distributed/cases/station-split.json --out ../ot-one
 python -B simulation/viewer/build.py ../ot-one/station-split --out ../station-split.html
@@ -39,7 +39,7 @@ python -B assurance/simulation/test_distributed.py --run ../ot-all --full
 
 省略上面所有 `--full` 可仅跑 38 个短场景，共 30,778 帧。完整回归增加四条 138 s 任务，共 **42 例、141,178 帧**，输出约 687 MiB。可重复指定 `--case` 选择自定义文件。复核时使用相同输入集合、工具和可执行文件。
 
-每例写出原始 `scenario.json`、逐帧 `trace.jsonl`、104 列 `summary.csv`、`receipt.json` 和本机诊断 `stderr.txt`。`--verify` 只读复核已有记录，不重启 C 仿真。它解析报文、重建选源和指令、复算运动，并核对程序、脚本和记录的摘要。[通道重放](replay_lanes.py)另外执行可信本地构建的三条通道和机体，精确比较报文字节、未发送通道的输出、原始与替代估计、惯性证据、控制分配和机体状态。它用记录的请求驱动机体，仍需独立核对表决。D307 私有进程协议需配套构建并重新生成记录。回执无签名。请将运行目录、生成的 HTML 和日志放在仓库外。
+每例写出原始 `scenario.json`、逐帧 `trace.jsonl`、104 列 `summary.csv`、`receipt.json` 和本机诊断 `stderr.txt`。`--verify` 只读复核已有记录，不重启 C++ 仿真。它解析报文、重建选源和指令、复算运动，并核对程序、脚本和记录的摘要。[通道重放](replay_lanes.py)另外执行可信本地构建的三条通道和机体，精确比较报文字节、未发送通道的输出、原始与替代估计、惯性证据、控制分配和机体状态。它用记录的请求驱动机体，仍需独立核对表决。D307 私有进程协议需配套构建并重新生成记录。回执无签名。请将运行目录、生成的 HTML 和日志放在仓库外。
 
 ## 每 5 ms 发生什么
 
@@ -56,11 +56,11 @@ flowchart LR
     M -.-> R["离线数值复算和安全评审"]
 ```
 
-1. [调度器](execute.py)推进统一的合成时间。每条[通道](lane.c)拥有单独的设备、导航滤波、控制律、分配器和许可状态。虚拟器件接收同一帧的机体真值、作动器反馈和动压。控制器只从测量、估计与预装直线航迹构造请求。该构型假定质量 2,400 kg、零重心偏移、静风和固定几何。
-2. 每个允许发送的通道在本地第 3,200 µs 释放两份 [OT12](../../hardware/sil/transport12.c) 报文。每份 272 字节，含代次、帧号、时间戳、状态、指令和 CRC32C。A、B 默认延迟分别为 100、200 µs。发送时钟偏差改变物理发送时刻，接收时钟偏差改变本地到达时间戳。帧号必须匹配，年龄须在 0–200 µs 内，含边界。跨帧滞留的报文在重启后仍可到达。
-3. [接收端](receiver.c)按通道去重。三路均相容时选择与另外两路总距离最小的提案。只剩两路相容时选用相容组的一个成员。端点 0–5 分别更新一站推力与倾角，6–9 各更新一个舵面。缺少相容对则保持上次输出，首次收件前使用初始悬停配平。未设保持时限，这可能导致持续使用过时指令。
-4. 调度器直接拼接 16 项请求，无全局否决或回滚。[机体进程](worker.c)用两次 RK4 子步推进 5 ms。基线将本帧所选指令用于整个区间。报文延迟会影响接收资格，基线积分未计入帧内的传输与计算等待时间。可选 [`latch_us`](Timing.zh-CN.md) 在假设物理时刻关闭本帧收件，在此之前使用上次请求。`station-loss` 只改变机体推力响应，控制器没有直接读取故障表。离线[表决复核](ballot.py)、[逐帧审计](audit.py)和[独立积分](../reference/README.zh-CN.md)只观察结果。
-5. 三个通道、十个接收端、一个机体共 14 个 C 子进程，另有 Python 调度器。进程分离可隔离各自内存状态。它们共享主机、代码、模型、场景时基和帧边界。时钟漂移只影响报文时序。进程卡死会中止宿主试验。`lane-pause` 是显式注入，不能证明异步调度、真实最坏执行时间或物理独立性。
+1. [调度器](execute.py)推进统一的合成时间。每条[通道](lane.cpp)拥有单独的设备、导航滤波、控制律、分配器和许可状态。虚拟器件接收同一帧的机体真值、作动器反馈和动压。控制器只从测量、估计与预装直线航迹构造请求。该构型假定质量 2,400 kg、零重心偏移、静风和固定几何。
+2. 每个允许发送的通道在本地第 3,200 µs 释放两份 [OT12](../../hardware/sil/transport12.cpp) 报文。每份 272 字节，含代次、帧号、时间戳、状态、指令和 CRC32C。A、B 默认延迟分别为 100、200 µs。发送时钟偏差改变物理发送时刻，接收时钟偏差改变本地到达时间戳。帧号必须匹配，年龄须在 0–200 µs 内，含边界。跨帧滞留的报文在重启后仍可到达。
+3. [接收端](receiver.cpp)按通道去重。三路均相容时选择与另外两路总距离最小的提案。只剩两路相容时选用相容组的一个成员。端点 0–5 分别更新一站推力与倾角，6–9 各更新一个舵面。缺少相容对则保持上次输出，首次收件前使用初始悬停配平。未设保持时限，这可能导致持续使用过时指令。
+4. 调度器直接拼接 16 项请求，无全局否决或回滚。[机体进程](worker.cpp)用两次 RK4 子步推进 5 ms。基线将本帧所选指令用于整个区间。报文延迟会影响接收资格，基线积分未计入帧内的传输与计算等待时间。可选 [`latch_us`](Timing.zh-CN.md) 在假设物理时刻关闭本帧收件，在此之前使用上次请求。`station-loss` 只改变机体推力响应，控制器没有直接读取故障表。离线[表决复核](ballot.py)、[逐帧审计](audit.py)和[独立积分](../reference/README.zh-CN.md)只观察结果。
+5. 三个通道、十个接收端、一个机体共 14 个 C++ 子进程，另有 Python 调度器。进程分离可隔离各自内存状态。它们共享主机、代码、模型、场景时基和帧边界。时钟漂移只影响报文时序。进程卡死会中止宿主试验。`lane-pause` 是显式注入，不能证明异步调度、真实最坏执行时间或物理独立性。
 
 [原集中式台架](../README.zh-CN.md)在提交前比较十端决定，本实验保留每端实际输出。两者的重入、供电、能源、退出管理和故障识别逻辑不同。不得把两条轨迹当作只有“全局投票”一个变量的等价试验。
 
@@ -132,4 +132,4 @@ flowchart LR
 - `allocation_limited` 给出已发送且绝对残差超阈的通道。总推力阈值 150 N，滚转、俯仰、偏航力矩阈值依次为 150、150、50 N·m。`peak_force_residual_n` 和 `peak_moment_residual_nm` 为这些提案中的全体绝对峰值，`sent=0` 时无样本。`thrust_bound` 标记拼接请求 ≤1 N 或 ≥6,999 N 的推进站。`limits` 仅检查机体滚转、俯仰、偏航、迎角和垂速。
 - `allocation` 是仅供审计的旁路记录。每条已发提案记录残差掩码、四个需求量和四个残差。审计用报文、几何与反馈核对需求减可实现量的算术，未独立推导飞行目标或证明剩余控制权。分配告警本身不触发本实验的退出策略。
 
-[场景校验代码](profile13.py) · [接收端排列和边界测试](test_receiver.c) · [独立数值复算](../reference/README.zh-CN.md) · [持续集成](../../.github/workflows/verify.yml)
+[场景校验代码](profile13.py) · [接收端排列和边界测试](test_receiver.cpp) · [独立数值复算](../reference/README.zh-CN.md) · [持续集成](../../.github/workflows/verify.yml)

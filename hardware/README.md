@@ -21,11 +21,11 @@ Look up each `board,ref` in the [BOM](kicad/bom.csv) and [pin table](kicad/pins.
 
 | Sense interface | Signals from pin 1 | Software |
 |---|---|---|
-| J1 / J2 | J1 carries 3V3 and GND. J2 carries SCK, MOSI, MISO, CS_N, SDA, SCL, GNSS_RX and GND. | [Host bus model](../runtime/src/observe10.c). J2 has no positive supply pin. |
-| J3 | 3V3, IMU_SCK, IMU_SDI, MISO, IMU_CS_N, GND | [ICM-42688-P](../engineering/sensors/drivers/icm42688p.c) |
-| J4 | GNSS_TX, GND. The receiver has its own power. | [UBX byte parser](../engineering/sensors/drivers/ubx_nav.c) |
-| J5 / J6 / J7 | 3V3, SDA, SCL, GND. Seven-bit addresses 0x76, 0x1E and 0x28 respectively. | [BMP280](../engineering/sensors/drivers/bmp280.c), [LIS3MDL](../engineering/sensors/drivers/lis3mdl.c), [MS4525DO](../engineering/sensors/drivers/ms4525do.c) |
-| J8 / J9 | W_CLK, W_DATA, W_CS_N, W_GND. The separate region connects only the witness adapter and MON. | [Vertical reference model](../runtime/src/vertical11.c) supplies synthetic values. Physical protocol open. |
+| J1 / J2 | J1 carries 3V3 and GND. J2 carries SCK, MOSI, MISO, CS_N, SDA, SCL, GNSS_RX and GND. | [Host bus model](../runtime/src/observe10.cpp). J2 has no positive supply pin. |
+| J3 | 3V3, IMU_SCK, IMU_SDI, MISO, IMU_CS_N, GND | [ICM-42688-P](../engineering/sensors/drivers/icm42688p.cpp) |
+| J4 | GNSS_TX, GND. The receiver has its own power. | [UBX byte parser](../engineering/sensors/drivers/ubx_nav.cpp) |
+| J5 / J6 / J7 | 3V3, SDA, SCL, GND. Seven-bit addresses 0x76, 0x1E and 0x28 respectively. | [BMP280](../engineering/sensors/drivers/bmp280.cpp), [LIS3MDL](../engineering/sensors/drivers/lis3mdl.cpp), [MS4525DO](../engineering/sensors/drivers/ms4525do.cpp) |
+| J8 / J9 | W_CLK, W_DATA, W_CS_N, W_GND. The separate region connects only the witness adapter and MON. | [Vertical reference model](../runtime/src/vertical11.cpp) supplies synthetic values. Physical protocol open. |
 
 ## Electrical checks
 
@@ -42,14 +42,14 @@ Device references are TI's [LMR36510](https://www.ti.com/lit/ds/symlink/lmr36510
 
 ## Permission and delivery
 
-- The [RTL](logic/guard12.v) and [C model](logic/guard12.c) model two clock domains. A 5 ms period has 50 assumed 100 µs slots. One completion toggle is required in slots 2 through 31. Both gates must qualify slots 32 through 34. Reset requires observing ARM low then high. A second path can limit some single-clock faults. Both clocks freezing during a high grant remains a counterexample.
-- The [verification script](logic/verify.py) compares 269,917 C reference vectors with RTL and post-synthesis simulation. Both match. Yosys checks local assertions over 107 cycles and by induction, plus combinational logic. The test rejects an intentionally miswired B request. Physical timing, metastability, asynchronous reset release, glitches and clock independence remain open.
-- [OT12](sil/transport12.c) is an in-memory format. Each 272 B packet contains a 20 B big-endian header, 31 binary64 values and 4 B CRC-32C. Checks cover source, path, epoch, frame, release and arrival time. The window is [3,200, 3,500) µs and maximum age is 200 µs. Conflicting copies exclude the source. CRC provides no authentication. The enclosing APEX timing experiment uses a separate synthetic timeline.
+- The [RTL](logic/guard12.v) and [C++20 model](logic/guard12.cpp) model two clock domains. A 5 ms period has 50 assumed 100 µs slots. One completion toggle is required in slots 2 through 31. Both gates must qualify slots 32 through 34. Reset requires observing ARM low then high. A second path can limit some single-clock faults. Both clocks freezing during a high grant remains a counterexample.
+- The [verification script](logic/verify.py) compares reference vectors with RTL and post-synthesis simulation. Both matched all 269,917 vectors in the archived C run before the C++20 migration. Yosys checks local assertions over 107 cycles and by induction, plus combinational logic. The test rejects an intentionally miswired B request. Physical timing, metastability, asynchronous reset release, glitches and clock independence remain open.
+- [OT12](sil/transport12.cpp) is an in-memory format. Each 272 B packet contains a 20 B big-endian header, 31 binary64 values and 4 B CRC-32C. Checks cover source, path, epoch, frame, release and arrival time. The window is [3,200, 3,500) µs and maximum age is 200 µs. Conflicting copies exclude the source. CRC provides no authentication. The enclosing APEX timing experiment uses a separate synthetic timeline.
 - A nominal frame delivers 60 copies across three sources, two paths and ten destinations. The main bench omits physical serialization, switch queues and transceiver delays. A packet has 2,176 bits. An output serializing three unicast copies in 200 µs would need at least 32.64 Mbit/s for payload alone. Budget topology, multicast, protocol overhead and margins separately.
 
 ## 480 queue schedules
 
-[triplex_wire](analysis/wire12.c) starts with the same nominal first frame each time. It applies per-copy queue delays to `b12_step` and runs the actual encoder, receiver, voter and commit logic. An [independent calculation](analysis/network.py) advances queues in rational arithmetic and checks [every row](analysis/delivery.csv). These cases are separate from the 42 long missions with fixed delay.
+[triplex_wire](analysis/wire12.cpp) starts with the same nominal first frame each time. It applies per-copy queue delays to `b12_step` and runs the actual encoder, receiver, voter and commit logic. An [independent calculation](analysis/network.py) advances queues in rational arithmetic and checks [every row](analysis/delivery.csv). These cases are separate from the 42 long missions with fixed delay.
 
 All sources release at 3,200 µs. A and B run concurrently with three parallel inputs each. Charge 272 B plus 42 B for the preamble, tagged header, checksum and reserved gap. Assume store and forward. Age includes fixed delay, one input transmission, the output sequence up to and including this copy, and any prior load. Round up to µs once. Rates are 10, 50, 100, 250 and 1,000 Mbit/s. Fixed delays are 10, 100 and 110 µs. Prior loads are 0, 1,200, 1,542 and 3,084 B. For ten parallel outputs or a single serial replication queue, test identical order, reversed B order, A only and extra load limited to destination 9.
 
@@ -79,7 +79,7 @@ python3 -B hardware/analysis/levels.py --spice ../passive
 python3 -B hardware/logic/verify.py ../logic
 ```
 
-After building the host programs run `python3 -B hardware/analysis/network.py --binary ../ot12-linux/triplex_wire` to check the C receiver. KiCad 9.0.9 reported zero findings in all four schematic ERC runs, Sense DRC, unconnected items and schematic parity. `--native` also exports PDFs, XML netlists and JSON reports. The checker compares the exported connections pin by pin and examines specific layout geometry and nets. [Negative tests](test/test_drawings.py) cover miswiring, broken tracks and return-zone errors.
+After building the host programs run `python3 -B hardware/analysis/network.py --binary ../ot12-linux/triplex_wire` to check the C++ receiver. KiCad 9.0.9 reported zero findings in all four schematic ERC runs, Sense DRC, unconnected items and schematic parity. `--native` also exports PDFs, XML netlists and JSON reports. The checker compares the exported connections pin by pin and examines specific layout geometry and nets. [Negative tests](test/test_drawings.py) cover miswiring, broken tracks and return-zone errors.
 
 KiCad 9.0.2 JSON may omit `included_severities`. The older format is accepted only during a fresh `--native` check that requests all severities and fails on violations. `--read` always requires explicit error and warning coverage. Both paths check unconnected items, parity and every sheet's findings.
 

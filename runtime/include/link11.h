@@ -22,8 +22,14 @@ typedef struct {
     int32_t field[4];
 } L11Sample;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 bool l11_encode(const L11Sample *sample, uint8_t wire[L11_SIZE]);
 unsigned l11_decode(const uint8_t *wire, unsigned size, unsigned type,
                     unsigned epoch, unsigned frame, unsigned profile,
                     uint64_t now_ns, L11Sample *out);
+#ifdef __cplusplus
+}
+#endif
 #endif

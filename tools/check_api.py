@@ -1,4 +1,4 @@
-"""Check host C API completeness. Python standard library, Zig cc or GCC.
+"""Link a C11 client to the default 24-PID host C++20 implementation.
 
 The compiler resolves active preprocessor branches. Only line markers from
 project headers contribute declarations. The generated link probe takes
@@ -10,20 +10,28 @@ import argparse
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 
+if __package__:
+    from .cxx_driver import CXX_FLAGS, add_compiler_options, cxx_driver
+else:
+    from cxx_driver import CXX_FLAGS, add_compiler_options, cxx_driver
+
 ROOT = Path(__file__).resolve().parents[1]
 BENCH = ("hardware/logic", "hardware/sil", "hardware/partition",
          "simulation/distributed", "simulation/continuation")
-PUBLIC = ("engineering/flight", "engineering/sensors/include", "runtime/include", *BENCH)
-IMPLEMENTATION = ("engineering/flight", "engineering/sensors", "runtime/src", *BENCH)
+ALGORITHMS = ("engineering/control", "engineering/navigation")
+PUBLIC = ("engineering/flight", "engineering/sensors/include", *ALGORITHMS, "runtime/include", *BENCH)
+IMPLEMENTATION = ("engineering/flight", "engineering/sensors", *ALGORITHMS, "runtime/src", *BENCH)
 # These are standalone programs. Their main and synthetic APEX services
 # are linked separately, once for each host ABI, by the CMake tests.
-PROGRAMS = {"hardware/sil/main12.c", "hardware/partition/host12.c",
-            "simulation/distributed/worker.c", "simulation/continuation/main12.c"}
+PROGRAMS = {"hardware/sil/main12.cpp", "hardware/partition/host12.cpp",
+            "simulation/distributed/worker.cpp", "simulation/continuation/main12.cpp",
+            "engineering/control/client/main.cpp", "engineering/control/client/computer.cpp",
+            "engineering/control/benchmark.cpp",
+            "engineering/navigation/benchmark.cpp"}
 MARKER = re.compile(r'^#\s*(?:line\s+)?\d+\s+"((?:\\.|[^"\\])*)"')
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|[A-Za-z_]\w*|[{}(),;*]')
 
@@ -94,14 +102,17 @@ def declarations(text: str) -> list[str]:
     return result
 
 
-def check(compiler: list[str], tmp: Path) -> None:
-    headers = files(PUBLIC, "*.h")
-    sources = [p for p in files(IMPLEMENTATION, "*.c")
+def check(cxx: list[str], tmp: Path) -> None:
+    headers = [h for h in files(PUBLIC, "*.h") if not h.name.endswith("_internal.h")]
+    sources = [p for p in files(IMPLEMENTATION, "*.cpp")
                if p.relative_to(ROOT).as_posix() not in PROGRAMS and not p.name.startswith("test_")]
-    cmd = compiler + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O0",
-                      "-ffp-contract=off", "-I", str(ROOT)]
+    flags = ["-O0", "-DOT_NAV_DIM=24", "-DOT_RATE_PID=1", "-I", str(ROOT)]
     for folder in (*PUBLIC, "runtime/avionics", "runtime/src"):
-        cmd += ["-I", str(ROOT / folder)]
+        flags += ["-I", str(ROOT / folder)]
+    # Use the C front end for the temporary client, even with a C++ driver.
+    # A missing extern "C" in the implementation must fail the final link.
+    cc = [cxx[0], "cc"] if cxx[1:] == ["c++"] else cxx + ["-x", "c"]
+    cmd = cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", *flags]
     probe = tmp / "link_api.c"
     includes = "".join(f'#include "{h.relative_to(ROOT).as_posix()}"\n' for h in headers)
     probe.write_text(includes, encoding="utf-8")
@@ -128,7 +139,9 @@ def check(compiler: list[str], tmp: Path) -> None:
     exe = tmp / ("check_api.exe" if os.name == "nt" else "check_api")
     print("Implementations:", ", ".join(p.relative_to(ROOT).as_posix() for p in sources),
           flush=True)
-    subprocess.run(cmd + [str(probe), *map(str, sources), "-lm", "-o", str(exe)],
+    obj = tmp / "link_api.o"
+    subprocess.run([*cmd, "-c", str(probe), "-o", str(obj)], cwd=tmp, check=True)
+    subprocess.run([*cxx, *CXX_FLAGS, *flags, str(obj), *map(str, sources), "-lm", "-o", str(exe)],
                    cwd=tmp, check=True)
     print(f"PASS: {len(symbols)} external functions, {len(headers)} public headers, "
           f"{len(sources)} implementation files (host link only)")
@@ -136,16 +149,9 @@ def check(compiler: list[str], tmp: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--zig", default="zig", help="Zig executable (default: zig)")
-    group.add_argument("--cc", help="GCC-compatible compiler executable, e.g. gcc")
+    add_compiler_options(parser)
     args = parser.parse_args()
-    executable = shutil.which(args.cc or args.zig)
-    if not executable:
-        parser.error(f"compiler not found: {args.cc or args.zig}")
-    compiler = [str(Path(executable).absolute())]
-    if not args.cc:
-        compiler.append("cc")
+    compiler = cxx_driver(parser, args)
     try:
         with tempfile.TemporaryDirectory(prefix="t6-api-") as path:
             check(compiler, Path(path))

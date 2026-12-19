@@ -1,0 +1,65 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Temporary flight-director selections within a supervised local route.
+ * All zero is the original route. No device or autopilot transport here. */
+#ifndef OT_MODES_H
+#define OT_MODES_H
+#include "route.h"
+
+enum OtLateralMode { OT_LNAV, OT_TRACK_SELECT, OT_HEADING_SELECT };
+enum OtVerticalMode { OT_VNAV, OT_ALTITUDE_SELECT, OT_VERTICAL_SPEED };
+enum OtSpeedMode { OT_PLAN_SPEED, OT_GROUND_SPEED, OT_TRUE_AIRSPEED };
+enum OtSelectedAxis { OT_LATERAL = 1u, OT_VERTICAL_AXIS = 2u, OT_SPEED_AXIS = 4u };
+enum OtModeFlag {
+    OT_SELECTION_EXPIRED = 1u,
+    OT_SELECTION_INVALID = 2u,
+    OT_SELECTION_INHIBITED = 4u,
+    OT_WIND_UNREACHABLE = 8u,
+    OT_PATH_GUARD = 16u,
+    OT_GATE_APPROACH = 32u,
+    OT_HEIGHT_CAPTURED = 64u,
+    OT_REJOINING = 128u,
+    OT_SELECTION_INTERRUPTED = 256u,
+    OT_COURSE_LIMITED = 512u,
+    OT_SPEED_LIMITED = 1024u
+};
+enum { OT_SELECTION_MAX_AGE = 40 };
+
+typedef struct {
+    uint32_t issued_frame;
+    unsigned lateral, vertical, speed_mode;
+    double angle_rad;    /* clockwise from true north, [-pi,pi] */
+    double height_m;     /* local height, up, including vertical-speed capture */
+    double vertical_mps; /* signed, up, used only for OT_VERTICAL_SPEED */
+    double speed_mps;
+} OtSelection;
+
+typedef struct {
+    OtSelection selection;
+    OtTrackSample ground;
+    double wind_down, distance_to_gate;
+    unsigned established; /* acquired wing authority, no active protection */
+} OtModeInput;
+
+typedef struct {
+    uint32_t frame;
+    unsigned axes, path_lock;
+    double course_rad, height_m, climb_mps, speed_mps, acceleration_mps2;
+} OtModeState;
+
+typedef struct {
+    unsigned selected, rejoining, flags;
+    double course_rad, ground_speed_mps, height_m, climb_mps;
+} OtModeReport;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Update one lane, after nominal route sequencing and before energy control.
+ * An invalid selection falls back to the supervised route. Invalid local
+ * state or navigation rejects the update and leaves all three objects intact. */
+bool ot_select_modes(OtModeState *state, const OtModeInput *input, OtSetpoint *route,
+                     OtModeReport *report);
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -8,10 +8,13 @@ import subprocess
 import sys
 import tempfile
 
-from ports11 import HERE, ROOT, FAMILIES
+from ports11 import HERE, ROOT, FAMILIES, CXXFLAGS
 
-sys.path.insert(0, str(ROOT/"engineering/tests"))
-from cpu import Target
+
+def machine_for(elf):
+    # Compile-only users do not need the instruction emulator.
+    from cpu import Target
+    return Target(elf)
 
 
 def pack(timestamp, field, frame):
@@ -25,7 +28,7 @@ def pack(timestamp, field, frame):
 
 
 def replay(elf):
-    machine = Target(elf)
+    machine = machine_for(elf)
     timestamp = 0x104050607
     field = (-5000, 5000, -7, 1000)
     original = pack(timestamp, field, 37)
@@ -69,7 +72,7 @@ def partition(elf, key):
     cases += [(18, 0, 1, 1, 1, 1), (18, 0, 2, 2, 0, 2), (18, 0, 2, 2, 0, 2),
               (18, 0, 2, 1, 1, 2), (18, 0, 2, 1, 1, 2)]*2
     for i, row in enumerate(cases):
-        machine = Target(elf)
+        machine = machine_for(elf)
         machine.u.mem_write(machine.addr["scenario"], struct.pack(">I", i))
         machine.invoke("exercise")
         actual = struct.unpack(">14I", machine.u.mem_read(machine.addr["summary"], 56))
@@ -79,34 +82,41 @@ def partition(elf, key):
     print(f"PASS {elf.stem} emulated APEX driver scenarios={len(cases)} synthetic counter app")
 
 
-def cross(compiler, root):
+def cross(compiler, root, compile_only=False):
     platform = ROOT/"engineering/platform"
+    if not compile_only:
+        sys.path.insert(0, str(ROOT/"engineering/tests"))
     for name, target in (("e500mc", "powerpc-freestanding-eabi"), ("cortex_r5", "armeb-freestanding-eabihf")):
-        cc = [compiler, "cc", "-target", target, "-mcpu="+name, "-std=c11", "-O2", "-Werror",
-              "-Wall", "-Wextra", "-Wconversion", "-ffreestanding", "-fno-builtin", "-fno-lto",
+        cc = [compiler, "c++", "-target", target, "-mcpu="+name, *CXXFLAGS, "-O2",
+              "-ffreestanding", "-nostdinc++", "-fno-builtin", "-fno-lto",
               "-fno-stack-protector", "-I"+str(ROOT/"runtime/include"), "-I"+str(HERE)]
         for family, (flag, key, _) in FAMILIES.items():
             image = root/(name+"-"+family+".elf")
             subprocess.run([*cc, "-DP11_HOST=1", "-D"+flag+"=1", "-nostdlib",
-                            str(HERE/"apex11.c"), str(HERE/"host/partition_cross11.c"),
-                            str(ROOT/"runtime/src/link11.c"), str(platform/"memory.c"),
+                            str(HERE/"apex11.cpp"), str(HERE/"host/partition_cross11.cpp"),
+                            str(ROOT/"runtime/src/link11.cpp"), str(platform/"memory.cpp"),
                             "-T", str(platform/"synthetic.ld"), "-Wl,--no-gc-sections",
                             "-Wl,-e,reset_model", "-o", str(image)], cwd=root, check=True, timeout=120)
-            partition(image, key)
+            if not compile_only:
+                partition(image, key)
         elf = root / (name+".elf")
-        subprocess.run([*cc, "-nostdlib", str(HERE/"host/cross11.c"), str(ROOT/"runtime/src/link11.c"),
-                        str(platform/"memory.c"), "-T", str(platform/"synthetic.ld"),
+        subprocess.run([*cc, "-nostdlib", str(HERE/"host/cross11.cpp"), str(ROOT/"runtime/src/link11.cpp"),
+                        str(platform/"memory.cpp"), "-T", str(platform/"synthetic.ld"),
                         "-Wl,--no-gc-sections", "-Wl,-e,reset_model", "-o", str(elf)],
                        cwd=root, check=True, timeout=120)
-        replay(elf)
+        if compile_only:
+            print(f"PASS {name} linked two partition fixtures and the codec. No execution.")
+        else:
+            replay(elf)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zig", default="zig")
+    parser.add_argument("--compile-only", action="store_true", help="Build and link without emulation")
     opts = parser.parse_args()
     zig = shutil.which(opts.zig)
     if not zig:
         parser.error("Missing Zig")
     with tempfile.TemporaryDirectory(prefix="p11-abi-") as d:
-        cross(str(Path(zig).resolve()), Path(d))
+        cross(str(Path(zig).resolve()), Path(d), opts.compile_only)

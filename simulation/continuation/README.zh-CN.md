@@ -4,14 +4,14 @@
 
 **低空失站时，最后一条有效指令只能作为对照。** `loss0` 在第 1003 帧返回 `FLIGHT / NO_EXIT`。保持上一条指令，退出后 0.520 s 首次观察到滚转越界，1.215 s 为末个有效样本。下一步超出积分器可用范围，无法判断后续是否穿越地面。
 
-本工具在离线仿真中复制 [B12](../../hardware/sil/bench12.c) 和 [M11](../../runtime/src/mission11.c) 保留的机体与作动器状态。原任务保持终止，提交数、票据和历史证据均不变。所有分支只用上一条已提交指令和经过的步数来设定请求。仿真真值用于积分和事后判读，没有向机载控制律提供故障真值或假设全机知晓缺票。
+本工具在离线仿真中复制 [B12](../../hardware/sil/bench12.cpp) 和 [M11](../../runtime/src/mission11.cpp) 保留的机体与作动器状态。原任务保持终止，提交数、票据和历史证据均不变。所有分支只用上一条已提交指令和经过的步数来设定请求。仿真真值用于积分和事后判读，没有向机载控制律提供故障真值或假设全机知晓缺票。
 
 ## 复现和 CI
 
 从仓库根目录运行，构建和输出均放在仓库外。Windows 可使用根目录说明中的 Zig 配置，执行时加上 `.exe`。
 
 ```sh
-cmake -S . -B ../ot-motion -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-motion -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-motion --target triplex_motion test_motion12
 ctest --test-dir ../ot-motion -R motion --output-on-failure
 ../ot-motion/triplex_motion
@@ -29,7 +29,7 @@ ctest --test-dir ../ot-motion -R motion --output-on-failure
 | `zero` | 从首个未提交区间起全部请求零推力 | 保持提交值 |
 | `delay` | 先保持 20 步，即 100 ms，再全部请求零推力 | 保持提交值 |
 
-六路推力请求统一变化是人为选定的对照。实际推力仍由 [F11 模型](../../runtime/src/tilt_plant11.c) 的作动器滞后、故障和供电上限决定。`loss0` 采用[台架场景](../../hardware/sil/cases12.c)，从第 1000 帧开始持续注入 0 号站失效。`gap` 在第 200 帧仅接收端 4 缺票，`blackout` 同帧十个接收端全部缺票，均返回 `NO_PAIR / DELIVERY`。两种通信注入只持续一帧。续算期间没有新投票或恢复事务，分支对所有端点统一施加，所以这两个场景后续运动相同。实际端点能否一致动作仍需单独验证。
+六路推力请求统一变化是人为选定的对照。实际推力仍由 [F11 模型](../../runtime/src/tilt_plant11.cpp) 的作动器滞后、故障和供电上限决定。`loss0` 采用[台架场景](../../hardware/sil/cases12.cpp)，从第 1000 帧开始持续注入 0 号站失效。`gap` 在第 200 帧仅接收端 4 缺票，`blackout` 同帧十个接收端全部缺票，均返回 `NO_PAIR / DELIVERY`。两种通信注入只持续一帧。续算期间没有新投票或恢复事务，分支对所有端点统一施加，所以这两个场景后续运动相同。实际端点能否一致动作仍需单独验证。
 
 ## 默认条件下的结果
 
@@ -57,4 +57,4 @@ ctest --test-dir ../ot-motion -R motion --output-on-failure
 
 ## 核验范围
 
-[C 测试](test_motion12.c) 用带二次阻力的自由落体解析解核对位置、速度及穿越插值，用 8700 N·m 恒定偏航力矩和 8700 kg·m² 惯量核对偏航角与角速率，用指数衰减核对推力滞后。另检查混合指令、卡滞、边界相等、无效输入、数值失败和原始 B12 状态保持不变。CMake 找到 Python 3.10 以上版本时，CTest 还会用 [check.py](check.py) 从轨迹重算事件并核对九组汇总。可单独执行 `python -B simulation/continuation/check.py ../ot-motion/triplex_motion`。这些核验只覆盖合成模型和结果记录。
+[C++ 测试](test_motion12.cpp) 用带二次阻力的自由落体解析解核对位置、速度及穿越插值，用 8700 N·m 恒定偏航力矩和 8700 kg·m² 惯量核对偏航角与角速率，用指数衰减核对推力滞后。另检查混合指令、卡滞、边界相等、无效输入、数值失败和原始 B12 状态保持不变。CMake 找到 Python 3.10 以上版本时，CTest 还会用 [check.py](check.py) 从轨迹重算事件并核对九组汇总。可单独执行 `python -B simulation/continuation/check.py ../ot-motion/triplex_motion`。这些核验只覆盖合成模型和结果记录。

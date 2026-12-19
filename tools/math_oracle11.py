@@ -6,16 +6,19 @@ import math
 import os
 from pathlib import Path
 import random
-import shutil
 import subprocess
 import tempfile
 
-import mpmath as mp
+if __package__:
+    from .cxx_driver import CXX_FLAGS, add_compiler_options, cxx_driver
+else:
+    from cxx_driver import CXX_FLAGS, add_compiler_options, cxx_driver
 
 
 ROOT = Path(__file__).resolve().parents[1]
 WRAPPER = """#define OTF11_REPLAY_MATH 1
 #include "replay_math11.h"
+extern "C"
 #ifdef _WIN32
 __declspec(dllexport)
 #endif
@@ -44,6 +47,8 @@ def points(n):
 
 
 def evaluate(lib, cases):
+    import mpmath as mp
+
     mp.mp.dps = 80
     real = ctypes.c_double
     func = lib.values11
@@ -71,27 +76,28 @@ def evaluate(lib, cases):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    tools = p.add_mutually_exclusive_group()
-    tools.add_argument("--cc")
-    tools.add_argument("--zig", default="zig")
+    add_compiler_options(p)
     p.add_argument("--cases", type=int, default=10000)
+    p.add_argument("--build-only", action="store_true",
+                   help="compile and verify the C export without running numerical cases")
     opts = p.parse_args()
-    compiler = shutil.which(opts.cc or opts.zig)
-    if not compiler or not 1 <= opts.cases <= 100000:
-        p.error("Need a compiler and 1 through 100000 cases")
+    cxx = cxx_driver(p, opts)
+    if not 1 <= opts.cases <= 100000:
+        p.error("Need 1 through 100000 cases")
     with tempfile.TemporaryDirectory() as name:
         root = Path(name)
-        wrapper = root/"values11.c"
+        wrapper = root/"values11.cpp"
         wrapper.write_text(WRAPPER, encoding="ascii")
         result = root/("replay.dll" if os.name == "nt" else "replay.so")
-        # Resolving a gcc symlink to ccache would drop its compiler selection.
-        cc = [str(Path(compiler).absolute())]+([] if opts.cc else ["cc"])
-        subprocess.run([*cc, "-std=c11", "-O2", "-fno-fast-math", "-ffp-contract=off", "-shared", "-fPIC",
+        subprocess.run([*cxx, *CXX_FLAGS, "-O2", "-shared", "-fPIC",
                         "-I"+str(ROOT/"runtime/src"), str(wrapper), "-lm", "-o", str(result)],
                        cwd=root, check=True, timeout=90)
         loaded = ctypes.CDLL(str(result))
         try:
-            evaluate(loaded, opts.cases)
+            if opts.build_only:
+                print("PASS C++20 shared library, C export", loaded.values11.__name__)
+            else:
+                evaluate(loaded, opts.cases)
         finally:
             if os.name == "nt":
                 import _ctypes

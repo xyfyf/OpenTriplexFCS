@@ -23,15 +23,15 @@ python3 -B simulation/peripheral/rate.py --zig "$zig" --out ../rate-run
 ```
 
 [rate.py](rate.py) and the [shared runner](r5f.py) check Zig 0.13.0, Unicorn
-2.1.4 and pyelftools 0.33. They compile [rate_backup.c](../distributed/rate_backup.c),
-[rate_task.c](rate_task.c) and the bundled musl `fabs` into a temporary big-endian
+2.1.4 and pyelftools 0.33. They compile [rate_backup.cpp](../distributed/rate_backup.cpp),
+[rate_task.cpp](rate_task.cpp) and the bundled musl `fabs` into a temporary big-endian
 ARM ELF. The runner enables VFP and checks the code, buffers and stack against
 [virtual.ld](virtual.ld). A step must enter `d13_rate_backup` exactly once and
 return within 1,000,000 instructions. No executable comes from a record.
 
 ## What runs on ARM
 
-Each lane retains its own C estimator. The 48-byte input contains a local tick,
+Each lane retains its own C++ estimator. The 48-byte input contains a local tick,
 validity, trust, reset, two vertical speeds, tracker position and acceleration.
 Tick zero clears local memory. The 72-byte reply contains six state fields and
 six binary64 values, including the independent integral, correction, initial
@@ -55,11 +55,11 @@ for live values is 1e-10, tightened to 1e-12 for the analytic checks.
 ## Check an audited host trace
 
 Generate the [recovery case](../descent/recovery.py) with a trusted host build.
-The verification command replays the host C lanes and plant. The last command
+The verification command replays the host C++ lanes and plant. The last command
 runs the ARM cases again and then reads the single case directory.
 
 ```sh
-cmake -S . -B ../rate-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../rate-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../rate-host --target triplex_node
 python3 -B simulation/descent/recovery.py --build ../rate-host --id common-rate --out ../rate-input
 python3 -B simulation/descent/recovery.py --build ../rate-host --id common-rate --verify ../rate-input --replay
@@ -82,7 +82,7 @@ may be `sample`, `windowed`, `integrated` or `sustained`. Events are limited to
 `down-bias`, `primary-drift`, `doppler-bias`, `tracker-bias` and `tracker-drift`.
 The reader rejects early latching, lane pauses, station caps and network faults.
 
-The [host worker](../distributed/worker.c) reports `used` for a ready backup only
+The [host worker](../distributed/worker.cpp) reports `used` for a ready backup only
 when the lane publishes, a loss diagnosis is active and the height source is
 unavailable. A control rejection or veto may advance the local estimator without
 using its output. The replay checks this condition against the recorded bit.

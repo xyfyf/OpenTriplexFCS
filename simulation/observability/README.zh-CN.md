@@ -6,17 +6,17 @@
 
 ## 复现
 
-在仓库根目录运行。需要 Python 3.10+、CMake 3.20+、Ninja 和 C11 编译器。请使用可信的本地构建，并在仓库外选择新的试验目录。
+在仓库根目录运行。需要 Python 3.10+、CMake 3.20+、Ninja 和 C++20 编译器。请使用可信的本地构建，并在仓库外选择新的试验目录。
 
 ```sh
-cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-host --target triplex_node
 python3 -B simulation/observability/test_observability.py
 python3 -B simulation/observability/run.py --build ../ot-host --out ../ot-nav
 python3 -B simulation/observability/run.py --build ../ot-host --verify ../ot-nav
 ```
 
-[试验工具](run.py)调用[正式运行器](../distributed/run.py)执行 10 个场景。每例 3,000 帧，每帧 5 毫秒，共 15 秒。全部开启四项高度检查，执行器采用默认时序。`runs/` 和 `observability.csv` 仅保留在本地。复核时重新生成预期场景字节，离线检查已有记录的报文、投票和运动，再重算 CSV，全程不启动 C 引擎。复核需要原构建和同一套脚本。摘要可检查一致性，无法认证数据来源。
+[试验工具](run.py)调用[正式运行器](../distributed/run.py)执行 10 个场景。每例 3,000 帧，每帧 5 毫秒，共 15 秒。全部开启四项高度检查，执行器采用默认时序。`runs/` 和 `observability.csv` 仅保留在本地。复核时重新生成预期场景字节，离线检查已有记录的报文、投票和运动，再重算 CSV，全程不启动 C++ 引擎。复核需要原构建和同一套脚本。摘要可检查一致性，无法认证数据来源。
 
 ## 基线结果和离线报警
 

@@ -6,6 +6,10 @@
 #ifndef FIXTURE11_H
 #define FIXTURE11_H
 #include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define P11_FIXTURE 1
 #if defined(P11_VXWORKS653)
 #define P11_FAMILY_ID 653
@@ -77,4 +81,8 @@ void GET_TIME(SYSTEM_TIME_TYPE *,RETURN_CODE_TYPE *);
 void PERIODIC_WAIT(RETURN_CODE_TYPE *);
 void RAISE_APPLICATION_ERROR(ERROR_CODE_TYPE,MESSAGE_ADDR_TYPE,MESSAGE_SIZE_TYPE,RETURN_CODE_TYPE *);
 void STOP_SELF(void);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

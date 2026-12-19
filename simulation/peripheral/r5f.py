@@ -17,15 +17,6 @@ from receiver import CAP, HEADERS, ROOT, SCRIPT, STACK, STOP, check
 from replay import RAM, REGION, ROM, digest
 
 
-FLAGS = ["cc", "-target", "armeb-freestanding-eabi", "-mcpu=cortex_r5", "-marm",
-         "-std=c11", "-O2", "-g0", "-Werror", "-Wall", "-Wextra", "-ffreestanding",
-         "-fno-builtin", "-fno-lto", "-fno-stack-protector", "-nostdlib", "-ffunction-sections",
-         "-fdata-sections", "-ffp-contract=off", "-fno-fast-math", "-fno-inline-functions",
-         "-Isimulation/distributed", "-Ihardware/logic", "-Ihardware/sil", "-Iruntime/include",
-         "-Iruntime/src", "-Iengineering/sensors/include",
-         "-idirafter", "@libc/include/arm-linux-musl", "-idirafter", "@libc/include/generic-musl"]
-
-
 @dataclass(frozen=True)
 class Target:
     name: str

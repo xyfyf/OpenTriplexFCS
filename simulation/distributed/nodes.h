@@ -11,10 +11,12 @@ enum { D13_STRICT, D13_ONE_FRAME, D13_TWO_CLEAN };
 enum { D13_NORMAL, D13_ISOLATE, D13_DIRECT, D13_LOCAL, D13_ENDPOINT };
 enum { D13_STEP_N = 800 };
 enum { D13_CONFIRM = 3, D13_EXTRA = 6, D13_COAST_FRAMES = 100 };
-enum { D13_IMU = 1, D13_VETO = 2, D13_LATE_TASK = 4 };
-enum { D13_CHECK_HEIGHT = 8, D13_NO_TRACKER = 16, D13_FEED_FORWARD = 32 };
-enum { D13_RATE_GUARD = 64, D13_RATE_FRAMES = 20 };
-enum { D13_INERTIAL_GUARD = 128, D13_DUAL_WINDOW = 256 };
+enum {
+    D13_IMU = 1, D13_VETO = 2, D13_LATE_TASK = 4, D13_CHECK_HEIGHT = 8,
+    D13_NO_TRACKER = 16, D13_FEED_FORWARD = 32, D13_RATE_GUARD = 64,
+    D13_INERTIAL_GUARD = 128, D13_DUAL_WINDOW = 256
+};
+enum { D13_RATE_FRAMES = 20 };
 enum { D13_SPAN = 20, D13_LONG_SPAN = 200 };
 enum { D13_RATE_WINDOW = 40, D13_RATE_LIMIT = 1600 };
 enum { D13_PRIMARY_STEP = 1, D13_DOPPLER_STEP = 2,
@@ -137,6 +139,10 @@ typedef struct {
     unsigned generation_change;
 } D13Decision;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 bool d13_start(D13Lane *lane, unsigned index, uint32_t generation, unsigned first);
 void d13_rate_backup(D13RateBackup *state, D13RateSample current);
 void d13_coast(D13Coast *state, bool fresh, bool paired, const V11Pair *pair, double accel);
@@ -153,4 +159,7 @@ bool d13_open(D13End *end, unsigned index);
 bool d13_decide(D13End *end, unsigned frame, const D13Copy *copies,
                 unsigned count, D13Decision *decision);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

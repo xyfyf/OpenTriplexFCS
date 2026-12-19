@@ -9,7 +9,7 @@
 在仓库根目录执行，使用 Python 3.10 及以上版本和标准库。输出目录应位于仓库外且尚未创建。已有包含 `triplex_node` 的构建目录时，可以跳过前两条命令。Windows 可参考仓库首页的 Zig 构建说明。
 
 ```sh
-cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-host --target triplex_node
 python -B -m unittest discover -s simulation/sensitivity -v
 python -B simulation/sensitivity/run.py --build ../ot-host --out ../ot-onsets

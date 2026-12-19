@@ -2,14 +2,14 @@
 
 [English](README.md) · [仿真入口](../README.zh-CN.md) · [拒绝提交后的开环对照](../continuation/README.zh-CN.md)
 
-[检查器](check.py)核对每个端点实际交付的指令能否产生轨迹中的六自由度运动。使用 Python 3.10 或更高版本及标准库，无需调用 C 动力学程序。它复用[场景格式检查](../distributed/profile13.py)，单独计算失站和限推时序、端点指令组合、作动器响应和刚体运动。
+[检查器](check.py)核对每个端点实际交付的指令能否产生轨迹中的六自由度运动。使用 Python 3.10 或更高版本及标准库，无需调用 C++ 动力学程序。它复用[场景格式检查](../distributed/profile13.py)，单独计算失站和限推时序、端点指令组合、作动器响应和刚体运动。
 
 ## 复现
 
 在仓库根目录执行。下面的前 3 行用于从源码生成一条轨迹。已有场景与对应的 UTF-8 JSONL 时可直接运行后两行。Windows 构建可按根目录说明指定 Zig，运行节点时加 `.exe`，用 PowerShell 7.4 以上版本重定向以保留原始字节。
 
 ```sh
-cmake -S . -B ../ot-reference -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-reference -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-reference --target triplex_node
 python -B simulation/distributed/execute.py ../ot-reference/triplex_node simulation/distributed/cases/loss-during-climb.json > ../ot-reference/trace.jsonl
 python -B simulation/reference/check.py simulation/distributed/cases/loss-during-climb.json ../ot-reference/trace.jsonl
@@ -67,7 +67,7 @@ Linux GCC Release 对照中，225 帧均通过复算。100 帧窗内的推力分
 
 ## 数值方法与边界
 
-[Python 实现](dynamics.py)用方向余弦矩阵在北东地系与前右下机体系间转换，按来流和法向分解机翼载荷，用作用臂叉乘推力并计入反扭矩，用角动量叉乘项计算转动耦合。作动器分段解析求解限速区与指数区，失效站的推力目标置零。刚体用三阶段三阶 Kutta 法。[C 实现](../../runtime/src/tilt_plant11.c)对刚体和作动器一起做四阶 Runge–Kutta 积分。本实验两种方法各对每个非空时段取两个子步，默认每帧两个子步，加入延迟后每帧四个子步。每个子步结束均检查数值有效域。
+[Python 实现](dynamics.py)用方向余弦矩阵在北东地系与前右下机体系间转换，按来流和法向分解机翼载荷，用作用臂叉乘推力并计入反扭矩，用角动量叉乘项计算转动耦合。作动器分段解析求解限速区与指数区，失效站的推力目标置零。刚体用三阶段三阶 Kutta 法。[C++ 实现](../../runtime/src/tilt_plant11.cpp)对刚体和作动器一起做四阶 Runge–Kutta 积分。本实验两种方法各对每个非空时段取两个子步，默认每帧两个子步，加入延迟后每帧四个子步。每个子步结束均检查数值有效域。
 
 下表是数值回归的绝对容差。姿态角差按整圈折返，四元数按记录的符号逐分量比较。容差给积分截断、作动器越过限速切换点和浮点舍入留有余量，不能当作飞机允许偏差或有保证的误差上界。
 

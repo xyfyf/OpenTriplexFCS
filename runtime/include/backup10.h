@@ -14,7 +14,13 @@ typedef struct {
    Nonzero fault or invalid input rejects the frame and latches the lane.
    On success demand = [upward thrust N, roll, pitch, yaw moments N m].
    On failure the caller must discard the untouched output buffer. */
+#ifdef __cplusplus
+extern "C" {
+#endif
 void b10_reset(B10State *s,unsigned lane);
 bool b10_step(B10State *s,unsigned frame,const O10Truth *truth,unsigned fault,
               double demand[4]);
+#ifdef __cplusplus
+}
+#endif
 #endif

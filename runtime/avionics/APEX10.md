@@ -10,7 +10,7 @@ This page describes the v0.10 APEX10 experiment. Use `--contract-only` to isolat
 
 **Host experiment. Target integration remains open.** VxWorks 653 and INTEGRITY-178 are commercial candidates for evaluation. No vendor SDK, BSP, partition configuration or target evidence was supplied. This directory provides no vendor implementation, device access, sign-off or release authority.
 
-[接入源文件 / Process](apex10.c) · [本地接口 / Local API](apex10.h) · [主机替身 / Host double](host/mock_apex.h) · [契约测试 / Tests](host/test_contract.c) · [运行脚本 / Runner](run.py) · [T10 回调 / Application](../src/triplex10.c)
+[接入源文件 / Process](apex10.cpp) · [本地接口 / Local API](apex10.h) · [主机替身 / Host double](host/mock_apex.h) · [契约测试 / Tests](host/test_contract.cpp) · [运行脚本 / Runner](run.py) · [T10 回调 / Application](../src/triplex10.cpp)
 
 ## 使用方法 / Reproduction
 
@@ -20,12 +20,12 @@ Run either command from the repository root. By default the isolated contract te
 
 ```powershell
 python -B runtime/avionics/run.py --zig zig
-python -B runtime/avionics/run.py --cc clang
+python -B runtime/avionics/run.py --cc clang++
 ```
 
-主机回归使用严格 C11 编译选项。23 个独立场景覆盖时窗边界、跳帧、时间倒退、等待超时、建进程、启动及分区模式错误，以及回调和报告失败。另一个进程在同一 APEX 替身上链接真实 T10 回调，运行 400 帧和 399 次周期等待。测试的时钟值来自脚本，打印的 `scripted_peak_end_ns` 不可用作算力或实时性指标。
+主机回归使用严格 C++20 编译选项。23 个独立场景覆盖时窗边界、跳帧、时间倒退、等待超时、建进程、启动及分区模式错误，以及回调和报告失败。另一个进程在同一 APEX 替身上链接真实 T10 回调，运行 400 帧和 399 次周期等待。测试的时钟值来自脚本，打印的 `scripted_peak_end_ns` 不可用作算力或实时性指标。
 
-The runner uses strict C11 warnings. The 23 isolated cases cover timing boundaries, a skipped release, clock rollback, wait timeout, creation, start and partition mode failures, and callback and report errors. A separate executable links the actual T10 callbacks to the same APEX double for 400 frames and 399 periodic waits. The clock values are scripted. The printed `scripted_peak_end_ns` cannot establish CPU performance or real-time behavior.
+The runner uses strict C++20 warnings. The 23 isolated cases cover timing boundaries, a skipped release, clock rollback, wait timeout, creation, start and partition mode failures, and callback and report errors. A separate executable links the actual T10 callbacks to the same APEX double for 400 frames and 399 periodic waits. The clock values are scripted. The printed `scripted_peak_end_ns` cannot establish CPU performance or real-time behavior.
 
 ## 标准接口和项目假设 / Standard services and local assumptions
 

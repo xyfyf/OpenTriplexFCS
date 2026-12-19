@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "FlightController.hpp"
+
+namespace opentriplex
+{
+namespace
+{
+
+bool in_range(double x, double low, double high) noexcept
+{
+    return x >= low && x <= high;
+}
+
+bool valid_aircraft(const Aircraft& aircraft) noexcept
+{
+    const auto& cg = aircraft.center_of_gravity_m;
+    return in_range(aircraft.mass_kg, 1600, 3000) && in_range(cg.forward, -.35, .35) &&
+           in_range(cg.right, -.35, .35) && in_range(cg.down, -.35, .35);
+}
+
+F11Actuators pack(const Actuators& source) noexcept
+{
+    F11Actuators result{};
+    for (unsigned i = 0; i < F11_STATIONS; ++i) {
+        result.thrust[i] = source.thrust_newtons[i];
+        result.tilt[i] = source.tilt_radians[i];
+    }
+    for (unsigned i = 0; i < F11_SURFACES; ++i)
+        result.surface[i] = source.surface_radians[i];
+    return result;
+}
+
+Actuators unpack(const F11Actuators& source) noexcept
+{
+    Actuators result{};
+    for (unsigned i = 0; i < F11_STATIONS; ++i) {
+        result.thrust_newtons[i] = source.thrust[i];
+        result.tilt_radians[i] = source.tilt[i];
+    }
+    for (unsigned i = 0; i < F11_SURFACES; ++i)
+        result.surface_radians[i] = source.surface[i];
+    return result;
+}
+
+F11Sense estimate(const LaneSample& lane, const Aircraft& aircraft) noexcept
+{
+    const auto& nav = lane.navigation;
+    const auto& q = nav.attitude;
+    const auto& rate = nav.angular_rate_rad_s;
+    const auto& wind = lane.air.wind_mps;
+    const auto& cg = aircraft.center_of_gravity_m;
+    return {
+        .nav =
+            {
+                .p = {nav.position_m.north, nav.position_m.east, nav.position_m.down},
+                .v = {nav.velocity_mps.north, nav.velocity_mps.east, nav.velocity_mps.down},
+                .q = {q.w, q.x, q.y, q.z},
+                .omega = {rate.forward, rate.right, rate.down},
+            },
+        .feedback = pack(lane.measured),
+        .speed = lane.air.axial_speed_mps,
+        .wind = {wind.north, wind.east, wind.down},
+        .density = lane.air.density_kg_m3,
+        .mass = aircraft.mass_kg,
+        .cg = {cg.forward, cg.right, cg.down},
+        .wing_fraction = lane.air.wing_support_fraction,
+        .winding = .5,
+    };
+}
+
+FrameStatus translate(unsigned reason) noexcept
+{
+    switch (reason) {
+    case F11_PILOT_OK:
+        return FrameStatus::Accepted;
+    case F11_PILOT_SEQUENCE:
+        return FrameStatus::OutOfSequence;
+    case F11_PILOT_SENSORS:
+        return FrameStatus::InsufficientSensors;
+    case F11_PILOT_PATH:
+        return FrameStatus::RouteRejected;
+    case F11_PILOT_CONTROL:
+        return FrameStatus::ControlRejected;
+    case F11_PILOT_CONSENSUS:
+        return FrameStatus::NoConsensus;
+    case F11_PILOT_LIMIT:
+        return FrameStatus::AuthorityExhausted;
+    default:
+        return FrameStatus::InvalidInput;
+    }
+}
+
+FlightOutput publication(const F11PilotOutput& result) noexcept
+{
+    const auto& action = result.action;
+    const auto& transfer = action.wing;
+    return {
+        .frame = result.frame,
+        .command = unpack(action.command),
+        .selected_lane = result.selected,
+        .voting_mask = result.votes,
+        .isolated_mask = result.quarantine,
+        .crossing_rule = result.gate_rule,
+        .realigned_mask = result.realigned,
+        .resynchronized_mask = result.resynchronized,
+        .leg = result.target.leg,
+        .route_phase = result.target.phase,
+        .mode = transfer.mode,
+        .protection_flags = transfer.flags,
+        .slew_mask = action.slew_mask,
+        .returning = result.brake != 0,
+        .target_height_m = result.target.altitude,
+        .target_ground_speed_mps = result.target.speed,
+        .target_climb_mps = result.target.climb,
+        .target_course_rad = result.guidance.course_rad,
+        .target_true_airspeed_mps = transfer.tas_sp,
+        .selected_axes = result.guidance.selected,
+        .rejoining_axes = result.guidance.rejoining,
+        .selection_flags = result.guidance.flags,
+        .roll_rad = action.roll_ref,
+        .pitch_rad = action.pitch_ref,
+        .yaw_rad = action.yaw_ref,
+        .energy_weight = transfer.blend,
+        .bank_weight = transfer.lateral_blend,
+        .heading_weight = transfer.heading_blend,
+        .residual_thrust_n = action.residual[0],
+        .residual_torque_nm = {action.residual[1], action.residual[2], action.residual[3]},
+    };
+}
+} // namespace
+
+StartStatus FlightController::start(const Aircraft& aircraft, const FlightPlan& route,
+                                    const Actuators& previous, FrameNumber first_frame,
+                                    Microseconds first_release_us) noexcept
+{
+    if (active())
+        return StartStatus::AlreadyActive;
+    if (!valid_aircraft(aircraft))
+        return StartStatus::InvalidAircraft;
+    if (route.count < 2 || route.count > route.waypoints.size() ||
+        (route.entry != Entry::Hover && route.entry != Entry::Cruise))
+        return StartStatus::InvalidRoute;
+
+    const F11Actuators last = pack(previous);
+    if (!f11_bounds(&last))
+        return StartStatus::InvalidPublication;
+    for (double angle : last.tilt) {
+        if (angle != last.tilt[0] || (route.entry == Entry::Hover ? angle > .05 : angle < 1.46))
+            return StartStatus::InvalidPublication;
+    }
+
+    OtRoute geometry{};
+    geometry.count = route.count;
+    geometry.entry = route.entry == Entry::Hover ? OT_FROM_HOVER : OT_FROM_CRUISE;
+    geometry.speed = route.cruise_ground_speed_mps;
+    geometry.loiter_radius = route.final_orbit_radius_m;
+    for (unsigned i = 0; i < route.count; ++i) {
+        const auto& fix = route.waypoints[i];
+        geometry.fix[i] = {fix.north_m, fix.east_m, fix.height_m, fix.turn_radius_m};
+    }
+    if (f11_pilot_init(&pilot_, &geometry, &last, first_frame) != OT_PLAN_OK)
+        return StartStatus::InvalidRoute;
+
+    aircraft_ = aircraft;
+    next_release_us_ = first_release_us;
+    history_ = {};
+    return StartStatus::Ready;
+}
+
+LaneHealth FlightController::qualify(const SensorFrame& frame, unsigned lane) const noexcept
+{
+    const auto& sample = frame.lanes[lane];
+    if (!sample.qualified)
+        return LaneHealth::Unqualified;
+    if (sample.frame != frame.number)
+        return LaneHealth::WrongFrame;
+
+    // Unsigned modular ages also reject future timestamps. A navigation
+    // sample must advance. The slower pressure and position buses may hold
+    // their last reading, but never go backwards or exceed their age limit.
+    const auto now = frame.release_us;
+    const auto nav = sample.navigation.time_us;
+    const auto air = sample.air.time_us;
+    const auto feedback = sample.readback_time_us;
+    if (now - nav > max_navigation_age_us)
+        return LaneHealth::StaleNavigation;
+    if (now - air > max_air_age_us)
+        return LaneHealth::StaleAirData;
+    if (now - feedback > max_readback_age_us)
+        return LaneHealth::StaleReadback;
+
+    const auto& previous = history_[lane];
+    if (!previous.valid)
+        return LaneHealth::Available;
+    constexpr Microseconds half_range = 0x80000000u;
+    if (nav == previous.navigation_us || nav - previous.navigation_us >= half_range)
+        return LaneHealth::RepeatedNavigation;
+    if (air - previous.air_us >= half_range)
+        return LaneHealth::ReversedAirData;
+    if (feedback - previous.readback_us >= half_range)
+        return LaneHealth::ReversedReadback;
+    return LaneHealth::Available;
+}
+
+FrameStatus FlightController::check_epoch(FrameNumber frame, Microseconds release_us) const noexcept
+{
+    if (!active())
+        return FrameStatus::Inactive;
+    if (frame != expected_frame())
+        return FrameStatus::OutOfSequence;
+    if (release_us - next_release_us_ > allowed_release_error_us &&
+        next_release_us_ - release_us > allowed_release_error_us)
+        return FrameStatus::OutsideReleaseWindow;
+    return FrameStatus::Accepted;
+}
+
+Decision FlightController::update(const SensorFrame& frame, FlightOutput& output) noexcept
+{
+    // 1. Check against the original epoch. Accepted jitter must never
+    // become cumulative scheduler drift.
+    const FrameStatus epoch = check_epoch(frame.number, frame.release_us);
+    if (epoch != FrameStatus::Accepted)
+        return {.status = epoch};
+
+    // 2. Admit each lane separately. One late bus does not age its peers.
+    Decision decision{};
+    F11PilotInput input{};
+    input.frame = frame.number;
+    input.brake = frame.request_return;
+    const auto& requested = frame.selection;
+    input.selection = {
+        .issued_frame = requested.issued_frame,
+        .lateral = static_cast<unsigned>(requested.lateral),
+        .vertical = static_cast<unsigned>(requested.vertical),
+        .speed_mode = static_cast<unsigned>(requested.speed),
+        .angle_rad = requested.angle_rad,
+        .height_m = requested.height_m,
+        .vertical_mps = requested.vertical_mps,
+        .speed_mps = requested.speed_mps,
+    };
+    for (unsigned i = 0; i < lane_count; ++i) {
+        decision.lanes[i] = qualify(frame, i);
+        if (decision.lanes[i] != LaneHealth::Available)
+            continue;
+        input.valid |= 1u << i;
+        input.sample_frame[i] = frame.number;
+        input.lane[i] = estimate(frame.lanes[i], aircraft_);
+    }
+
+    // 3. The pilot advances each route and control loop on a tentative
+    // image. A rejected vote cannot change the committed controller.
+    F11PilotOutput result{};
+    decision.status = translate(f11_pilot_step(&pilot_, &input, &result));
+    if (!decision.accepted())
+        return decision;
+
+    // 4. Commit input history with the selected publication. Only callers
+    // that received Accepted may forward this output to another component.
+    for (unsigned i = 0; i < lane_count; ++i) {
+        const unsigned bit = 1u << i;
+        if (!(input.valid & bit))
+            continue;
+        if (!(result.sensed & bit))
+            decision.lanes[i] = LaneHealth::InvalidEstimate;
+        else if (!(result.computed & bit))
+            decision.lanes[i] = LaneHealth::ControlRejected;
+        else {
+            if (result.quarantine & bit)
+                decision.lanes[i] = LaneHealth::Isolated;
+            const auto& sample = frame.lanes[i];
+            history_[i] = {true, sample.navigation.time_us, sample.air.time_us,
+                           sample.readback_time_us};
+        }
+    }
+    output = publication(result);
+    next_release_us_ += period_us;
+    return decision;
+}
+
+void FlightController::reset() noexcept
+{
+    pilot_ = {};
+    aircraft_ = {};
+    history_ = {};
+    next_release_us_ = 0;
+}
+} // namespace opentriplex

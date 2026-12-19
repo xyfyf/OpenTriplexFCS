@@ -2,14 +2,14 @@
 
 [简体中文](README.zh-CN.md) · [Simulation entry point](../README.md) · [Open-loop comparison after refusal](../continuation/README.md)
 
-The [checker](check.py) asks whether the recorded local actuator outputs produce the six-degree-of-freedom motion in the trace. It uses Python 3.10+ and the standard library, with no calls to the C plant. It shares the [scenario format parser](../distributed/profile13.py) and independently computes station loss and derating schedules, endpoint wiring, actuator response and rigid-body motion.
+The [checker](check.py) asks whether the recorded local actuator outputs produce the six-degree-of-freedom motion in the trace. It uses Python 3.10+ and the standard library, with no calls to the C++ plant. It shares the [scenario format parser](../distributed/profile13.py) and independently computes station loss and derating schedules, endpoint wiring, actuator response and rigid-body motion.
 
 ## Reproduce
 
 Run from the repository root. The first three commands generate a trace from source. With a scenario and its UTF-8 JSONL trace already available, use the last two commands. On Windows the root guide describes the Zig option. Append `.exe` to the node executable and use PowerShell 7.4+ for byte-preserving redirection.
 
 ```sh
-cmake -S . -B ../ot-reference -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-reference -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-reference --target triplex_node
 python -B simulation/distributed/execute.py ../ot-reference/triplex_node simulation/distributed/cases/loss-during-climb.json > ../ot-reference/trace.jsonl
 python -B simulation/reference/check.py simulation/distributed/cases/loss-during-climb.json ../ot-reference/trace.jsonl
@@ -67,7 +67,7 @@ Omit `latch_us` to apply the current request for all 5 ms. An explicit value mus
 
 ## Numerical method and limits
 
-The [Python implementation](dynamics.py) uses a direction cosine matrix between north-east-down and body forward-right-down, projects wing loads along and normal to the flow, sums arm cross thrust and reaction torque, and computes rotation coupling from angular momentum. It solves the rate-limited and exponential actuator segments analytically. A failed station has zero target thrust. The rigid body uses Kutta's three-stage third-order method. The [C implementation](../../runtime/src/tilt_plant11.c) integrates the body and actuators together using fourth-order Runge–Kutta. In this experiment each method takes two substeps per nonempty interval, giving two per default frame or four per delayed frame. Both check the numerical domain after each substep.
+The [Python implementation](dynamics.py) uses a direction cosine matrix between north-east-down and body forward-right-down, projects wing loads along and normal to the flow, sums arm cross thrust and reaction torque, and computes rotation coupling from angular momentum. It solves the rate-limited and exponential actuator segments analytically. A failed station has zero target thrust. The rigid body uses Kutta's three-stage third-order method. The [C++ implementation](../../runtime/src/tilt_plant11.cpp) integrates the body and actuators together using fourth-order Runge–Kutta. In this experiment each method takes two substeps per nonempty interval, giving two per default frame or four per delayed frame. Both check the numerical domain after each substep.
 
 The table gives absolute regression tolerances. Euler angle differences wrap at a full revolution. Quaternions use the recorded sign and component order. The tolerances allow for truncation, transitions across actuator rate limits and floating-point rounding. They carry no aircraft operating credit or guaranteed error bounds.
 

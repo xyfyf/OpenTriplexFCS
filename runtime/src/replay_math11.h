@@ -27,7 +27,7 @@ static inline double rm11_rotation_norm(double a,double b)
 #if defined(__FAST_MATH__)
 #error Replay requires strict floating-point evaluation
 #endif
-_Static_assert(FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 &&
+static_assert(FLT_RADIX == 2 && DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 &&
                FLT_EVAL_METHOD == 0, "replay requires direct binary64 evaluation");
 
 #define rm11_hypot rm11_rotation_norm

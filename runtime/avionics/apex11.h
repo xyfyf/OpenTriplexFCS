@@ -3,6 +3,10 @@
 #define APEX11_H
 #include "link11.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 enum P11Status {
     P11_IDLE, P11_ARGUMENT, P11_CONFIGURATION, P11_PORT, P11_PROCESS,
     P11_START, P11_MODE, P11_READY, P11_CLOCK, P11_EARLY, P11_LATE,
@@ -51,4 +55,8 @@ bool p11_install(const P11Plan *plan,const P11Application *application);
 /* The guarded entry must never fall back to the single clock. */
 bool p11_install_checked(const P11Plan *plan,const P11Application *application,P11Tap tap);
 P11Review p11_review(void);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

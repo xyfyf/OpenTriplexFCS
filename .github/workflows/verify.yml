@@ -10,7 +10,95 @@ permissions:
   contents: read
 
 jobs:
+  algorithms:
+    name: Flight control and navigation (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: gcc24, cc: gcc, cxx: g++, dim: 24}
+          - {name: clang24, cc: clang, cxx: clang++, dim: 24}
+          - {name: gcc22, cc: gcc, cxx: g++, dim: 22}
+          - {name: sanitized, cc: gcc, cxx: g++, dim: 24}
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+      PROFILE: ${{ matrix.name }}
+      DIM: ${{ matrix.dim }}
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Compile C++20 targets with assertions
+        run: |
+          b="$RUNNER_TEMP/algorithms"
+          config=Release
+          flags=()
+          if [ "$PROFILE" = sanitized ]; then
+            config=Debug
+            export CXXFLAGS="-O1 -g -fsanitize=address,undefined,float-divide-by-zero -fno-omit-frame-pointer -fno-sanitize-recover=all -fno-pie"
+            flags+=(-DCMAKE_EXE_LINKER_FLAGS=-no-pie)
+          fi
+          if [ "$DIM" = 22 ]; then flags+=(-DOPENTRIPLEX_NAV=22); fi
+          cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE="$config" "${flags[@]}"
+          cmake --build "$b" --parallel 3
+          test "$("$b/triplex_tilt" --profile)" = "$DIM-PID"
+      - name: Check flight software with fixed inputs
+        run: |
+          b="$RUNNER_TEMP/algorithms"
+          ctest --test-dir "$b" -L controller --output-on-failure --no-tests=error
+          ctest --test-dir "$b" -R '^(test_managed11|test_eskf)$' --output-on-failure --no-tests=error
+      - name: Run the complete host suite on reviews and manual runs
+        if: github.event_name != 'push'
+        run: ctest --test-dir "$RUNNER_TEMP/algorithms" -j 2 --output-on-failure
+      - name: Verify the standalone controller and installed C++ client
+        if: matrix.name == 'gcc24'
+        run: |
+          b="$RUNNER_TEMP/control-only"
+          cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_FLIGHT_ONLY=ON
+          cmake --build "$b" --parallel 3
+          ctest --test-dir "$b" -L controller --output-on-failure
+          cmake --install "$b" --prefix "$b/pkg" --component Flight
+          cmake -S engineering/control/client -B "$b/client" -G Ninja -DCMAKE_PREFIX_PATH="$b/pkg"
+          cmake --build "$b/client"
+          ctest --test-dir "$b/client" --output-on-failure
+      - name: Replay conversion, fault and output cases
+        if: github.event_name != 'push' && matrix.name != 'sanitized'
+        run: |
+          python3 -B tools/tilt11.py "$RUNNER_TEMP/algorithms/triplex_tilt" --jobs 2
+          python3 -B simulation/algorithms/signals.py "$RUNNER_TEMP/algorithms/triplex_tilt"
+      - name: Compare navigation layouts and audit rate-loop traces
+        if: github.event_name != 'push' && matrix.name == 'gcc24'
+        run: |
+          python3 -B simulation/algorithms/compare.py --out "$RUNNER_TEMP/paired" --seeds 8
+      - name: Check the C ABI and link numeric tools without running campaigns
+        if: matrix.name == 'gcc24' || matrix.name == 'clang24'
+        run: |
+          python3 -B tools/check_api.py --cxx "$CXX"
+          python3 -B tools/allocation_oracle11.py --cxx "$CXX" --build-only
+          python3 -B tools/math_oracle11.py --cxx "$CXX" --build-only
+      - name: Check compatibility, bilingual documentation and publication
+        if: matrix.name == 'gcc24'
+        run: |
+          b="$RUNNER_TEMP/historical"
+          cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
+          cmake --build "$b" --parallel 3
+          python3 -B -m unittest discover -s simulation/algorithms -v
+          python3 -B tools/trace11.py
+          python3 -B tools/source_count.py --all
+          python3 -B tools/records12.py
+          python3 -B tools/publication/check.py --tree HEAD
+          python3 -B tools/publication/test_check.py
+          test -z "$(git status --porcelain)"
+
+  # Longer plant, peripheral, hardware and evidence campaigns are explicit
+  # on main. Pull requests still exercise them before integration.
   instructions:
+    if: github.event_name != 'push'
     name: Cortex-R5 instructions and virtual peripherals
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -28,7 +116,7 @@ jobs:
           python3 -B simulation/peripheral/replay.py --zig "$zig" --out "$RUNNER_TEMP/polling"
           python3 -B simulation/peripheral/irq.py --zig "$zig" --out "$RUNNER_TEMP/irq"
           python3 -B simulation/peripheral/irq.py --zig "$zig" --readback --out "$RUNNER_TEMP/irq-readback"
-          cmake -S . -B "$RUNNER_TEMP/trace-host" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B "$RUNNER_TEMP/trace-host" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
           cmake --build "$RUNNER_TEMP/trace-host" --target triplex_node --parallel 3
           python3 -B simulation/descent/run.py --build "$RUNNER_TEMP/trace-host" --id endpoint-reset --out "$RUNNER_TEMP/input"
           python3 -B simulation/peripheral/receiver.py --zig "$zig" --trace "$RUNNER_TEMP/input/runs/endpoint-reset" --out "$RUNNER_TEMP/receiver"
@@ -40,6 +128,7 @@ jobs:
           python3 -B simulation/peripheral/rate.py --zig "$zig" --trace "$RUNNER_TEMP/shared/runs/common-rate" --out "$RUNNER_TEMP/rate"
           test -z "$(git status --porcelain)"
   circuits:
+    if: github.event_name != 'push'
     name: Digital supervision and passive circuit checks
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -57,6 +146,7 @@ jobs:
           python3 -B hardware/logic/verify.py "$RUNNER_TEMP/monitor"
           test -z "$(git status --porcelain)"
   cad:
+    if: github.event_name != 'push'
     name: KiCad electrical checks and exported connections
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -74,6 +164,7 @@ jobs:
       - name: Check schematics, exported nets, board design rules and schematic parity
         run: python3 -B hardware/cad/review.py --native "$RUNNER_TEMP/native-cad"
   records:
+    if: github.event_name != 'push'
     name: Bilingual records and study evidence
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -134,6 +225,7 @@ jobs:
           cmp docs/v011/data/authority.csv "$RUNNER_TEMP/authority.csv"
           test -z "$(git status --porcelain)"
   descent:
+    if: github.event_name != 'push'
     name: Outer station loss, adverse cases and independent replay
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -144,8 +236,10 @@ jobs:
       - name: Generate the same 29 cases with two compilers
         run: |
           for compiler in gcc clang; do
+            cxx=g++
+            if [ "$compiler" = clang ]; then cxx=clang++; fi
             b="$RUNNER_TEMP/build-$compiler"
-            cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$compiler"
+            cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$cxx" -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
             cmake --build "$b" --target triplex_node --parallel 3
             python3 -B simulation/descent/run.py --build "$b" --out "$RUNNER_TEMP/$compiler"
           done
@@ -162,6 +256,7 @@ jobs:
           test -s "$RUNNER_TEMP/descent.html"
           test -z "$(git status --porcelain)"
   recovery:
+    if: github.event_name != 'push'
     name: Transient loss, derating and common-source errors
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -172,8 +267,10 @@ jobs:
       - name: Reproduce the 62 comparisons on two independent builds
         run: |
           for compiler in gcc clang; do
+            cxx=g++
+            if [ "$compiler" = clang ]; then cxx=clang++; fi
             b="$RUNNER_TEMP/build-$compiler"
-            cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$compiler"
+            cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$cxx" -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
             cmake --build "$b" --target triplex_node --parallel 3
             python3 -B simulation/descent/recovery.py --build "$b" --out "$RUNNER_TEMP/$compiler"
           done
@@ -188,24 +285,26 @@ jobs:
           test -s "$RUNNER_TEMP/recovery.html"
           test -z "$(git status --porcelain)"
   full_lab:
+    if: github.event_name != 'push'
     name: Distributed flight lab / GCC full
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      CC: gcc
+      CXX: g++
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Build isolated lane and receiver simulator
         run: |
-          cmake -S . -B "$RUNNER_TEMP/host" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B "$RUNNER_TEMP/host" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
           cmake --build "$RUNNER_TEMP/host" --target triplex_node --parallel 3
       - name: Exercise all 42 cases, lane replay and independent dynamics
         run: bash .github/scripts/check-lab.sh --full
       - name: Verify a clean checkout
         run: test -z "$(git status --porcelain)"
   host:
+    if: github.event_name != 'push'
     name: ${{ matrix.cc }} / ${{ matrix.mode }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -214,13 +313,17 @@ jobs:
       matrix:
         include:
           - cc: gcc
+            cxx: g++
             mode: Release
           - cc: clang
+            cxx: clang++
             mode: Release
           - cc: gcc
+            cxx: g++
             mode: Sanitizers
     env:
       CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
       MODE: ${{ matrix.mode }}
       ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
@@ -230,15 +333,15 @@ jobs:
           persist-credentials: false
       - name: Compare vertical rate decisions against the Python model
         if: matrix.mode == 'Release'
-        run: python3 -B simulation/distributed/rate_grid.py --cc "$CC" --full
-      - name: Build C11 simulations with assertions
+        run: python3 -B simulation/distributed/rate_grid.py --cxx "$CXX" --full
+      - name: Build C++20 simulations with assertions
         run: |
           config=Release
           if [ "$MODE" = Sanitizers ]; then
             config=Debug
-            export CFLAGS="-O1 -g -fsanitize=address,undefined,float-divide-by-zero -fno-omit-frame-pointer -fno-sanitize-recover=all"
+            export CXXFLAGS="-O1 -g -fsanitize=address,undefined,float-divide-by-zero -fno-omit-frame-pointer -fno-sanitize-recover=all"
           fi
-          cmake -S . -B "$RUNNER_TEMP/host" -G Ninja -DCMAKE_BUILD_TYPE="$config"
+          cmake -S . -B "$RUNNER_TEMP/host" -G Ninja -DCMAKE_BUILD_TYPE="$config" -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
           cmake --build "$RUNNER_TEMP/host" --parallel 3
           ctest --test-dir "$RUNNER_TEMP/host" -j 2 --output-on-failure
       - name: Audit public multi-fault scenarios
@@ -272,7 +375,7 @@ jobs:
       - name: Compare both synthetic partition interfaces
         run: |
           b="$RUNNER_TEMP/host"
-          python3 -B runtime/avionics/run.py --cc "$CC" --build "$b"
+          python3 -B runtime/avionics/run.py --cc "$CXX" --build "$b"
           python3 -B runtime/avionics/reentry11.py --build "$b"
           if [ "$CC" = gcc ] && [ "$MODE" = Release ]; then
             # Model a compiler cache that selects its driver from argv[0].
@@ -280,7 +383,7 @@ jobs:
             cat > "$RUNNER_TEMP/alias/driver" <<'EOF'
           #!/bin/sh
           test "${0##*/}" = "host-cc" || exit 64
-          exec "$CC" "$@"
+          exec "$CXX" "$@"
           EOF
             chmod +x "$RUNNER_TEMP/alias/driver"
             ln -s driver "$RUNNER_TEMP/alias/host-cc"
@@ -295,7 +398,7 @@ jobs:
       - name: Run tilt and common-cause regressions
         run: |
           b="$RUNNER_TEMP/host"
-          python3 -B tools/check_api.py --cc "$CC"
+          python3 -B tools/check_api.py --cxx "$CXX"
           python3 -B tools/transition12.py --binary "$b/triplex_tilt"
           python3 -B tools/scenarios.py "$b/triplex_sil"
           python3 -B tools/tilt11.py "$b/triplex_tilt" --jobs 2
@@ -306,8 +409,10 @@ jobs:
         if: matrix.cc == 'gcc' && matrix.mode == 'Release'
         run: |
           for compiler in gcc clang; do
+            cxx=g++
+            if [ "$compiler" = clang ]; then cxx=clang++; fi
             b="$RUNNER_TEMP/replay-$compiler"
-            cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$compiler" -DOPENTRIPLEX_REPLAY_MATH=ON
+            cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$cxx" -DOPENTRIPLEX_REPLAY_MATH=ON -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
             cmake --build "$b" --target triplex_tilt triplex_bench --parallel 3
           done
           python3 -B tools/portability11.py "$RUNNER_TEMP/replay-gcc/triplex_tilt" "$RUNNER_TEMP/replay-clang/triplex_tilt" --jobs 2 --strict --out "$RUNNER_TEMP/replay.csv"

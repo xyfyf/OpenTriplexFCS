@@ -3,7 +3,7 @@
 import contracts11 as c
 
 
-# These names are the local interface used in apex11.c. Supplier headers stay private.
+# These names are the local interface used in apex11.cpp. Supplier headers stay private.
 STRUCTS = {
     "PROCESS_ATTRIBUTE_TYPE": ("PERIOD", "TIME_CAPACITY", "ENTRY_POINT", "STACK_SIZE",
                                "BASE_PRIORITY", "DEADLINE", "NAME"),
@@ -71,14 +71,14 @@ def unit(layout):
 
     def check(expression, value, label):
         c.integer(value, label, 0, 65536)
-        lines.append(f'_Static_assert(({expression}) == {value}, "P11_ABI_{label}");')
+        lines.append(f'static_assert(({expression}) == {value}, "P11_ABI_{label}");')
 
     for name, keys in STRUCTS.items():
         row = layout[name]
         check(f"sizeof({name})", row["size"], name+"_SIZE")
-        check(f"_Alignof({name})", row["alignment"], name+"_ALIGN")
+        check(f"alignof({name})", row["alignment"], name+"_ALIGN")
         for key in keys:
             position, width = row["members"][key]
             check(f"offsetof({name},{key})", position, name+"_"+key+"_OFFSET")
-            check(f"sizeof((({name} *)0)->{key})", width, name+"_"+key+"_WIDTH")
+            check(f"sizeof({name}::{key})", width, name+"_"+key+"_WIDTH")
     return "\n".join(lines)+"\n"

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GEOMETRY = ROOT / "engineering" / "config" / "geometry.json"
 BASELINE = ROOT / "docs" / "v011" / "data" / "authority.csv"
 SCHEMA = "opentriplex-static-reserve-1"
-# Use the 2,400 kg plant of tilt_plant11.c and inertias of tilt_internal.h.
+# Use the 2,400 kg plant of tilt_plant11.cpp and inertias of tilt_internal.h.
 # The 2,500 kg field in the geometry file belongs to another experiment.
 MASS = 2400
 INERTIA = (4800, 6200, 8700)

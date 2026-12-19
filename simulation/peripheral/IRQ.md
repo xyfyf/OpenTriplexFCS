@@ -18,7 +18,7 @@ Omit `--out` for console output only. Each instruction run builds one freestandi
 
 ## What the processor executes
 
-1. [irq.c](irq.c) installs an eight-slot vector table at the ELF entry, sets separate IRQ and supervisor stacks and clears the initially dirty BSS. The task starts DMA request 23 with IRQs masked. It sets and clears the ARM CPSR I bit with `cpsid i` and `cpsie i`.
+1. [irq.cpp](irq.cpp) installs an eight-slot vector table at the ELF entry, sets separate IRQ and supervisor stacks and clears the initially dirty BSS. The task starts DMA request 23 with IRQs masked. It sets and clears the ARM CPSR I bit with `cpsid i` and `cpsie i`.
 2. [irq_model.py](irq_model.py) writes three big-endian words to the ELF buffer in one transfer. These are the wrapping timestamp, sample value and request ID. Completion raises a pending level. A mask or line delay can defer service.
 3. **Interrupt entry is synthetic.** [irq.py](irq.py) stops Unicorn at an eligible instruction boundary. It selects IRQ mode, sets the I bit, supplies SPSR and banked LR, and resumes at `0x10018`. The ARM code executes the vector branch, stack save, mailbox copy, acknowledgement, restore and `subs pc, lr, #4`. The harness checks the resumed PC, CPSR, r0–r12, supervisor SP and LR. A dropped acknowledgement keeps the level asserted. The next entry acknowledges again without recopying the record.
 4. The foreground task reads its mailbox and timer. It does not poll DMA status. Timeout takes priority at elapsed time ≥320, followed by the request ID check and the unsigned age check. The default policy checks age at a final timer read with IRQs masked. The weaker experimental branch uses the service read. Cancellation clears pending events and prevents a future transfer.

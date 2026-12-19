@@ -1,0 +1,67 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Sensor-to-command API for the local route controller. No clock, plant,
+ * fault injector, heap, RTOS or device transport is required. The owner
+ * supplies three separately qualified estimates for a 5 ms logical frame. */
+#ifndef PILOT11_H
+#define PILOT11_H
+#include "flight11.h"
+#if defined(OT_RATE_PID) && OT_RATE_PID
+#include "modes.h"
+
+enum F11PilotStatus {
+    F11_PILOT_OK,
+    F11_PILOT_INPUT,
+    F11_PILOT_SEQUENCE,
+    F11_PILOT_SENSORS,
+    F11_PILOT_PATH,
+    F11_PILOT_CONTROL,
+    F11_PILOT_CONSENSUS,
+    F11_PILOT_LIMIT
+};
+enum F11GateRule { F11_GATE_LOCAL, F11_GATE_PAIR, F11_GATE_MIDPOINT };
+typedef struct {
+    uint32_t frame, sample_frame[3];
+    unsigned valid, brake;
+    F11Sense lane[3];
+    OtSelection selection;
+} F11PilotInput;
+typedef struct {
+    F11Law control;
+    OtCursor route;
+    unsigned healthy;
+    OtModeState director;
+} F11PilotLane;
+typedef struct {
+    OtPlan plan;
+    F11PilotLane lane[3];
+    F11Actuators previous;
+    uint32_t next;
+    unsigned active, quarantine, brake, consecutive_limited;
+} F11Pilot;
+typedef struct {
+    uint32_t frame;
+    unsigned sensed, computed, votes, selected, quarantine, brake;
+    unsigned gate_rule, realigned; /* crossing policy and lanes recomputed */
+    OtSetpoint target;
+    F11Action action;
+    OtModeReport guidance;
+    unsigned resynchronized; /* shadow restart only, still quarantined */
+} F11PilotOutput;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Returns an OtPlanResult. Activation is deliberate, with an initial
+ * publication and starting sequence. No implicit in-flight replanning. */
+unsigned f11_pilot_init(F11Pilot *state, const OtRoute *route, const F11Actuators *previous,
+                        uint32_t initial_frame);
+/* Disjoint, caller-owned objects. A nonzero result leaves state and output
+ * unchanged. It never authorizes repeating the previous actuator vector.
+ * The caller must provide a separate supervisor for loss of the quorum,
+ * unreliable common references, power limits and degraded aircraft modes. */
+unsigned f11_pilot_step(F11Pilot *state, const F11PilotInput *sample, F11PilotOutput *out);
+#ifdef __cplusplus
+}
+#endif
+#endif
+#endif

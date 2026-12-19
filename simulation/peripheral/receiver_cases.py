@@ -25,7 +25,7 @@ TILTS = (.02, 0., .04)
 
 
 def seal(body):
-    # Bitwise CRC-32C, independent of both the C and Python lookup tables.
+    # Bitwise CRC-32C, independent of both the C++ and Python lookup tables.
     crc = 0xffffffff
     for byte in body:
         crc ^= byte

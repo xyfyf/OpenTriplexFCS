@@ -6,7 +6,7 @@
 
 ## Compare six losses
 
-The [geometry](../../engineering/config/geometry.json) gives five CG offsets and six vertical thrust axes. We use the [reference plant](../../runtime/src/tilt_plant11.c) mass of 2,400 kg, so weight `W = 23,535.96 N`. The body is level at zero airspeed and angular rate. The lost station contributes zero, and each other thrust ranges independently from zero to `C`. Roll and pitch moments are zero about the CG. Positive yaw moment `N` acts about the down axis in forward-right-down coordinates. Here `F` is total upward thrust.
+The [geometry](../../engineering/config/geometry.json) gives five CG offsets and six vertical thrust axes. We use the [reference plant](../../runtime/src/tilt_plant11.cpp) mass of 2,400 kg, so weight `W = 23,535.96 N`. The body is level at zero airspeed and angular rate. The lost station contributes zero, and each other thrust ranges independently from zero to `C`. Roll and pitch moments are zero about the CG. Positive yaw moment `N` acts about the down axis in forward-right-down coordinates. Here `F` is total upward thrust.
 
 Each pair below has equal force bounds at the origin CG for `C = 7,000 N`. The signs in the last column follow station order. A limit lets the allocator choose either sign or zero.
 

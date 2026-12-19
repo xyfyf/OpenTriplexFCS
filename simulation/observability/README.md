@@ -6,17 +6,17 @@ In `common-39` all ten receivers have all three votes on every frame. The larges
 
 ## Reproduce
 
-Use Python 3.10+, CMake 3.20+, Ninja and a C11 compiler from the repository root. Use a trusted local build and a fresh study directory outside the checkout.
+Use Python 3.10+, CMake 3.20+, Ninja and a C++20 compiler from the repository root. Use a trusted local build and a fresh study directory outside the checkout.
 
 ```sh
-cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-host --target triplex_node
 python3 -B simulation/observability/test_observability.py
 python3 -B simulation/observability/run.py --build ../ot-host --out ../ot-nav
 python3 -B simulation/observability/run.py --build ../ot-host --verify ../ot-nav
 ```
 
-The [study](run.py) uses the [standard runner](../distributed/run.py) for ten 3,000-frame cases. Each runs for 15 s at 5 ms per frame, with all four height options on and the default actuator timing. Keep `runs/` and `observability.csv` local. Verification regenerates the expected scenario bytes, checks the existing runs with the offline packet, ballot and motion checks, then recomputes the CSV without launching the C engine. Use the same executable and tools. Digests check consistency and provide no authentication.
+The [study](run.py) uses the [standard runner](../distributed/run.py) for ten 3,000-frame cases. Each runs for 15 s at 5 ms per frame, with all four height options on and the default actuator timing. Keep `runs/` and `observability.csv` local. Verification regenerates the expected scenario bytes, checks the existing runs with the offline packet, ballot and motion checks, then recomputes the CSV without launching the C++ engine. Use the same executable and tools. Digests check consistency and provide no authentication.
 
 ## Baseline and offline alarms
 

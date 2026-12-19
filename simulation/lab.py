@@ -223,7 +223,8 @@ def lab(output, build=None, zig=None, full=False, existing=None):
         build = output / "build"
     output.mkdir(parents=True)
     if configure:
-        command("cmake", "-S", ROOT, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", *config)
+        command("cmake", "-S", ROOT, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                "-DOPENTRIPLEX_NAV=15", "-DOPENTRIPLEX_RATE_PID=OFF", *config)
         command("cmake", "--build", build, "--target", "triplex_node", "--parallel", "4")
     run = existing.resolve() if existing else output / "records"
     python = [sys.executable, "-B"]

@@ -3,6 +3,14 @@
 #ifndef TRAJECTORY11_H
 #define TRAJECTORY11_H
 #include "mission11.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 bool trajectory11_open(void);
 bool trajectory11_write(const M11Run *run);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

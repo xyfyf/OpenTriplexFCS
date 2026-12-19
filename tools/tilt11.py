@@ -249,7 +249,7 @@ def verify_trace(key, text, meta, stride):
                 if int(r["frame"]) >= 7600), key)
 
 
-def trial(binary, directory, case):
+def trial(binary, directory, case, profile="15-P"):
     key, group, args, result, status = case
     stride = 10
     want = key in TRACES
@@ -313,7 +313,11 @@ def trial(binary, directory, case):
         if key == "no-crab":
             require(20. < float(m["max_cross"]) < 24., m)
         if key == "adc-raw":
-            require(n == 4544 and int(m["rejected"]) == 8, m)
+            # Raw pressure is the deliberate negative control. Pin the
+            # first lost quorum and rejected votes separately for each loop.
+            expected = (4543, 7) if profile.endswith("-PID") else (
+                (4544, 8) if profile == "15-P" else (4552, 12))
+            require((n, int(m["rejected"])) == expected and int(m["alert"]) == 4536, m)
         if key == "adc-blend":
             require(int(m["rejected"]) == 0 and float(m["max_cross"]) < .2, m)
         if key == "shear-bias":
@@ -327,7 +331,11 @@ def trial(binary, directory, case):
         if key == "wind-hold":
             require(float(m["yaw_error"]) < 2., m)
         if key == "wind-follow":
-            require(float(m["yaw_error"]) > 9., m)
+            yaw = float(m["yaw_error"])
+            if profile.endswith("-PID"):
+                require(8. < yaw < 8.8 and int(m["abort"]) == 8294, m)
+            else:
+                require(yaw > 9., m)
         if key == "jam-delayed":
             require(22400 <= int(m["fault"]) < 22800 and abs(float(m["final_v"])) < .1, m)
         elif result == "FIXED":
@@ -363,10 +371,13 @@ def run(binary, out=None, full=False, jobs=2):
     if out:
         out.mkdir(parents=True, exist_ok=False)
     binary = binary.resolve(strict=True)
+    profile = subprocess.check_output([binary, "--profile"], text=True, timeout=10).strip()
+    require(profile in {f"{n}-{loop}" for n in (15, 22, 24) for loop in ("P", "PID")}, profile)
+    print("Tilt profile", profile)
     tests = list(suite(full))
     require(len(tests) == len({t[0] for t in tests}) == len({t[2] for t in tests}), "duplicate ID")
     with ThreadPoolExecutor(max_workers=jobs) as workers:
-        results = list(workers.map(lambda case: trial(binary, out, case), tests))
+        results = list(workers.map(lambda case: trial(binary, out, case, profile), tests))
     nominal = results[0]
     for item in results:
         if item["id"].startswith("rk"):

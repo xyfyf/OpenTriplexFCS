@@ -10,6 +10,10 @@
 #include "app12.h"
 #endif
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 enum { P11_PROFILE_HOVER=610 };
 typedef union {
     S11Trial hover;
@@ -41,4 +45,8 @@ typedef struct {
  * release a reserved epoch. The simulation buffers must outlive the process. */
 unsigned p11_launch(const P11Launch *request,P11Images *images);
 P11BootReview p11_boot_review(void);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

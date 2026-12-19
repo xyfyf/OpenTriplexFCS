@@ -38,6 +38,12 @@ typedef struct {
 
 /* Columns 0..5 represent separate, persistent single failures. All
    nonterminal nodes are possible entry points. See TRANSITION.md. */
+#ifdef __cplusplus
+extern "C" {
+#endif
 bool tr10_evaluate(const Tr10Plan *plan,Tr10Report *report);
 bool tr10_permit_demo_transition(void);
+#ifdef __cplusplus
+}
+#endif
 #endif

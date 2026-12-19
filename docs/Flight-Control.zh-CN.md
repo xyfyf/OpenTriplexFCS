@@ -1,0 +1,138 @@
+# 飞控算法库与固定翼制导
+[English](Flight-Control.md) · [首页](../README.zh-CN.md) · [状态估计与角速度控制](Algorithms.zh-CN.md)
+
+**从控制器开始。** [C++20 调用示例](../engineering/control/client/main.cpp)传入三组估计值和一条航线。调用成功后得到整套指令，包含六路推力、六个短舱角和四个舵面偏角。独立库无需机体仿真器或 RTOS。参数与限制只描述一种假设的六倾转构型，尚无飞行批准或安全退出保证。
+
+## 仅编译控制器
+
+需要 CMake 3.20+、Ninja、C++20 编译器。在仓库根目录构建库，直接输入固定传感器样本运行单元测试，再从第二个工程使用已安装的头文件和静态库。
+
+```sh
+b="$PWD/../ot-controller"
+cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_FLIGHT_ONLY=ON
+cmake --build "$b" --parallel 4
+ctest --test-dir "$b" -L controller --output-on-failure
+cmake --install "$b" --prefix "$b/pkg" --component Flight
+cmake -S engineering/control/client -B "$b/client" -G Ninja -DCMAKE_PREFIX_PATH="$b/pkg"
+cmake --build "$b/client"
+ctest --test-dir "$b/client" --output-on-failure
+"$b/client/flight_client"
+"$b/client/computer_client"
+```
+
+```cmake
+find_package(OpenTriplex CONFIG REQUIRED)
+target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
+```
+
+该目标导出 `OT_RATE_PID=1` 布局并链接数学库。所有编译单元必须使用同一 ABI。禁止直接序列化结构体填充字节或混用历史头文件。Windows 上两次配置均可加上 [Zig 构建选项](../runtime/CMAKE.md)。
+
+## 一帧输入怎样变成指令
+
+```mermaid
+flowchart TD
+    Fix[Waypoints and turn radii] --> Plan[Plan geometry and limits]
+    Plan --> C[Three route cursors]
+    I[Calibrated measurements] --> W[Six IMU epochs per lane]
+    W --> N[Three independent ESKF states]
+    N --> S[Three timestamped estimates]
+    S --> G[Validity and sequence gates]
+    G --> C
+    C --> B[Segment crossing agreement]
+    B --> M[Supervised fixed-wing selections]
+    M --> T[Course guidance and wind triangle]
+    T --> H[Measured lift transfer]
+    H --> E[Energy and vertical acceleration]
+    H --> L[Bank and heading authority]
+    E --> Q[Trim and quaternion attitude]
+    L --> Q
+    Q --> R[Body rate PID and feed-forward]
+    R --> A[Bounded thrust and surface allocation]
+    A --> D[Independent effort reconstruction]
+    D --> V[Vote on complete proposals]
+    V --> O[One accepted publication]
+    O -->|previous publication| A
+    A -->|signed residual| R
+```
+
+1. 用 [`ot_plan`](../engineering/control/plan.cpp) 编译 2 至 10 个局部航点。调用 [`f11_pilot_init`](../runtime/include/pilot11.h) 时显式提供起始帧号和上一次执行器指令。允许从稳定悬停或已对正航线的巡航状态进入。变更航线须重新初始化。
+2. 每 5 毫秒逻辑周期调用一次 [`f11_pilot_step`](../runtime/src/pilot11.cpp)。每个有效位需要对应的 `sample_frame`。`F11Sense` 提供局部北东地位置和速度、机体到北东地的单位四元数 `[w,x,y,z]`、前右下机体系角速度、风、轴向空速、密度、质量、重心、机翼承载测量及执行器读回。传感器质量由调用方保证。单位为米、秒、千克、牛顿和弧度，正倾转把向上推力转向机头。
+3. [航段管理器](../engineering/control/route.cpp)按实测位置越过切点的时刻推进。临界处，两路相容意见可确定应计算的航段。仅剩两路且分处边界两侧时，用相容位置的中点判断是否过线。`gate_rule` 和 `realigned` 记录判据和重算通道。角速度环仍使用各自的测量。跨越整个航段的位置跳变会被拒绝。
+4. 各通道调用 [`f11_fly`](../runtime/src/tilt_law11.cpp)。只有物理量相容的[整套候选指令](../runtime/src/vote11.cpp)才能参与表决。被隔离通道需连续 20 帧同时匹配健康两路，含模式和控制权重。巡航掉帧后需要重新取得交接证据才能重入。重新取得资格不会清除真实保护锁存。
+5. 返回 `F11_PILOT_OK` 时，`action.command` 和新状态同时有效。其他返回值保持两个对象不变，也不授权重发旧命令。外部监控负责时限、总线交付、共因检测、功率限制和失效退出。航线库拒绝报告机体设备故障的通道。独立的软件在环任务另有失效研究。
+
+## 两种输入怎么选
+
+[FlightController](../engineering/control/FlightController.hpp) 接收三路已判定质量的估计值。先看 [main.cpp](../engineering/control/client/main.cpp)，再看 [update](../engineering/control/FlightController.cpp)。[FlightComputer](../engineering/navigation/FlightComputer.hpp) 还管理三套估计器及观测历史，从 [computer.cpp](../engineering/control/client/computer.cpp) 跟到[整帧提交](../engineering/navigation/FlightComputer.cpp)。示例用三份相同读数演示调用，不能据此判断传感器彼此独立。
+
+| 顺序 | 输入、处理与失败条件 |
+|---|---|
+| 1 · [采集](../engineering/navigation/SensorAcquisition.cpp) | 每套设备独立维护上下文。通过同步 SPI 和 I²C 回调读取 ICM-42688-P、LIS3MDL、BMP280 和 MS4525DO。按字节输入 UBX NAV-PVT。一次轮询完成时仍可能缺测，需逐项看状态。 |
+| 2 · [对时](../engineering/navigation/NavigationLane.cpp) | 用已知位置、速度、姿态和当地原点对准。启动前可用 `prime` 等待慢速传感器。窗口保存六个 IMU 样本，最多接收迟到 25 ms 的观测。气压保留触发时间。GNSS 本地接收时刻可就近匹配到相差不超过 2.5 ms 的 IMU 样本，其余观测须准确匹配。 |
+| 3 · [估计](../engineering/navigation/eskf.cpp) | 默认 24 维误差状态滤波器估计水平风。22 维构建需要外部风估计。密度、机翼承载比例、执行器读回及垂直风需另行提供。已接受的气压、磁场和 GNSS 观测有效期分别为 100、250 和 300 ms。 |
+| 4 · [准入](../engineering/control/FlightController.cpp) | 每 5 ms 一帧，相对初始时基允许 ±1 ms 偏差。导航、空速和执行器读回最多分别延迟 5、25、10 ms。导航时间戳必须前进。掩码从低位起对应 0、1、2 号通道。 |
+| 5 · [提交](../engineering/navigation/FlightComputer.cpp) | 仅在 `accepted()` 为真时读取本帧指令。拒绝后保留上一帧控制与导航状态。诊断值描述本次尝试。禁止重发旧输出。总线读写无法回滚。错过截止期或失去多数时，需要独立监控处置。 |
+
+IMU 中断超过 10 ms 后，被隔离通道需独立重新对准。航线中断超过 200 帧时，控制器可依据两条健康通道一致的航段、阶段和计时重建候选进度。重入通道的测量须与两路均相容。保护锁存、返转或意见分歧会阻止重建。禁止复制其他通道的滤波器或控制积分器，恢复后仍须经过表决观察期。估计器各轴位置范围是 ±5 km，比仅使用航线控制器的北向范围小。
+
+[寄存器到指令测试](../engineering/navigation/test_acquisition.cpp)使用固定寄存器字节。[导航测试](../engineering/navigation/test_navigation_lane.cpp)对比延迟与按时观测的状态和协方差。[整机软件入口测试](../engineering/navigation/test_computer.cpp)覆盖拒绝、重试和单路 IMU 中断。这些检查没有测量物理总线时序和最坏执行时间。
+
+## 固定翼选模
+
+稳定巡航的直线段上可以选择航迹或航向、高度或带目标高度捕获的垂速、地速或真空速。未选的轴保持默认值。各通道在航段协调后独立计算[选模制导](../engineering/control/FixedWingModes.cpp)。航线进度继续按实测位置更新。横向选择受偏航线距离限制，接近转弯或计划制动点时退出。
+
+```cpp
+frame.selection = {
+    .issued_frame = frame.number,
+    .lateral = opentriplex::LateralMode::Track,
+    .vertical = opentriplex::VerticalMode::VerticalSpeed,
+    .speed = opentriplex::SpeedMode::TrueAir,
+    .angle_rad = 0.05,
+    .height_m = 24.0,
+    .vertical_mps = 0.8,
+    .speed_mps = 60.0,
+};
+```
+
+有意保持的选择需在 40 帧（200 ms）内续期。用 `frame.selection = {}` 回到航线。读取 `selected_axes`、`rejoining_axes` 和 [selection_flags](../engineering/control/modes.h)。即使整帧有效，选模请求仍可能被拒绝。高度和速度参考值的变化率受限。返转请求优先，并从当前选定的参考值开始捕获。这些逻辑仅供局部制导研究，尚无避障与安全恢复走廊保证。可对照[固定输入与预期值](../engineering/control/test_modes.cpp)。
+
+## 飞行阶段与控制权
+
+航线描述任务要求。实测承载和控制余量决定各轴如何交接。以下数值均为局部研究假设。
+
+| [模式](../engineering/control/conversion.cpp) | 判据与作用 |
+|---|---|
+| `rotor` → `accelerate` | 前转或巡航请求启动加速。动压、承载份额和最慢短舱的滞后共同限制倾转。 |
+| `transfer` | 最小实测倾角超过 0.45 rad、承载份额超过 0.28、升力能力比超过 0.55。确认接管前能量控制的目标权重上限为 60%。 |
+| `wing` | 连续 60 帧通过接管判据。最小倾角 ≥1.46 rad、角差 ≤0.045 rad、承载份额 0.80–1.22、升力能力比 ≥1.18。还需满足迎角、侧滑、垂速、航迹、风及帧连续条件。 |
+| `reload` → `decelerate` | 正常返转、45 秒接管超时、余量持续不足或严重下降都会交还控制权。恢复旋翼承载时倾转速率上限 0.30 rad/s。再次前转需要明确的垂直模式请求和 80 帧低速、近垂直读回。 |
+| `fallback` | 主机任务把控制权交给已有中止、保留总推力或卡滞同步逻辑。独立标称航线控制器不授权此模式。 |
+
+**升力与坡度。** 升力能力比为 `0.5 ρ u² S CLlimit cos(bank) / (m g)`。其中 `u` 是轴向空速，`S = 14 m²`，`CLlimit = 1.08`。实际承载份额是另一项输入。横向控制预留 8% 的模型升力余量。侧滑增大时优先减小航向控制权重。该估算未描述分离流、尾流干扰或执行器不确定性。
+
+**航迹与能量。** [直线和盘旋制导](../engineering/control/track.cpp)使用带符号的横向误差、随地速变化的前视距离和受限截获角。正半径表示顺时针。偏离航迹越远，曲率前馈越弱。风三角形给出空速目标和偏流角。[能量控制](../engineering/control/energy.cpp)组合 `g Δh` 与 `(Vsp² − V²)/2`，单位为 J/kg。总能量率决定推进加速度，带权能量差调节爬升需求，再转换为垂直加速度。低速、高迎角、超速和功率余量不足会限制需求。配平求解器再分解为俯仰、总推力和倾角。这些方法由本项目独立实现。
+
+**姿态与分配。** [四元数外环](../engineering/control/attitude.cpp)先对准机体法向，再修正绕法向的航向误差。倾斜误差大时降低航向权重。航向变化率投影至三个机体轴。角速度 PID 驱动有界分配。[发布复核](../runtime/src/publication11.cpp)检查带符号的力和力矩残差、模式、倾角上限与每帧步长。正常受管模式下，健康推进站每帧最多变化 200 N，自由舵面最多变化 0.014 rad。分配器在求解时施加这些约束。失效控制律有独立边界。
+
+**航线边界。** 规划器允许目标地速 40–75 m/s、高度 2–80 m，北向坐标范围 [−5,000, 10,000] m，东向 ±5,000 m。检查切线长度、`V²/R ≤ 1.25 m/s²` 和五次高度曲线的爬升极值。末端盘旋由带符号半径指定。半径为零时执行制动和位置保持。盘旋中请求制动会沿当前切线退出。计算出的停止位置越过局部范围时拒绝请求。当前无地形规避、拉平接地、障碍物净空、备降或到达能源保证。几何规划通过仍需另行评估风与推进可行性。
+
+## 在主机任务里使用同一套控制律
+
+完整构建包含一条 138 秒、航向范围受限的演示任务，通过同一 `f11_fly` 接口发送定时任务意图。上面的航点入口支持全圆航向，按实测位置过点。用 `--managed` 选择反馈交接。不加该参数时保留原参考控制器，供已发布的对照试验使用。
+
+```sh
+b=../ot-full
+cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build "$b" --parallel 4
+"$b/triplex_tilt" nominal --managed --turn 20 --wind-e 3 --wing-climb 6 --wing > "$b/wing.csv"
+ctest --test-dir "$b" -R 'test_managed11|managed_conversion' --output-on-failure
+```
+
+分别查看 `phase`、`mode`、`wing_votes`、`return_votes`、`blend`、`lateral_blend` 和 `heading_blend`。投票字段是位掩码，`7` 表示 0 至 2 号通道。诊断位定义在 [wing.h](../engineering/control/wing.h)。悬停时不满足固定翼接管门槛属于预期现象。短航线的目标航向限制为 ±0.64 rad。所有数据均为合成输入。
+
+## 上游控制策略对照
+
+- PX4 的[倾转阶段](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/modules/vtol_att_control/tiltrotor.cpp#L132-L174)、[能量平衡](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/lib/tecs/TECS.cpp#L333-L389)、[总能量率](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/lib/tecs/TECS.cpp#L590-L633)、[方向制导](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/lib/npfg/DirectionalGuidance.cpp#L47-L102)和[协调转弯](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/modules/fw_att_control/FixedwingAttitudeControl.cpp#L278-L300)。
+- ArduPilot 的[过渡和超时](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/ArduPlane/quadplane.cpp#L1524-L1564)、[控制权交接](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/ArduPlane/quadplane.cpp#L1603-L1648)、[能量权重](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/libraries/AP_TECS/AP_TECS.cpp#L996-L1035)和 [L1 截获](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/libraries/AP_L1_Control/AP_L1_Control.cpp#L282-L341)。
+- PX4 [在过渡期间退出固定翼能量环](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/modules/fw_lateral_longitudinal_control/FwLateralLongitudinalControl.cpp#L417-L454)。本项目选择在满足条件的交接段逐步引入部分能量控制权。上游项目的算法验证结论不能移用于本模型。

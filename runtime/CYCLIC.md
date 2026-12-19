@@ -4,7 +4,7 @@
 
 **离线试验。** 执行器以同步函数调用处理模拟数据，由调用方提供时钟和帧释放。该模块不使用定时器、动态内存、线程、操作系统调用或硬件。全部回调共用地址空间和执行上下文。周期表不提供物理隔离、独立时钟、内存保护或抢占能力。
 
-[Contract / 接口](include/cyclic10.h) · [Dispatcher / 执行器](src/cyclic10.c) · [Tests / 测试](tests/test_cyclic10.c) · [Host example / 主机示例](scheduled.c) · [Build / 构建](CMAKE.md)
+[Contract / 接口](include/cyclic10.h) · [Dispatcher / 执行器](src/cyclic10.cpp) · [Tests / 测试](tests/test_cyclic10.cpp) · [Host example / 主机示例](scheduled.cpp) · [Build / 构建](CMAKE.md)
 
 ## Schedule · 周期表
 
@@ -53,7 +53,7 @@ ctest --test-dir ../opentriplex-zig -R "^(triplex_schedule|test_cyclic10)$" --ou
 ../opentriplex-zig/triplex_schedule --profile
 ```
 
-The default host example calls [s11_start and s11_prepare](src/stage11.c). Services inspect the pending image. `s11_commit` follows successful dispatch, outside the measured callback window. Errors invoke `s11_abort`. The virtual clock advances by 1200 µs per computation, 80 µs per 20 ms service and 100 µs per 100 ms service. Expected results are 1000 frames, 50 major frames, 250 and 50 service calls, and a 1380 µs virtual peak. The independent test also runs 1000 integrated frames with synthetic jitter and a 1400 µs maximum. It exercises late or early releases, repeated or skipped frames, clock faults, reentry, budget and deadline boundaries, and callback failures.
+The default host example calls [s11_start and s11_prepare](src/stage11.cpp). Services inspect the pending image. `s11_commit` follows successful dispatch, outside the measured callback window. Errors invoke `s11_abort`. The virtual clock advances by 1200 µs per computation, 80 µs per 20 ms service and 100 µs per 100 ms service. Expected results are 1000 frames, 50 major frames, 250 and 50 service calls, and a 1380 µs virtual peak. The independent test also runs 1000 integrated frames with synthetic jitter and a 1400 µs maximum. It exercises late or early releases, repeated or skipped frames, clock faults, reentry, budget and deadline boundaries, and callback failures.
 
 示例调用 `s11_start` 和 `s11_prepare`，服务检查暂存映像。成功返回后才调用 `s11_commit`，该切换不在回调计时窗口内。失败调用 `s11_abort`。虚拟时钟为主链、20 ms 服务、100 ms 服务分别增加 1200、80、100 µs。预期为 1000 帧、50 个主周期、两类服务分别 250 次和 50 次，虚拟峰值 1380 µs。独立测试另以合成抖动执行 1000 个集成帧，最大值 1400 µs，覆盖迟到、提前、重复、漏帧、时钟错误、重入、预算及截止期边界和回调失败。
 

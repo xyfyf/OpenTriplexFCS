@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "FlightController.hpp"
+#include "SensorAcquisition.hpp"
+#include "eskf.h"
+#include <array>
+
+namespace opentriplex
+{
+
+// An explicit alignment is necessary. Coordinates, quaternion and velocity
+// describe this lane at the instant before the first IMU measurement.
+struct Alignment {
+    NavOrigin reference{};
+    Navigation initial{};
+    NorthEastDown wind_mps{};
+};
+
+// Aerodynamic support and measured actuator positions come from independent
+// instruments. They cannot be synthesized from the last actuator command.
+struct AirframeFeedback {
+    bool qualified{};
+    Microseconds time_us{};
+    Actuators measured{};
+    double wing_support_fraction{};
+    double wind_down_mps{};
+    // Optional independent wind source. Required by the 22-state layout.
+    std::optional<NorthEastDown> external_wind_mps{};
+};
+
+struct LaneObservations {
+    Measurements sensors{};
+    AirframeFeedback feedback{};
+};
+
+enum class NavigationHealth {
+    Unaligned,
+    MissingImu,
+    InvalidEpoch,
+    InvalidImu,
+    FilterFailure,
+    WaitingForAids,
+    AirDataUnavailable,
+    FeedbackUnavailable,
+    Ready
+};
+
+struct NavigationReport {
+    NavigationHealth health{NavigationHealth::Unaligned};
+    unsigned inserted{}, late{}, duplicates{}, unaligned{}, rejected{};
+    unsigned corrected_steps{};
+    unsigned missing_aids{};
+    std::array<unsigned, EKF_GROUPS> reason{};
+    std::array<Microseconds, EKF_GROUPS> age_us{};
+    Microseconds gnss_alignment_us{};
+    bool advanced{};
+};
+
+// Bounded, chronological reprocessing for instruments with different
+// conversion delays. One base snapshot, the live solution and six samples.
+// No heap, wall clock, plant state, device handles or truth input.
+class NavigationLane final
+{
+  public:
+    static constexpr unsigned window_size = 6;
+    static constexpr Microseconds observation_limit_us = 25000;
+    static constexpr Microseconds gnss_alignment_limit_us = 2500;
+    static constexpr Microseconds barometer_limit_us = 100000;
+    static constexpr Microseconds magnetic_limit_us = 250000;
+    static constexpr Microseconds gnss_limit_us = 300000;
+
+    [[nodiscard]] bool align(const Alignment& initial) noexcept;
+    [[nodiscard]] NavigationReport update(FrameNumber frame, Microseconds release_us,
+                                          const LaneObservations& input,
+                                          LaneSample& output) noexcept;
+    [[nodiscard]] const EkfState& estimate() const noexcept { return current_; }
+
+  private:
+    using History = std::array<EkfInput, window_size>;
+    [[nodiscard]] bool append(const Measurements& data, NavigationReport& report) noexcept;
+    [[nodiscard]] bool air_data(const AirframeFeedback& feedback, Microseconds release,
+                                AirData& output) const noexcept;
+
+    EkfState base_{}, current_{};
+    History history_{};
+    unsigned used_{};
+    std::optional<PitotReading> last_pitot_{};
+    unsigned expired_{};
+};
+
+} // namespace opentriplex

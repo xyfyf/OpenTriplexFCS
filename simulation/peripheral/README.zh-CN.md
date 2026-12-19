@@ -2,7 +2,7 @@
 
 [English](README.md) · [IRQ、DMA 与接收端回读](IRQ.zh-CN.md) · [外站失效判据](Loss.zh-CN.md) · [垂向速率备份](Rate.zh-CN.md) · [仿真入口](../README.zh-CN.md)
 
-在 Unicorn 的 Cortex-R5 大端指令模型中执行一个独立的 C 任务。任务轮询自定义的内存映射外设。
+在 Unicorn 的 Cortex-R5 大端指令模型中执行一个独立的 C++20 任务。任务轮询自定义的内存映射外设。
 Python 测试程序注入故障，检查任务是否发布 DMA 传入的样本值。全部场景共用同一个 ELF 镜像。
 
 ## 复现步骤
@@ -26,7 +26,7 @@ python3 -B simulation/peripheral/replay.py --zig zig --out ../peripheral-run
 
 ## 执行模型
 
-[startup.c](startup.c) 设置栈指针，清零 BSS，然后读取复位原因。测试程序每次启动前用
+[startup.cpp](startup.cpp) 设置栈指针，清零 BSS，然后读取复位原因。测试程序每次启动前用
 `0xa5` 填充 RAM。[virtual.ld](virtual.ld) 将代码放在 `0x10000`，将 RAM 放在
 `0x20000`，各分配 16 KiB。每次准备执行一条 ARM 指令时，虚拟时钟前进一个刻度。
 定时器可以单独冻结。看门狗启动 256 个刻度后到期，与 DMA 同时到期时优先触发复位。
@@ -47,7 +47,7 @@ MMIO 基地址为 `0x40000000`，下表给出偏移量。所有访问均为 32 �
 
 [model.py](model.py) 将大端时间戳和数值 `0x1248abcd` 一次性写入 RAM。
 [replay.py](replay.py) 在 Unicorn 的 MMIO 回调边界转换小端整数。
-C 任务先检查等待时间，再处理完成信号。短时间间隔采用 32 位无符号减法处理回绕。
+C++ 任务先检查等待时间，再处理完成信号。短时间间隔采用 32 位无符号减法处理回绕。
 样本年龄以发布前做出判决的那次轮询读数为准。
 
 ## 指令回放结果
@@ -86,11 +86,13 @@ python3 -B simulation/peripheral/test_receiver.py
 python3 -B simulation/peripheral/receiver.py --zig zig --out ../receiver-run
 ```
 
-[receiver.py](receiver.py) 直接编译原有的[接收端](../distributed/receiver.c)、
-[传输层](../../hardware/sil/transport12.c)、[表决逻辑](../../runtime/src/mission11.c)
-和[边界检查](../../runtime/src/tilt_plant11.c)。独立链接时只保留可达代码，
+[receiver.py](receiver.py) 使用 C++20 编译[接收端](../distributed/receiver.cpp)、
+[传输层](../../hardware/sil/transport12.cpp)、[表决逻辑](../../runtime/src/vote11.cpp)
+和[边界检查](../../runtime/src/publication11.cpp)。ARM 入口和共享缓冲区保留 C 链接名称。
+Zig 自带的 musl 源码按 C 编译。[链接脚本](virtual.ld) 禁止依赖全局动态初始化和已初始化的可写数据。
+独立链接时只保留可达代码，
 包括 Zig 自带的 musl `fabs`、`fmax` 及编译器内存操作例程。关闭函数内联与浮点运算收缩。
-[receiver_task.c](receiver_task.c) 在第 0 帧初始化一个本地接收端，每批调用一次
+[receiver_task.cpp](receiver_task.cpp) 在第 0 帧初始化一个本地接收端，每批调用一次
 `d13_decide`。测试程序提供栈，在 R5F 指令模型中启用 VFP，并将完整的 272 字节 OT12
 副本及入口元数据写入虚拟 RAM。每次调用最多执行 1,000,000 条指令，以检测未正常返回。
 接收端镜像只在本次运行中编译，不接收外部 ELF 或其他二进制镜像。

@@ -4,7 +4,7 @@
 
 **Offline ground simulation only.** B1 and B2 have separate noise streams, state and timing. Both use the same process, sensor modeling assumptions, observer and control law code. No physical segregation, hardware, real peripheral access or flight authorization is present. Backup describes a role in the experiment.
 
-[接口 / API](include/backup10.h) · [实现 / Implementation](src/backup10.c) · [独立试验 / Standalone tests](tests/test_backup10.c)
+[接口 / API](include/backup10.h) · [实现 / Implementation](src/backup10.cpp) · [独立试验 / Standalone tests](tests/test_backup10.cpp)
 
 ## 输入和失效 / Inputs and failure behavior
 
@@ -28,7 +28,7 @@ Initialize separate instances with `b10_reset` and lane indices 0 and 1. Run bot
 
 ```powershell
 $exe = Join-Path $env:TEMP 'test_backup10.exe'
-zig cc -std=c11 -O2 -Wall -Wextra -Werror -Wconversion -ffp-contract=off -Iruntime/include -Iengineering/sensors/include runtime/src/backup10.c runtime/tests/test_backup10.c -o $exe
+zig c++ -std=c++20 -O2 -fno-exceptions -fno-rtti -Wno-missing-field-initializers -Wall -Wextra -Werror -Wconversion -ffp-contract=off -Iruntime/include -Iengineering/sensors/include runtime/src/backup10.cpp runtime/tests/test_backup10.cpp -o $exe
 if ($LASTEXITCODE -eq 0) { & $exe }
 ```
 

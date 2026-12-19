@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// One acquisition context for one physical or virtual sensor suite.
+// No background threads. The caller serializes all events for this lane.
+#pragma once
+#include "sensors.h"
+#include <cstdint>
+#include <optional>
+
+namespace opentriplex
+{
+
+struct SlantRange {
+    std::uint32_t time_us{};
+    double metres{};
+};
+
+struct PitotReading {
+    Pressure differential{};
+    double density_kg_m3{}; // measured or supplied at the pressure epoch
+};
+
+// Only newly acquired measurements belong in a batch. Empty optional
+// fields do not fabricate a sample or reset a sensor's age.
+struct Measurements {
+    std::optional<ImuData> imu{};
+    std::optional<Pressure> barometer{};
+    std::optional<Magnetic> magnetic{};
+    std::optional<NavPvt> gnss{};
+    std::optional<SlantRange> range{};
+    std::optional<PitotReading> pitot{};
+};
+
+struct SensorConfiguration {
+    ImuCal calibration{};
+    std::uint8_t barometer_address{0x76};
+    std::uint8_t magnetometer_address{0x1e};
+};
+
+struct AcquisitionStatus {
+    SResult imu{S_WAIT}, barometer{S_WAIT}, magnetic{S_WAIT}, gnss{S_WAIT}, pitot{S_WAIT};
+    SResult conversion_start{S_WAIT};
+    unsigned missed_gnss{};
+};
+
+class SensorAcquisition final
+{
+  public:
+    // The backend and its context outlive this object. Only initialization
+    // uses sleep_us. No wait loops or dynamic memory on the polling path.
+    [[nodiscard]] SResult initialize(const SensorBus& bus,
+                                     const SensorConfiguration& config) noexcept;
+    [[nodiscard]] SResult receive_gnss(std::uint8_t byte, std::uint32_t received_us) noexcept;
+    [[nodiscard]] bool poll(std::uint32_t now_us, double density_kg_m3, Measurements& output,
+                            AcquisitionStatus& status) noexcept;
+    [[nodiscard]] bool ready() const noexcept { return initialized_; }
+    void reset() noexcept;
+
+  private:
+    SensorBus bus_{};
+    SensorConfiguration config_{};
+    Bmp barometer_{};
+    Ubx receiver_{};
+    SResult gnss_status_{S_WAIT};
+    unsigned missed_gnss_{};
+    std::uint32_t last_us_{}, last_check_us_{};
+    bool initialized_{}, started_{}, new_fix_{}, check_due_{true};
+};
+
+} // namespace opentriplex

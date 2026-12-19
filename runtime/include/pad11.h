@@ -27,7 +27,13 @@ typedef struct {
 } Z11Observer;
 /* Instrument simulator. The two word pairs are slant in mm and vertical
  * cosine in millionths, or pressure in centipascals at the vehicle and pad. */
+#ifdef __cplusplus
+extern "C" {
+#endif
 bool z11_pack(unsigned domain,unsigned captured,uint32_t a,uint32_t b,Z11Packet *out);
 bool z11_reset(Z11Observer *s,unsigned mode);
 unsigned z11_update(Z11Observer *s,unsigned frame,const Z11Input *in,double primary_down);
+#ifdef __cplusplus
+}
+#endif
 #endif

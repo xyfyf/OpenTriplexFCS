@@ -21,11 +21,11 @@
 
 | Sense 接口 | 从 1 脚开始的信号 | 对应软件 |
 |---|---|---|
-| J1 / J2 | J1 为 3V3、GND。J2 为 SCK、MOSI、MISO、CS_N、SDA、SCL、GNSS_RX、GND | [主机总线替身](../runtime/src/observe10.c)。J2 无正电源脚。 |
-| J3 | 3V3、IMU_SCK、IMU_SDI、MISO、IMU_CS_N、GND | [ICM-42688-P](../engineering/sensors/drivers/icm42688p.c) |
-| J4 | GNSS_TX、GND。接收机独立供电。 | [UBX 字节解析](../engineering/sensors/drivers/ubx_nav.c) |
-| J5 / J6 / J7 | 3V3、SDA、SCL、GND。七位地址依次 0x76、0x1E、0x28。 | [BMP280](../engineering/sensors/drivers/bmp280.c)、[LIS3MDL](../engineering/sensors/drivers/lis3mdl.c)、[MS4525DO](../engineering/sensors/drivers/ms4525do.c) |
-| J8 / J9 | W_CLK、W_DATA、W_CS_N、W_GND。独立参考区仅连接观测适配器和 MON。 | [垂向观测模型](../runtime/src/vertical11.c)只生成模拟量。外部协议未定。 |
+| J1 / J2 | J1 为 3V3、GND。J2 为 SCK、MOSI、MISO、CS_N、SDA、SCL、GNSS_RX、GND | [主机总线替身](../runtime/src/observe10.cpp)。J2 无正电源脚。 |
+| J3 | 3V3、IMU_SCK、IMU_SDI、MISO、IMU_CS_N、GND | [ICM-42688-P](../engineering/sensors/drivers/icm42688p.cpp) |
+| J4 | GNSS_TX、GND。接收机独立供电。 | [UBX 字节解析](../engineering/sensors/drivers/ubx_nav.cpp) |
+| J5 / J6 / J7 | 3V3、SDA、SCL、GND。七位地址依次 0x76、0x1E、0x28。 | [BMP280](../engineering/sensors/drivers/bmp280.cpp)、[LIS3MDL](../engineering/sensors/drivers/lis3mdl.cpp)、[MS4525DO](../engineering/sensors/drivers/ms4525do.cpp) |
+| J8 / J9 | W_CLK、W_DATA、W_CS_N、W_GND。独立参考区仅连接观测适配器和 MON。 | [垂向观测模型](../runtime/src/vertical11.cpp)只生成模拟量。外部协议未定。 |
 
 ## 电气筛选
 
@@ -42,14 +42,14 @@
 
 ## 许可与传输
 
-- [监控 RTL](logic/guard12.v)和 [C 模型](logic/guard12.c)模拟两个时钟域。每个 5 ms 周期划为 50 个假定 100 µs 时隙。完成信号在 2 至 31 槽内翻转一次。两路门控均满足时，32 至 34 槽可许可。复位后需先观察 ARM 低、再观察高。丢失一个时钟可能由另一个通路限制许可。两个时钟同时在高电平许可时冻结是保留的反例。
-- [对照脚本](logic/verify.py)核对 269,917 个 C 参考向量，RTL 仿真和综合后仿真均逐项一致。Yosys 对局部断言做 107 周期有界检查和归纳，并检查组合逻辑。人为引入 B 路请求接错会被检出。没有物理时序、亚稳态、异步复位释放、毛刺或共源时钟独立性证据。
-- [OT12](sil/transport12.c) 是内存消息格式。每包 272 B，含 20 B 大端头、31 个 binary64 和 4 B CRC-32C。核查源、路径、代次、帧号、发送及到达时间，接受时窗为 [3,200, 3,500) µs，最大消息年龄 200 µs。两个副本内容冲突就排除该源。CRC 不提供身份认证。外层 APEX 计时与此处使用不同的合成时间轴。
+- [监控 RTL](logic/guard12.v)和 [C++20 模型](logic/guard12.cpp)模拟两个时钟域。每个 5 ms 周期划为 50 个假定 100 µs 时隙。完成信号在 2 至 31 槽内翻转一次。两路门控均满足时，32 至 34 槽可许可。复位后需先观察 ARM 低、再观察高。丢失一个时钟可能由另一个通路限制许可。两个时钟同时在高电平许可时冻结是保留的反例。
+- [对照脚本](logic/verify.py)核对参考向量与 RTL 及综合后仿真输出。迁移至 C++20 前的 C 版存档记录中，269,917 个向量均逐项一致。Yosys 对局部断言做 107 周期有界检查和归纳，并检查组合逻辑。人为引入 B 路请求接错会被检出。没有物理时序、亚稳态、异步复位释放、毛刺或共源时钟独立性证据。
+- [OT12](sil/transport12.cpp) 是内存消息格式。每包 272 B，含 20 B 大端头、31 个 binary64 和 4 B CRC-32C。核查源、路径、代次、帧号、发送及到达时间，接受时窗为 [3,200, 3,500) µs，最大消息年龄 200 µs。两个副本内容冲突就排除该源。CRC 不提供身份认证。外层 APEX 计时与此处使用不同的合成时间轴。
 - 标称每帧按三源、两路、十个目的端计 60 份接收副本。没有实际串行化、交换排队或收发器时延。单包 2,176 bit，若一个出口须在 200 µs 内依次发完三份单播，仅载荷就需 32.64 Mbit/s。物理架构、组播、协议开销和余量必须单独预算。
 
 ## 传输排队的 480 个反例与对照
 
-[triplex_wire](analysis/wire12.c) 每次用同一个标称首帧，把不同副本的排队延迟送入 `b12_step` 进行实际编码、接收、表决与提交。[独立计算](analysis/network.py)用有理数逐个推进队列，核对[全部记录](analysis/delivery.csv)。这些时序组合单独运行，未改变原有 42 个长任务的固定延迟。
+[triplex_wire](analysis/wire12.cpp) 每次用同一个标称首帧，把不同副本的排队延迟送入 `b12_step` 进行实际编码、接收、表决与提交。[独立计算](analysis/network.py)用有理数逐个推进队列，核对[全部记录](analysis/delivery.csv)。这些时序组合单独运行，未改变原有 42 个长任务的固定延迟。
 
 假设三路同时在 3,200 µs 放行，A/B 并行，每条路径有三条并行入口。一次传输按 272 B 加 42 B 开销计，含前导、带标签的帧头、校验及保留间隔。整帧存储后转发。每份副本的年龄为固定延迟加入口一次、出口排到本包为止的序列化时间及前排负载占用，最后向上取整到 µs。考察 10、50、100、250 和 1,000 Mbit/s，固定延迟 10、100、110 µs，前排负载 0、1,200、1,542、3,084 B。十个并发出口或一个串行复制队列各测试同序双路、B 路逆序、仅 A 路和仅端 9 增加前排负载。
 
@@ -79,7 +79,7 @@ python3 -B hardware/analysis/levels.py --spice ../passive
 python3 -B hardware/logic/verify.py ../logic
 ```
 
-构建主机程序后，另运行 `python3 -B hardware/analysis/network.py --binary ../ot12-linux/triplex_wire` 验证实际 C 接收器。KiCad 9.0.9 对四图 ERC、Sense DRC、未连接项和图板一致性均报告零项。`--native` 另导出 PDF、XML 网表和 JSON 报告。检查器逐针核对导出网表，再对板上几何与网络做针对性检查。[故意引入的错误](test/test_drawings.py)包括错接、断线和铺铜错误。
+构建主机程序后，另运行 `python3 -B hardware/analysis/network.py --binary ../ot12-linux/triplex_wire` 验证实际 C++ 接收器。KiCad 9.0.9 对四图 ERC、Sense DRC、未连接项和图板一致性均报告零项。`--native` 另导出 PDF、XML 网表和 JSON 报告。检查器逐针核对导出网表，再对板上几何与网络做针对性检查。[故意引入的错误](test/test_drawings.py)包括错接、断线和铺铜错误。
 
 KiCad 9.0.2 的 JSON 可能没有 `included_severities`。仅在 `--native` 新建目录并实际执行全严重度、发现违规即失败的检查时接受该旧格式。`--read` 始终要求报告明确列出错误和警告两档。所有模式都检查未连接、图板一致性和各页违规记录。
 

@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "test_fixtures.hpp"
+
+using namespace fixtures;
+
+namespace
+{
+void startup()
+{
+    static FlightComputer computer;
+    Alignments initial{};
+    initial.fill(alignment());
+    FlightOutput output{.frame = 88};
+    LaneReports diagnostics{};
+    const auto first = frame(0, step);
+    assert(!computer.estimate(0));
+    assert(!computer.prime(step, first.lanes, diagnostics));
+    assert(!computer.update(first, output).accepted());
+    assert(output.frame == 88);
+    assert(computer.start(aircraft, plan(), hover(), 0, step) == StartStatus::Unaligned);
+    assert(computer.align(initial));
+    assert(!computer.estimate(3));
+    auto broken = initial;
+    broken[0].initial.time_us = 6;
+    broken[2].reference.p0 = 0;
+    assert(!computer.align(broken));
+    assert(computer.estimate(0)->now == 0);
+    assert(computer.prime(step, first.lanes, diagnostics));
+    for (const auto& lane : diagnostics)
+        assert(lane.health == NavigationHealth::Ready);
+    assert(computer.start(aircraft, plan(), hover(), 1, 2 * step) == StartStatus::Ready);
+    assert(!computer.prime(step, first.lanes, diagnostics) && !computer.align(initial));
+    assert(!computer.realign(0, initial[0]));
+    const auto next = frame(1, 2 * step);
+    const auto report = computer.update(next, output);
+    assert(report.accepted() && output.frame == 1 && output.voting_mask == 7);
+    assert(report.ready_mask == 7 && output.mode == OT_ACCELERATE);
+    assert(computer.estimate(0)->accepted[EKF_GNSS] == 2);
+    assert(computer.update(next, output).control.status == FrameStatus::OutOfSequence);
+    computer.reset();
+    assert(!computer.active() && !computer.estimate(0));
+}
+
+void failed_vote()
+{
+    static FlightComputer computer;
+    Alignments initial{};
+    initial.fill(alignment());
+    assert(computer.align(initial));
+    assert(computer.start(aircraft, plan(), hover(), 0, step) == StartStatus::Ready);
+    FlightOutput output{.frame = 91};
+    auto first = frame(0, step);
+    first.lanes[0].sensors.imu.reset();
+    first.lanes[2].sensors.magnetic.reset();
+    auto report = computer.update(first, output);
+    assert(!report.accepted() && report.ready_mask == 2);
+    assert(report.navigation[2].advanced && report.navigation[1].advanced);
+    assert(output.frame == 91 && computer.expected_frame() == 0);
+    for (unsigned i = 0; i < lane_count; ++i)
+        assert(computer.estimate(i)->now == 0);
+    const auto retry = frame(0, step);
+    assert(computer.update(retry, output).accepted());
+    assert(output.voting_mask == 7 && output.frame == 0);
+    for (unsigned i = 0; i < lane_count; ++i) {
+        assert(computer.estimate(i)->now == step);
+        assert(computer.estimate(i)->accepted[EKF_GNSS] == 1);
+    }
+    auto next = frame(1, 2 * step);
+    next.release_us += 1001;
+    report = computer.update(next, output);
+    assert(report.control.status == FrameStatus::OutsideReleaseWindow);
+    assert(output.frame == 0 && !report.navigation[0].advanced);
+    next.release_us = 2 * step;
+    next.lanes[0].feedback.measured.thrust_newtons[4] = NAN;
+    next.lanes[1].feedback.measured.tilt_radians[1] = 2.;
+    assert(!computer.update(next, output).accepted());
+    assert(computer.expected_frame() == 1 && computer.estimate(1)->now == step);
+}
+
+void restart_isolated_lane()
+{
+    static FlightComputer computer;
+    Alignments initial{};
+    initial.fill(alignment());
+    assert(computer.align(initial));
+    assert(computer.start(aircraft, plan(), hover(), 0, step) == StartStatus::Ready);
+    FlightOutput output{};
+    assert(computer.update(frame(0, step), output).accepted());
+    for (unsigned i = 1; i <= 2; ++i) {
+        auto incomplete = frame(i, step * (i + 1));
+        incomplete.lanes[2].sensors.imu.reset();
+        assert(computer.update(incomplete, output).accepted());
+        assert(output.isolated_mask == 4 && output.voting_mask == 3);
+    }
+    auto stale = computer.update(frame(3, 4 * step), output);
+    assert(stale.accepted() && stale.ready_mask == 3);
+    assert(stale.navigation[2].health == NavigationHealth::InvalidEpoch);
+    assert(!computer.realign(0, alignment(4 * step)));
+    assert(!computer.realign(3, alignment(4 * step)));
+    assert(computer.realign(2, alignment(4 * step)));
+    for (unsigned k = 4; k <= 23; ++k) {
+        const auto report = computer.update(frame(k, (k + 1) * step), output);
+        assert(report.accepted() && report.ready_mask == 7);
+        assert(output.voting_mask == (k < 23 ? 3u : 7u));
+    }
+    assert(output.isolated_mask == 0 && !computer.realign(2, alignment()));
+}
+} // namespace
+
+int main()
+{
+    startup();
+    failed_vote();
+    restart_isolated_lane();
+}

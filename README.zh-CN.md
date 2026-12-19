@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="README.md">English</a> · <b>简体中文</b> ｜
-  <a href="simulation/README.zh-CN.md">快速开始</a> ·
+  <a href="docs/Flight-Control.zh-CN.md">快速开始</a> ·
   <a href="simulation/distributed/README.zh-CN.md">仿真场景</a> ·
   <a href="docs/v012/Flow.zh-CN.svg">控制逻辑图</a> ·
   <a href="hardware/README.zh-CN.md">硬件设计</a> ·
@@ -12,49 +12,67 @@
 
 **OpenTriplexFCS 是面向载人电动垂直起降航空器（eVTOL）的开源三余度飞控研究平台。** 我们希望把飞控计算机的软硬件设计、飞行仿真和适航验证方法放在同一个项目里，让开发者能从传感器读数出发，逐步追踪控制指令的生成和飞机的运动响应。
 
-当一路指令异常时，另两路可能仍然给出一致的控制指令。如果三路高度基准同时出现相同偏差，三票也可能全错。这里可以在同一条仿真航线上复现两类问题，检查哪些故障能被隔离，哪些会漏检。
+每个通道独立估计运动状态，计算一整套控制指令。一路异常时，另外两路仍有可能给出相容的指令。若高度基准同时出现相同偏差，三票一致也可能全错。项目保留了这两类失效的研究案例。
 
-> **本项目在离线仿真环境中开发和验证。** 适航和实机装机证据保持开放。项目尚未取得适航、装机或载人飞行批准。
+> **仅供研究和软件开发。** 项目未取得适航、装机或载人飞行批准。示例使用固定输入，不驱动实物执行器。
 
-## 运行第一次仿真
+## 先读一帧飞控代码
+
+工程统一使用 C++20。根据手头的数据选择入口。两种入口都输出六路推力、六个倾转角和四个舵面偏角。
+
+| 已有数据 | 可运行示例 | 决策入口 |
+|---|---|---|
+| 三路导航估计、空速和执行器读回 | [单帧调用](engineering/control/client/main.cpp) | [FlightController](engineering/control/FlightController.cpp) |
+| 标定后的惯性、气压、磁场和 GNSS 测量，加独立读回 | [从测量到指令](engineering/control/client/computer.cpp) | [FlightComputer](engineering/navigation/FlightComputer.cpp) |
+
+按[飞控逻辑图和使用边界](docs/Flight-Control.zh-CN.md)顺着三路估计读到[倾转交接](engineering/control/conversion.cpp)、[固定翼飞行模式](engineering/control/FixedWingModes.cpp)和[三路表决](runtime/src/pilot11.cpp)。[构建指南](runtime/CMAKE.md)包含 Windows 和 Linux 步骤。下面的命令只编译两个库并检查固定输入。
+
+```sh
+git clone https://github.com/xyfyf/OpenTriplexFCS.git
+cd OpenTriplexFCS
+b=../triplex-flight
+cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_FLIGHT_ONLY=ON
+cmake --build "$b" --parallel 4
+ctest --test-dir "$b" -L controller --output-on-failure
+```
+
+## 按需运行机体仿真
 
 当前的主模型有六组可倾转推进器、机翼和四个舵面。运行一次标称任务，可以看到飞行器从悬停爬升，逐步把升力交给机翼，进入巡航，再回转、下降并保持低空悬停。仿真到此结束，尚未模拟接地。
 
+- **想对比飞控算法**　查看[导航、PID 和输出实验](docs/Algorithms.zh-CN.md)。当前主机构建为每个通道运行独立的 24 维误差状态滤波器和角速度 PID。已发布的 v0.12 轨迹保留原来的 15 维配置。
 - **想先看结果**　阅读[42 个台架仿真工况](docs/v012/Results.zh-CN.md)和[倾转、共因失效研究记录](docs/v011/Review.zh-CN.md)。
 - **想组合故障**　用[公开场景入口](simulation/README.zh-CN.md)在 JSON 中声明事件和预期，运行后保存逐帧轨迹。
 - **想研究时序**　打开[截止与恢复实验](simulation/distributed/Timing.zh-CN.md)。第 203 帧，即使存在共同高度偏差，接收端也可能恢复投票。
 - **想研究共同漂移**　从[高度与垂速实验](simulation/distributed/Height.zh-CN.md)的第 282 帧开始。长窗口发现了异常，两组飞机仍沿同一轨迹运动。
 - **想研究失效后的运动**　比较[拒绝指令后的 9 条轨迹](simulation/continuation/README.zh-CN.md)和[13 个失站时刻的前馈对照](simulation/sensitivity/README.zh-CN.md)。这些对照都无法维持高度。可用[剩余推力与三轴控制储备分析](simulation/authority/README.zh-CN.md)检查哪些条件下已无法悬停。
 - **想比较失站后的控制策略**　打开[失站下降对照](simulation/descent/README.zh-CN.md)，查看仅隔离故障站为何会加快穿越参考面时的下降速度，以及接收端换源怎样影响推力步长。可逐项[复核不利结果](assurance/simulation/Descent.zh-CN.md)。
-- **使用 Windows**　按 [PowerShell 构建指南](docs/v012/Guide.zh-CN.md)编译，或构建[倾转离线实验室](tools/winlab11/README.zh-CN.md)。
-- **使用 Linux**　安装 Git、GCC、CMake 3.20+、Ninja 和 Python 3.10+。无需飞控板或商业系统开发包。
+- **使用 Windows**　按 [PowerShell 构建指南](runtime/CMAKE.md)编译，或构建[倾转离线实验室](tools/winlab11/README.zh-CN.md)。
+- **使用 Linux**　安装 Git、GCC、G++、CMake 3.20+、Ninja 和 Python 3.10+。无需飞控板或商业系统开发包。
 
 ```sh
-git clone https://github.com/xyfyf/OpenTriplexFCS.git
-cd OpenTriplexFCS
 b=../triplex-build
-cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc
+cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
 cmake --build "$b" --parallel 4
 "$b/triplex_tilt" nominal --summary
 "$b/triplex_tilt" nominal --stride 10 > "$b/nominal.csv"
 "$b/triplex_bench" spi --details --frames 225 > "$b/spi.csv"
-ctest --test-dir "$b" --output-on-failure -j 2
 ```
 
 标称任务持续 138 秒。打开 `nominal.csv` 可以逐段对照空速（`pitot_mps`）、平均倾角（`tilt_deg`）和通道投票（`votes`）。再试一次 `"$b/triplex_tilt" loss0 --onset 5 --summary`，让 0 号推进站在第 5 秒失效。预期返回 `STOP / NO_EXIT` 和退出码 `3`，表示模型在当前条件下找不到可行的退出方案。[查看原因和复现步骤](docs/v011/Reproduce.zh-CN.md)
 
 ## 飞控是怎样工作的
 
-`triplex_tilt` 和 `triplex_bench` 共用飞机模型、三路导航和控制算法。后者增加了许可时窗、双链路传输和十个接收端的表决，便于追踪不同位置的故障。[逐帧阅读代码](docs/v012/Guide.zh-CN.md) · [飞控计算机架构](docs/references/Architecture.zh-CN.md)
+`triplex_tilt` 和 `triplex_bench` 共用飞机模型、三路导航和控制算法。后者增加了许可时窗、双链路传输和十个接收端的表决，便于追踪不同位置的故障。[逐帧阅读代码](runtime/CMAKE.md) · [飞控计算机架构](docs/references/Architecture.zh-CN.md)
 
 | 子系统 | 从哪里读起 |
 |---|---|
-| 感知与导航 | [五类设备驱动](engineering/sensors/drivers)通过模拟总线读取惯导、气压、空速、磁场和卫星导航数据。[15 状态误差卡尔曼滤波器](engineering/sensors/frontend/nav15.c)估计运动状态。 |
-| 余度管理 | [三通道任务循环](runtime/src/mission11.c)每 5 毫秒更新一次，比较候选指令、隔离异常并检查重入条件。[独立的悬停试验](runtime/README.md)还提供双备份研究路径。 |
-| 控制与飞机模型 | [控制律](runtime/src/tilt_law11.c)和[控制分配](runtime/src/tilt_alloc11.c)计算推力、倾转角与舵偏指令。[六自由度模型](runtime/src/tilt_plant11.c)计算下一时刻的运动，反馈给传感器。 |
+| 感知与导航 | [五类设备驱动](engineering/sensors/drivers)通过模拟总线读取惯导、气压、空速、磁场和卫星导航数据。[24 维误差状态滤波器](engineering/navigation/eskf.cpp)融合导航观测，并利用合成斜距和差压估计地形与水平风。 |
+| 余度管理 | [三通道任务循环](runtime/src/mission11.cpp)每 5 毫秒更新一次，比较候选指令、隔离异常并检查重入条件。[独立的悬停试验](runtime/README.md)还提供双备份研究路径。 |
+| 控制与飞机模型 | [姿态控制](runtime/src/tilt_law11.cpp)、[角速度 PID](engineering/control/rate.cpp)和[控制分配](runtime/src/tilt_alloc11.cpp)计算推力、倾转角与舵偏指令。[六自由度模型](runtime/src/tilt_plant11.cpp)计算下一时刻的运动，反馈给传感器。 |
 | 计算机与实时软件 | [计算机架构](docs/references/Architecture.zh-CN.md)讨论电源、时钟、通信和监控独立性。[VxWorks 653 与 INTEGRITY-178 接入](runtime/avionics/README.zh-CN.md)用两套主机替身测试分区接口，尚未运行商业内核。 |
-| 台架硬件 | [四张 KiCad 原理图、传感器转接板与器件表](hardware/README.zh-CN.md)配有[监控逻辑](hardware/logic/guard12.v)和[对应的 C 模型](hardware/logic/guard12.c)。实板电气性能和通道独立性仍需验证。 |
-| 虚拟处理器 | 在 Cortex-R5 大端指令仿真中检查[启动、定时器与看门狗](simulation/peripheral/README.zh-CN.md)，再观察[合成中断与 DMA 竞态](simulation/peripheral/IRQ.zh-CN.md)如何让样本在发布前过期。执行接收端 C 代码，独立复查投票、换源与推力请求。 |
+| 台架硬件 | [四张 KiCad 原理图、传感器转接板与器件表](hardware/README.zh-CN.md)配有[监控逻辑](hardware/logic/guard12.v)和[对应的 C++ 模型](hardware/logic/guard12.cpp)。实板电气性能和通道独立性仍需验证。 |
+| 虚拟处理器 | 在 Cortex-R5 大端指令仿真中检查[启动、定时器与看门狗](simulation/peripheral/README.zh-CN.md)，再观察[合成中断与 DMA 竞态](simulation/peripheral/IRQ.zh-CN.md)如何让样本在发布前过期。执行接收端 C++ 代码，独立复查投票、换源与推力请求。 |
 | 安全分析 | [危险与场景对照](assurance/simulation/README.zh-CN.md)把 7 个危险假设与需求、反例和开放关口联系起来。预期的失效得到复现时，回归检查可以通过。 |
 | 系统安全与验证 | [共同原因失效研究](docs/v011/Review.zh-CN.md)、[需求追溯](runtime/TRACE.md)和[半实物试验计划](assurance/Bench.zh-CN.md)把故障假设、测试结果和待验证事项联系起来。 |
 

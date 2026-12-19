@@ -1,4 +1,6 @@
 # Local builds, IDEs, temporary outputs
+# Zig 0.13 can materialize the CMake C++ probe's stdout as a file.
+/-
 .venv/
 venv/
 __pycache__/

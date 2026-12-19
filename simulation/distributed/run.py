@@ -64,7 +64,7 @@ def review(folder, case, receipt, replay):
             with summary.open("x", encoding="ascii", newline="") as output:
                 findings = audit(case, records, output)
     # The separate reference integrator uses the actual command, without
-    # the C voter or C plant. Keep stderr private if the numerical checks fail.
+    # the C++ voter or C++ plant. Keep stderr private if the numerical checks fail.
     proc = subprocess.run([sys.executable, "-B", REFERENCE / "check.py",
                            folder / "scenario.json", trace],
                           stdin=subprocess.DEVNULL, capture_output=True, timeout=180)

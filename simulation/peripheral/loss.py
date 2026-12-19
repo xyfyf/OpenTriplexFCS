@@ -6,13 +6,13 @@ from pathlib import Path
 
 from loss_cases import INPUT, OUTPUT, NO_TRIAL, PUBLISHED, Reply, Witness, boundaries, cases
 from loss_trace import replay_trace
-from r5f import FLAGS, Machine, Options, Target, execute as run_target, outside
-from receiver import HOST, ROOT, SCRIPT, ReplayError, check
+from r5f import Machine, Options, Target, execute as run_target, outside
+from receiver import HOST, ROOT, ReplayError, arm_commands, check
 from receiver_trace import TraceError
 
 
 SCHEMA = "opentriplex-loss-instructions-1"
-SOURCES = ("simulation/peripheral/loss_task.c", "simulation/distributed/descent.c")
+SOURCES = ("simulation/peripheral/loss_task.cpp", "simulation/distributed/descent.cpp")
 TOOLS = (*HOST, "simulation/peripheral/loss.py", "simulation/peripheral/loss_cases.py",
          "simulation/peripheral/loss_trace.py", "simulation/distributed/execute.py",
          "simulation/reference/check.py", "simulation/reference/dynamics.py")
@@ -23,13 +23,9 @@ MATH = ("sin", "cos", "__sin", "__cos", "__rem_pio2", "__rem_pio2_large", "floor
 LIBM = tuple("musl/src/math/" + name + ".c" for name in MATH)
 MATH_HEADERS = ("musl/src/include/features.h", "musl/include/features.h", "musl/src/internal/libm.h",
                 "musl/arch/generic/fp_arch.h", "musl/src/math/sqrt_data.h", "include/generic-musl/math.h")
-# Keep conversion diagnostics on the project code. Zig's bundled math sources
-# use deliberate narrowing conversions and their own internal musl headers.
-COMMANDS = [[*FLAGS, "-Wconversion", "-c", name, "-o", f"unit{i}.o"] for i, name in enumerate(SOURCES)]
-COMMANDS.append([*FLAGS, "-isystem", "@libc/musl/src/internal", "-isystem", "@libc/musl/arch/generic",
-                 "-include", "@libc/musl/src/include/features.h", "unit0.o", "unit1.o",
-                 *("@libc/" + n for n in LIBM), "-Wl,--gc-sections", "-Wl,--build-id=none",
-                 "-Wl,-e,start", "-T", SCRIPT, "-o", "loss.elf"])
+COMMANDS = arm_commands("loss", SOURCES, LIBM,
+                        ("-isystem", "@libc/musl/src/internal", "-isystem", "@libc/musl/arch/generic",
+                         "-include", "@libc/musl/src/include/features.h"))
 TARGET = Target("loss", SCHEMA, SOURCES, TOOLS, (*LIBM, *MATH_HEADERS), (*FUNCTIONS, *COMPENSATION), COMMANDS,
                 INPUT.size, OUTPUT.size)
 

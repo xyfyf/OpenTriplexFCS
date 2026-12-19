@@ -13,6 +13,12 @@ typedef struct {
     bool initialized, pending, inhibited;
 } A12App;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 P11Application a12_application(A12App *app);
 const B12Run *a12_live(const A12App *app);
+#ifdef __cplusplus
+}
+#endif
 #endif

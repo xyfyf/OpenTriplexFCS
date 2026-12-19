@@ -33,6 +33,9 @@ typedef struct {
 
 /* Bind once before the first frame, if desired. NULL disables a service.
  * Phases are zero-based. 20 ms at 3,7,11,15,19 and 100 ms at 19. */
+#ifdef __cplusplus
+extern "C" {
+#endif
 void cy10_reset(Cy10 *s);
 bool cy10_bind(Cy10 *s, int (*service20ms)(unsigned), int (*service100ms)(unsigned));
 /* release_us is the planned absolute timestamp. clock_us returns monotonic
@@ -41,4 +44,7 @@ bool cy10_bind(Cy10 *s, int (*service20ms)(unsigned), int (*service100ms)(unsign
 unsigned cy10_run(Cy10 *s, unsigned frame, uint64_t release_us,
                   uint64_t (*clock_us)(void *), void *clock_ctx,
                   int (*compute)(unsigned));
+#ifdef __cplusplus
+}
+#endif
 #endif

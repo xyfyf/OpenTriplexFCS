@@ -1,0 +1,422 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Three independent cursors, energy states, rate loops and allocations.
+ * Only a complete checked proposal is selected, never a per-axis median. */
+#include "pilot11.h"
+#if defined(OT_RATE_PID) && OT_RATE_PID
+#include "vote11.h"
+#include "tilt_internal.h"
+#include <string.h>
+
+typedef struct {
+    OtSetpoint target;
+    F11Action action;
+    OtModeReport guidance;
+} Candidate;
+
+unsigned f11_pilot_init(F11Pilot *state, const OtRoute *route, const F11Actuators *previous,
+                        uint32_t initial_frame)
+{
+    if (!state || !route || !f11_bounds(previous))
+        return OT_PLAN_INPUT;
+    OtPlan plan;
+    unsigned result = ot_plan(route, &plan);
+    if (result != OT_PLAN_OK)
+        return result;
+    for (unsigned j = 0; j < 6; ++j) {
+        if (fabs(previous->tilt[j] - previous->tilt[0]) > 1.e-9)
+            return OT_PLAN_INPUT;
+        if (plan.entry == OT_FROM_HOVER ? previous->tilt[j] > .05 : previous->tilt[j] < 1.46)
+            return OT_PLAN_INPUT;
+    }
+    const F11Actuators last = *previous;
+    memset(state, 0, sizeof *state);
+    state->plan = plan;
+    state->previous = last;
+    state->next = initial_frame;
+    state->active = 1u;
+    return OT_PLAN_OK;
+}
+
+static bool pair(unsigned mask)
+{
+    return mask == 3u || mask == 5u || mask == 6u || mask == 7u;
+}
+static bool usable(const F11Sense *m)
+{
+    /* The route follower has no reconfiguration authority for a failed
+     * airframe. Do not run this nominal API through actuator faults. */
+    if (m->unavailable || m->jammed || m->locked_surface || m->supply_lost ||
+        m->inhibit_unloading || m->measured_vertical_load || m->synchronize || m->retain ||
+        m->layout > 1u || !f11_bounds(&m->feedback) || !valid(m->density, .7, 1.5) ||
+        !valid(m->mass, 1600., 3000.) || !valid(m->speed, 0., 100.) ||
+        !valid(m->wing_fraction, -1., 2.) || !valid(m->winding, 0., .70))
+        return false;
+    double relative[3], body[3], norm = 0.;
+    for (unsigned i = 0; i < 4; ++i) {
+        if (!valid(m->nav.q[i], -1.001, 1.001))
+            return false;
+        norm += m->nav.q[i] * m->nav.q[i];
+    }
+    if (!valid(norm, .9999, 1.0001))
+        return false;
+    for (unsigned i = 0; i < 3; ++i) {
+        if (!valid(m->wind[i], -30., 30.) || !valid(m->nav.v[i], -100., 100.) ||
+            !valid(m->nav.p[i], -5000., i == 0 ? 10000. : 5000.) ||
+            !valid(m->nav.omega[i], -2., 2.) || !valid(m->cg[i], -.35, .35))
+            return false;
+        relative[i] = m->nav.v[i] - m->wind[i];
+    }
+    rotate11(m->nav.q, relative, true, body);
+    double reference = fmax(0., body[0]);
+    return fabs(m->speed - reference) <= 2.5 + .035 * reference;
+}
+
+// A long absence invalidates the route cursor. Reconstruct only the
+// phase, leg and ramp time agreed by two active peers. Body state, trim,
+// integrators and navigation are never taken from another lane.
+static bool synchronize_cursor(const F11Pilot& pilot, const F11PilotInput& samples, unsigned lane,
+                               F11PilotLane& shadow)
+{
+    const auto& old = shadow.control.wing;
+    if (pilot.quarantine != (1u << lane) || pilot.brake || samples.brake || old.protection ||
+        old.returning || old.timed_out)
+        return false;
+    const auto& first = pilot.lane[(lane + 1u) % 3u];
+    const auto& second = pilot.lane[(lane + 2u) % 3u];
+    const auto& a = first.route;
+    const auto& b = second.route;
+    if (!a.started || !b.started || a.frame != pilot.next - 1u || b.frame != a.frame ||
+        a.leg != b.leg || a.leg >= pilot.plan.count || a.phase != b.phase || a.phase >= OT_BRAKE ||
+        a.clock != b.clock || a.clock > 100000u)
+        return false;
+    const auto& left = first.control.wing;
+    const auto& right = second.control.wing;
+    if (left.protection || right.protection || left.returning || right.returning ||
+        left.mode != right.mode || left.poor || right.poor)
+        return false;
+    M11Offer evidence[3]{};
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto& m = samples.lane[i];
+        evidence[i] = {pilot.previous, m.nav, m.density, m.speed};
+    }
+    M11Ballot compatible{};
+    if (!m11_pick(evidence, 7u, &compatible) || compatible.pairs != 3u)
+        return false;
+    double rpy[3];
+    euler11(samples.lane[lane].nav.q, rpy);
+    shadow = {};
+    shadow.route = {
+        .frame = pilot.next - 1u, .started = 1u, .leg = a.leg, .phase = a.phase, .clock = a.clock};
+    shadow.control.roll_ref = bound(rpy[0], -.24, .24);
+    shadow.control.pitch_ref = bound(rpy[1], -.24, .24);
+    return true;
+}
+
+static bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, OtSetpoint *target,
+                          unsigned brake)
+{
+    if (!n->route.started) {
+        double rpy[3];
+        euler11(m->nav.q, rpy);
+        const double error = rpy[2] - s->plan.leg[0].start_course;
+        if (fabs(rm11_atan2(rm11_sin(error), rm11_cos(error))) > .35)
+            return false;
+        if (s->plan.entry == OT_FROM_CRUISE) {
+            if (m->wing_fraction < .80 || m->speed < 35.)
+                return false;
+            for (unsigned i = 0; i < 6; ++i)
+                if (m->feedback.tilt[i] < 1.46)
+                    return false;
+        } else {
+            if (fabs(m->wing_fraction) > .25)
+                return false;
+            for (unsigned i = 0; i < 6; ++i)
+                if (m->feedback.tilt[i] > .08)
+                    return false;
+        }
+        n->control.roll_ref = bound(rpy[0], -.24, .24);
+        n->control.pitch_ref = bound(rpy[1], -.24, .24);
+    }
+    const OtPosition position = {s->next,     m->nav.p[0],  m->nav.p[1], m->nav.v[0],
+                                 m->nav.v[1], -m->nav.p[2], brake};
+    if (!ot_follow(&s->plan, &n->route, &position, target))
+        return false;
+    const auto& selection = n->director;
+    if (brake && n->route.phase == OT_BRAKE && n->route.clock == 0u && selection.axes) {
+        // Capture the active reference before relinquishing selected modes.
+        // A direct jump to nominal cruise would demand a speed or height step.
+        return ot_capture_return(&n->route, &position, selection.course_rad, selection.speed_mps,
+                                 selection.acceleration_mps2, selection.height_m,
+                                 selection.climb_mps, target);
+    }
+    return true;
+}
+static bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned lane,
+                  F11PilotLane& next, Candidate& candidate)
+{
+    const auto& measurement = input.lane[lane];
+    const auto& wing = next.control.wing;
+    const auto& target = candidate.target;
+    const bool last = target.leg + 1u == pilot.plan.count && pilot.plan.loiter_radius == 0.;
+    const bool ready = wing.mode == OT_WING && !wing.returning && !wing.protection && !wing.poor &&
+                       wing.blend >= .90 && wing.lateral_blend >= .90 &&
+                       wing.heading_blend >= .90 && measurement.wing_fraction >= .80;
+    const OtModeInput data{
+        .selection = input.selection,
+        .ground = {measurement.nav.p[0], measurement.nav.p[1], measurement.nav.v[0],
+                   measurement.nav.v[1], measurement.wind[0], measurement.wind[1], target.speed,
+                   1.4},
+        .wind_down = measurement.wind[2],
+        .distance_to_gate = target.remaining - (last ? pilot.plan.braking_distance : 0.),
+        .established = ready ? 1u : 0u,
+    };
+    return ot_select_modes(&next.director, &data, &candidate.target, &candidate.guidance);
+}
+static bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candidate *candidate,
+                    M11Offer *offer)
+{
+    const OtSetpoint *t = &candidate->target;
+    const F11Target ref = {.speed = t->speed,
+                           .acceleration = t->acceleration,
+                           .altitude = t->altitude,
+                           .climb = t->climb};
+    const F11Flight flight = {
+        .request = t->request, .previous = s->previous, .climb_accel = t->climb_accel};
+    if (!f11_fly(&n->control, m, &ref, &flight, &candidate->action) ||
+        candidate->action.wing.mode == OT_FALLBACK)
+        return false;
+    *offer = M11Offer{candidate->action.command, m->nav, m->density, m->speed};
+    return true;
+}
+static bool same_segment(const OtSetpoint *a, const OtSetpoint *b)
+{
+    return a->leg == b->leg && a->phase == b->phase;
+}
+
+/* With offsets inside the position tolerance, one lane can reach a
+ * waypoint or the start of braking one frame before its peers. Select
+ * the majority's crossing decision. Only rerun the disagreeing cursor,
+ * using the agreed point for this sample. Never copy another lane's
+ * control state, estimates, yaw, demands or actuator commands. */
+static unsigned align_gate(const F11Pilot *s, const F11PilotInput *in, unsigned paths,
+                           F11PilotLane next[3], Candidate c[3], unsigned brake, unsigned *changed)
+{
+    unsigned live = paths & ~s->quarantine;
+    *changed = 0;
+    if (!pair(live))
+        return F11_GATE_LOCAL;
+    M11Offer geometry[3] = {};
+    for (unsigned i = 0; i < 3; ++i)
+        if (paths & (1u << i)) {
+            const F11Sense *m = in->lane + i;
+            geometry[i] = M11Offer{s->previous, m->nav, m->density, m->speed};
+        }
+    M11Ballot b;
+    unsigned common = 0;
+    for (unsigned i = 0; i < 3; ++i)
+        for (unsigned j = i + 1u; j < 3; ++j) {
+            unsigned both = (1u << i) | (1u << j);
+            if ((live & both) == both && same_segment(&c[i].target, &c[j].target) &&
+                m11_pick(geometry, both, &b))
+                common |= both;
+        }
+    if (common == 7u && paths == live)
+        return F11_GATE_LOCAL;
+    /* A 1:1 split has no majority. Only for two mutually compatible
+     * positions use the geometric midpoint for the crossing test. The
+     * midpoint never substitutes for either lane's navigation estimate. */
+    if (!common && live == 7u)
+        return F11_GATE_LOCAL;
+    if (!m11_pick(geometry, common ? common : live, &b))
+        return F11_GATE_LOCAL;
+    unsigned anchor = b.selected;
+    double gate[2] = {in->lane[anchor].nav.p[0], in->lane[anchor].nav.p[1]};
+    if (!common) {
+        for (unsigned i = 0; i < 3; ++i)
+            if (i != anchor && (live & (1u << i)))
+                for (unsigned j = 0; j < 2; ++j)
+                    gate[j] = .5 * (gate[j] + in->lane[i].nav.p[j]);
+    }
+    for (unsigned i = 0; i < 3; ++i)
+        if ((paths & (1u << i)) && (!common || !same_segment(&c[i].target, &c[anchor].target))) {
+            if (i != anchor && !m11_pick(geometry, (1u << i) | (1u << anchor), &b))
+                continue;
+            F11PilotLane revised = s->lane[i];
+            F11Sense local = in->lane[i];
+            local.nav.p[0] = gate[0];
+            local.nav.p[1] = gate[1];
+            OtSetpoint target;
+            if (!prepare_route(s, &local, &revised, &target, brake) ||
+                (common && !same_segment(&target, &c[anchor].target)))
+                continue;
+            next[i] = revised;
+            c[i].target = target;
+            *changed |= 1u << i;
+        }
+    return !*changed ? F11_GATE_LOCAL : common ? F11_GATE_PAIR : F11_GATE_MIDPOINT;
+}
+static bool same_task(const Candidate *a, const Candidate *b)
+{
+    return same_segment(&a->target, &b->target) && a->guidance.selected == b->guidance.selected &&
+           f11_same_authority(&a->action, &b->action, false) &&
+           fabs(a->target.altitude - b->target.altitude) <= .35 &&
+           fabs(a->target.climb - b->target.climb) <= .20 &&
+           fabs(a->target.speed - b->target.speed) <= .20;
+}
+static bool compatible(const Candidate c[3], const M11Offer p[3], unsigned a, unsigned b)
+{
+    M11Ballot ballot;
+    return same_task(c + a, c + b) && f11_same_authority(&c[a].action, &c[b].action, true) &&
+           m11_pick(p, (1u << a) | (1u << b), &ballot);
+}
+
+static bool choose(const Candidate c[3], const M11Offer p[3], unsigned live, M11Ballot *b)
+{
+    if (!pair(live))
+        return false;
+    if (live == 7u && same_task(c, c + 1) && same_task(c, c + 2) && same_task(c + 1, c + 2))
+        return m11_pick(p, live, b);
+    unsigned found = 0;
+    for (unsigned a = 0; a < 3; ++a)
+        for (unsigned j = a + 1u; j < 3; ++j) {
+            const unsigned mask = (1u << a) | (1u << j);
+            if ((live & mask) == mask && same_task(c + a, c + j) && m11_pick(p, mask, b))
+                ++found;
+        }
+    // Two different candidate groups must not both claim the same frame.
+    return found == 1u;
+}
+
+unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput *out)
+{
+    if (!s || !sample || !out || s->active != 1u || s->quarantine > 7u || s->brake > 1u ||
+        s->consecutive_limited > 40u || sample->valid > 7u || sample->brake > 1u ||
+        !f11_bounds(&s->previous))
+        return F11_PILOT_INPUT;
+    if (sample->frame != s->next)
+        return F11_PILOT_SEQUENCE;
+    for (unsigned i = 0; i < 3; ++i)
+        if (s->lane[i].healthy > 19u)
+            return F11_PILOT_INPUT;
+    F11PilotLane next[3];
+    memcpy(next, s->lane, sizeof next);
+    Candidate candidates[3] = {};
+    M11Offer proposed[3] = {};
+    unsigned sensed = 0, paths = 0, computed = 0, brake = s->brake | sample->brake;
+    unsigned resynchronized = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        const unsigned bit = 1u << i;
+        const F11Sense *m = sample->lane + i;
+        if (!(sample->valid & bit) || sample->sample_frame[i] != s->next || !usable(m))
+            continue;
+        sensed |= bit;
+    }
+    if (!pair(sensed))
+        return F11_PILOT_SENSORS;
+    for (unsigned i = 0; i < 3; ++i) {
+        const unsigned bit = 1u << i;
+        if (!(sensed & bit))
+            continue;
+        const auto& cursor = next[i].route;
+        if ((s->quarantine & bit) && (!cursor.started || s->next - cursor.frame > 200u)) {
+            if (sensed != 7u || !synchronize_cursor(*s, *sample, i, next[i]))
+                continue;
+            resynchronized |= bit;
+        }
+        if (!prepare_route(s, sample->lane + i, next + i, &candidates[i].target, brake))
+            continue;
+        paths |= bit;
+    }
+    if (!pair(paths))
+        return F11_PILOT_PATH;
+    // Preserve pre-alignment cursors. A lane whose subsequent control
+    // calculation fails must not decide a waypoint or a brake crossing.
+    F11PilotLane local[3];
+    memcpy(local, next, sizeof local);
+    OtSetpoint original[3] = {};
+    for (unsigned i = 0; i < 3; ++i)
+        original[i] = candidates[i].target;
+    unsigned realigned;
+    unsigned gate = align_gate(s, sample, paths, next, candidates, brake, &realigned);
+    for (unsigned attempt = 0; attempt < 2; ++attempt) {
+        computed = 0;
+        for (unsigned i = 0; i < 3; ++i)
+            if (paths & (1u << i)) {
+                if (s->quarantine & (1u << i))
+                    f11_reacquire(&next[i].control, candidates[i].target.request.intent,
+                                  sample->frame);
+                if (guide(*s, *sample, i, next[i], candidates[i]) &&
+                    propose(s, sample->lane + i, next + i, candidates + i, proposed + i))
+                    computed |= 1u << i;
+            }
+        if (!pair(computed))
+            return F11_PILOT_CONTROL;
+        if (computed == paths || attempt)
+            break;
+        paths = computed;
+        memcpy(next, local, sizeof next);
+        for (unsigned i = 0; i < 3; ++i)
+            candidates[i].target = original[i];
+        gate = align_gate(s, sample, paths, next, candidates, brake, &realigned);
+    }
+    unsigned quarantine = s->quarantine | (7u ^ computed);
+    unsigned eligible = computed & ~quarantine;
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned bit = 1u << i;
+        if (!(computed & bit)) {
+            next[i] = s->lane[i];
+            next[i].healthy = 0;
+        } else if (quarantine & bit) {
+            unsigned a = (i + 1u) % 3u, b = (i + 2u) % 3u;
+            bool matched = eligible == (7u ^ bit) && compatible(candidates, proposed, a, b) &&
+                           compatible(candidates, proposed, i, a) &&
+                           compatible(candidates, proposed, i, b);
+            if (!matched)
+                next[i].healthy = 0;
+            else if (next[i].healthy >= 19u) {
+                quarantine &= ~bit;
+                eligible |= bit;
+                next[i].healthy = 0;
+            } else
+                ++next[i].healthy;
+        }
+    }
+    M11Ballot ballot;
+    if (!choose(candidates, proposed, eligible, &ballot))
+        return F11_PILOT_CONSENSUS;
+    if (ballot.pairs == 1u)
+        quarantine |= 7u ^ ballot.votes;
+    const Candidate *chosen = candidates + ballot.selected;
+    const unsigned limited = chosen->action.limited ? s->consecutive_limited + 1u : 0u;
+    if (limited > 40u)
+        return F11_PILOT_LIMIT;
+    unsigned requests = 0;
+    for (unsigned i = 0; i < 3; ++i)
+        if (ballot.votes & (1u << i))
+            if (candidates[i].action.wing.flags & OT_RETURN_LATCH)
+                requests |= 1u << i;
+    if (pair(requests))
+        brake = 1u;
+    const F11PilotOutput reply = {.frame = s->next,
+                                  .sensed = sensed,
+                                  .computed = computed,
+                                  .votes = ballot.votes,
+                                  .selected = ballot.selected,
+                                  .quarantine = quarantine,
+                                  .brake = brake,
+                                  .gate_rule = gate,
+                                  .realigned = realigned,
+                                  .target = chosen->target,
+                                  .action = chosen->action,
+                                  .guidance = chosen->guidance,
+                                  .resynchronized = resynchronized & computed};
+    memcpy(s->lane, next, sizeof next);
+    s->previous = chosen->action.command;
+    s->quarantine = quarantine;
+    s->brake = brake;
+    s->consecutive_limited = limited;
+    ++s->next;
+    *out = reply;
+    return F11_PILOT_OK;
+}
+#endif

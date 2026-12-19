@@ -2,7 +2,7 @@
 
 Historical measurements below cover the v0.10 experiment. See the [v0.11 review](../docs/v011/Review.md) and [partition comparison](avionics/README.md) for the current implementation. / 下列为历史记录。当前结果见 [v0.11 评审](../docs/v011/Review.zh-CN.md)与[分区对照](avionics/README.zh-CN.md)。
 
-[Runtime](README.md) · [Scenario log](scenarios.log) · [Integrated C tests](tests/test_triplex10.c) · [Open requirements](TRACE.md)
+[Runtime](README.md) · [Scenario log](scenarios.log) · [Integrated C tests](tests/test_triplex10.cpp) · [Open requirements](TRACE.md)
 
 **Recorded 15 December 2026 on Windows x64.** Zig 0.13.0, CMake 3.31.6, Ninja 1.11.1 and Python 3.12.16. Configuration T6, profile 810, centered CG, 2,400 kg, six nominal 10 kN limits. Figures below are deterministic software observations. No production tolerances or acceptance limits are implied.<br>
 **环境与边界**　结果仅适用于上述版本、中心重心与合成输入。没有独立验证、实板时限、真实作动、载人飞行或适航验收结论。

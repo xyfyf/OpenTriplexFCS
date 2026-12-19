@@ -4,6 +4,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 enum T10ApexStatus {
     A10_COLD, A10_ARGUMENT, A10_CREATE, A10_START, A10_MODE, A10_ARMED,
     A10_CLOCK, A10_EARLY, A10_LATE, A10_REWIND, A10_OVERRUN,
@@ -24,4 +28,8 @@ typedef struct {
    first release on the same clock as GET_TIME, never a sampled start time. */
 bool t10_apex_install(int64_t first_release_ns,unsigned frames);
 T10ApexReview t10_apex_review(void);
+
+#ifdef __cplusplus
+}
+#endif
 #endif

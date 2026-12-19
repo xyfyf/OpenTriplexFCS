@@ -158,7 +158,7 @@ def load_scenario(path):
 
 
 def topology(events, frame):
-    """Derive the configured network drops without calling the C transport."""
+    """Derive the configured network drops without calling the C++ transport."""
     paths = [0, 0]
     cuts = [[0, 0] for _ in range(ENDPOINTS)]
     veto = imu_drop = 0

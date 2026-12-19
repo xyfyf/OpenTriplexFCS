@@ -31,6 +31,9 @@ typedef struct {
     double track_at_loss,rate_integral;
 } V11State;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 void v11_reset(V11State *s);
 /* Alternative SIL policy. Requires a complete starting pair and permits
  * only an explicit single loss. The missing path stays excluded. */
@@ -44,4 +47,7 @@ unsigned v11_compare(V11State *s, const double down[4], const double rate[3], un
 unsigned v11_motion(V11State *s,const double down_accel[3],unsigned valid);
 /* Deterministic sensor emulator. Simulator/test side only. */
 V11Pair v11_instruments(unsigned frame, double local_down, double down_rate);
+#ifdef __cplusplus
+}
+#endif
 #endif

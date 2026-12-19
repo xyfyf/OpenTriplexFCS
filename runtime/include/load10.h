@@ -29,6 +29,9 @@ typedef struct {
 
 /* For an isolated host simulation only. Zero the volatile boot state on
  * simulated power loss. Initialize a new blank store with l10_factory. */
+#ifdef __cplusplus
+extern "C" {
+#endif
 L10Config l10_default(void);
 bool l10_compatible(const L10Config *cfg);
 bool l10_factory(L10Store *store, L10Boot *boot);
@@ -40,4 +43,7 @@ bool l10_accept(L10Store *store, L10Boot *boot);
  * confirm an update. The nonzero planned revision is a trusted input. */
 L10Review l10_review(const L10Triplex *stores, uint32_t planned);
 bool l10_startup(void);
+#ifdef __cplusplus
+}
+#endif
 #endif

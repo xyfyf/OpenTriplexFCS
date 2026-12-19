@@ -10,8 +10,8 @@
 
 | Module | What the tests exercise | Limits |
 |---|---|---|
-| [State selection and proposal checks](flight/consensus.c) | Check timestamps, sequence, available thrust and configuration epoch on each lane. Choose a complete snapshot by support count and normalized distance. Each supporting lane runs the C frame function on its own copy of the history. Recompute demand and check the six thrust values, residuals, optimality and isolation state. Update history only when at least two verified proposals agree. | The reference, algorithm, clock, plant and initial history are shared. Multiple executions provide no evidence of hardware independence. |
-| [Height cross-check](flight/height.c) | Compare down-positive positions on a common local datum. Exercise an extra single reference and a selection from three pressure-derived heights. Account for observation time, age, outliers and missing readings. | This check is optional. Calling `t9_cycle` directly bypasses it. The three synthetic pressure observations can share errors with the navigation solution. |
+| [State selection and proposal checks](flight/consensus.cpp) | Check timestamps, sequence, available thrust and configuration epoch on each lane. Choose a complete snapshot by support count and normalized distance. Each supporting lane runs the C++20 frame function on its own copy of the history. Recompute demand and check the six thrust values, residuals, optimality and isolation state. Update history only when at least two verified proposals agree. | The reference, algorithm, clock, plant and initial history are shared. Multiple executions provide no evidence of hardware independence. |
+| [Height cross-check](flight/height.cpp) | Compare down-positive positions on a common local datum. Exercise an extra single reference and a selection from three pressure-derived heights. Account for observation time, age, outliers and missing readings. | This check is optional. Calling `t9_cycle` directly bypasses it. The three synthetic pressure observations can share errors with the navigation solution. |
 | [Corruptions and rejections](tests/consensus.py) | Inject 161 mutations into commands, demand, residuals, epochs, masks, validity flags, timestamps and other fields. Check that rejected transactions leave history unchanged and repeated commits fail. | Assumes fixed port identities and one central committer. Network behavior, actuator readback and out-of-order reintegration remain untested. |
 | [Faulted closed-loop runs](tests/sil9.py) | Run 810 trials in 15 groups. Record peak altitude loss, climb, final vertical offset, horizontal drift, reference position error, frames with unmet demand and the reason for stopping. | Near hover only. The harness prescribes the failed station and isolation time. It does not implement aircraft fault detection. |
 | [Two processor architectures](tests/target9.py) | Run 301 comparisons per emulated Cortex-R5 and e500mc, including capability changes, one lost lane, a biased lane and eventual loss of quorum. Compare history, decision fields and three reports byte for byte. | Synthetic memory and instruction emulation only. No TMS570LC4357 or P3041 board was started. The replay excludes complete real-time scheduling of three filters. |
@@ -60,7 +60,15 @@ The [shared-error trace](evidence/demo_press_common.csv) places the center of gr
 
 ## 4. Rebuild from source
 
-The recorded environment used Windows x64, Python 3.12.16 and Zig 0.13.0. **Work in a disposable copy of this directory.** The harness overwrites evidence tables. Review [build.py](build.py), keep assertions enabled and put Zig on PATH or provide its absolute path.
+The archived results predate the C++20 migration and were recorded on Windows x64 with Python 3.12.16 and Zig 0.13.0. The current sources retain the C ABI used by the Python harness and the freestanding entry points.
+
+From this directory, use the standard Python library and Zig 0.13.0 to compile and link without executing tests or rewriting evidence. Add `--host-only` to skip both freestanding images.
+
+```powershell
+python -B build.py --zig zig --out ..\t6-build --build-only
+```
+
+For a full experiment, **work in a disposable copy of this directory.** The harness overwrites evidence tables. Review [build.py](build.py), keep assertions enabled and put Zig on PATH or provide its absolute path.
 
 ```powershell
 python -m pip install -r requirements.txt

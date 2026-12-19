@@ -84,10 +84,10 @@ if __name__ == "__main__":
     if opt.binary:
         actual = subprocess.run([opt.binary.resolve(strict=True)], check=True, timeout=60,
                                 capture_output=True).stdout.replace(b"\r\n", b"\n")
-        check(actual == expected, "C receiver and independent queue study differ")
-        print("All 480 live C schedules match.")
+        check(actual == expected, "C++ receiver and independent queue study differ")
+        print("All 480 live C++ schedules match.")
     if opt.write:
         if not opt.binary:
-            p.error("Regeneration requires comparison with the C receiver")
+            p.error("Regeneration requires comparison with the C++ receiver")
         TABLE.write_bytes(expected)
     check(TABLE.read_bytes() == expected, "published schedule table differs")

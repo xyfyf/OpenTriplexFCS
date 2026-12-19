@@ -4,13 +4,29 @@ English and Chinese issues and pull requests are welcome. Use one language if th
 
 欢迎用中文或英文提交问题、代码、文档和反例。首次贡献可以只使用一种语言。先用合成输入复现问题，保留失败记录。无需飞机、实板或商业操作系统。
 
+## Flight software first / 先从飞控源码入手
+
+Use the [two C++20 entry points](docs/Flight-Control.md) to submit a fixed-input regression with a flight control change. Keep units in field names, preserve the public C calling convention where present and state the rejection behavior. The [format file](.clang-format) applies to new flight code. Review the resulting diff before formatting older code.
+
+可从[两个 C++20 入口](docs/Flight-Control.zh-CN.md)开始，为飞控改动补一条固定输入的回归用例。字段名应标明单位，已有 C 接口应保留调用约定，并说明拒绝时如何处理状态。新飞控代码遵循[格式配置](.clang-format)。调整旧文件的格式时请复查差异。
+
+```sh
+cmake -S . -B ../triplex-flight -G Ninja -DOPENTRIPLEX_FLIGHT_ONLY=ON
+cmake --build ../triplex-flight --parallel 4
+ctest --test-dir ../triplex-flight -L controller --output-on-failure
+```
+
+Pushes to main compile the software and run fixed-input, API and record checks. Pull requests and manual runs also run the larger hardware and simulation jobs. A manual run includes the extended campaigns. A green push alone does not establish any dynamic performance result.
+
+主分支推送会编译代码并执行固定输入、接口和记录检查。拉取请求和手动运行还会进入硬件与仿真任务。手动运行另含扩展工况。常规推送通过不代表已验证飞机的动态表现。
+
 ## Good first changes / 从哪里开始
 
 - **Simulation / 仿真** — Add a [public scenario](simulation/README.md) with a fault timeline and frame-level checkpoints. / 增加[公共场景](simulation/README.zh-CN.md)，说明故障发生帧、预期和检查点。
 - **Local decisions / 局部表决** — Start from [station-split](simulation/distributed/cases/station-split.json). Change just one destination. Distinguish different winners, a different delivered vector and a different moment. / 只改一个接收端，分别检查选源变化、指令向量变化和机体力矩变化。
 - **Common causes / 共同原因** — Pair [a shared bias](simulation/distributed/cases/common-bias.json) with a bad or unavailable reference. / 复现三通道共同偏差，再加入参考故障，记录首次漏检或误隔离。
-- **Navigation / 导航** — Add a delayed GNSS observation or another corrupted frame in [sensor tests](runtime/tests/test_observe10.c). Record timestamps and the expected recovery condition.
-- **Voting / 余度** — Extend [integrated tests](runtime/tests/test_triplex10.c) with one healthy lane diverging during re-entry. Check which source was selected and why.
+- **Navigation / 导航** — Add a delayed GNSS observation or another corrupted frame in [sensor tests](runtime/tests/test_observe10.cpp). Record timestamps and the expected recovery condition.
+- **Voting / 余度** — Extend [integrated tests](runtime/tests/test_triplex10.cpp) with one healthy lane diverging during re-entry. Check which source was selected and why.
 - **Safety review / 安全评审** — Pick one [open requirement](runtime/trace.csv) and identify a missing verification method, measurable boundary or independent observation. Preserve status until evidence has been independently reviewed.
 - **Bilingual docs / 双语资料** — Compare the two homepages, improve a technical translation or verify a public source. Include revision, date and applicable jurisdiction.
 

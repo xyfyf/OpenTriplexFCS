@@ -50,9 +50,20 @@ typedef struct {
     bool terminal;
 } B12Run;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 void b12_defaults(B12Faults *faults);
 bool b12_init(B12Run *run, const F11World *world, uint32_t epoch);
 unsigned b12_step(B12Run *run, const M11Input *stimulus, const B12Faults *faults);
+/* Invalid banks or overlapping inputs leave pending untouched. A rejected
+ * frame preserves the live flight and fabric state in pending except for
+ * failure diagnostics. Publish only after B12_OK and the partition's own
+ * epoch, deadline and readback checks. */
+unsigned b12_prepare(const B12Run *live,B12Run *pending,const M11Input *stimulus,
+                     const B12Faults *faults);
 const char *b12_reason(unsigned status);
-
+#ifdef __cplusplus
+}
+#endif
 #endif

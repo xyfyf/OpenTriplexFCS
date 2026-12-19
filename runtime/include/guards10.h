@@ -24,6 +24,12 @@ typedef struct {
     bool ground_confirmed, initialized, latched;
 } G10State;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 void g10_reset(G10State *s);
 unsigned g10_step(G10State *s, unsigned frame, const G10Input *input);
+#ifdef __cplusplus
+}
+#endif
 #endif

@@ -4,22 +4,21 @@
 from pathlib import Path
 import sys
 
-from r5f import FLAGS, Machine, Options, Target, execute as run_target
+from r5f import Machine, Options, Target, execute as run_target
 from rate_cases import INPUT, OUTPUT, RateCheck, Reply, boundaries, cases
 from rate_trace import replay_trace
-from receiver import HOST, SCRIPT, ReplayError, check
+from receiver import HOST, ReplayError, arm_commands, check
 from receiver_trace import TraceError
 
 
 SCHEMA = "opentriplex-rate-instructions-1"
-SOURCES = ("simulation/peripheral/rate_task.c", "simulation/distributed/rate_backup.c")
+SOURCES = ("simulation/peripheral/rate_task.cpp", "simulation/distributed/rate_backup.cpp")
 TOOLS = (*HOST, "simulation/peripheral/rate.py", "simulation/peripheral/rate_cases.py",
          "simulation/peripheral/rate_trace.py", "simulation/distributed/execute.py",
          "simulation/reference/check.py", "simulation/reference/dynamics.py")
 FUNCTION = "d13_rate_backup"
 MATH = ("musl/src/math/fabs.c", "include/generic-musl/math.h")
-COMMANDS = [[*FLAGS, "-Wconversion", *SOURCES, "@libc/" + MATH[0],
-             "-Wl,--gc-sections", "-Wl,--build-id=none", "-Wl,-e,start", "-T", SCRIPT, "-o", "rate.elf"]]
+COMMANDS = arm_commands("rate", SOURCES, MATH[:1])
 TARGET = Target("rate", SCHEMA, SOURCES, TOOLS, MATH, (FUNCTION,), COMMANDS, INPUT.size, OUTPUT.size)
 
 

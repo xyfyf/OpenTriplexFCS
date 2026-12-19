@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Count physical lines and nonblank non-comment C lines. No Git required.
+"""Count physical lines and nonblank non-comment program lines. No Git required.
 
 From the project root: python3 -B tools/source_count.py [--files] [--all]
 Use a clean source tree. Tests, host tools and headers are deliberately
 separate from the controller. This is a size inventory, not coverage.
 --all adds Python (excluding docstrings from the code column) and a
-combined C, headers, C fragments, Verilog and Python total. Build files,
+combined C++, headers, included fragments, Verilog and Python total. Build files,
 markup, generated reports, circuit drawings and data are out of scope.
 """
 import argparse
@@ -17,6 +17,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+CPP_FILES = (".cpp", ".h", ".hpp", ".inc")
 # Preserve quoted text when removing comments. Count directives, braces and
 # mixed lines as code. This is a lexical count, not preprocessed statements.
 TOKEN = re.compile(r'''("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|//[^\n]*|/\*.*?\*/''', re.DOTALL)
@@ -52,11 +53,17 @@ def python_counts(text):
 
 def category(path):
     s = path.as_posix()
+    if s.startswith(("engineering/navigation/", "engineering/control/")):
+        if path.name.startswith("test_"):
+            return "tests"
+        if path.name == "benchmark.cpp" or path.parent.name == "client":
+            return "host"
+        return "algorithms"
     if s.startswith("simulation/"):
         return "tests" if path.name.startswith("test_") else "simulation"
     if s.startswith(("runtime/tests/", "hardware/test/", "engineering/tests/")):
         return "tests"
-    if s.startswith(("runtime/avionics/host/", "tools/", "hardware/partition/host12.",
+    if s.startswith(("runtime/avionics/host/", "tools/", "bench/rtos/", "hardware/partition/host12.",
                      "hardware/analysis/wire12.", "hardware/sil/main12.")) or path.parent.as_posix() == "runtime":
         return "host"
     if s.startswith("runtime/avionics/"):
@@ -70,10 +77,31 @@ def category(path):
     return "runtime"
 
 
+def library_sources(root):
+    """Use the actual CMake source lists, never a guess based on directory names."""
+    file = root / "engineering/control/FlightSources.cmake"
+    text = file.read_text(encoding="utf8")
+    result = {}
+    for name in ("flight", "computer"):
+        block = re.search(r"^set\(" + name + r"_sources\n([^)]*)\)$", text, re.M)
+        if not block:
+            raise ValueError("missing CMake source list for " + name)
+        paths = block[1].split()
+        if not paths:
+            raise ValueError("empty CMake source list for " + name)
+        for entry in paths:
+            path = Path(entry)
+            if (path in result or path.suffix != ".cpp" or not (root / path).is_file()
+                    or category(path) in {"tests", "host", "simulation"}):
+                raise ValueError("unexpected standalone source " + entry)
+            result[path] = name
+    return result
+
+
 def inventory(root, include_python=False):
-    for folder in ("engineering", "runtime", "hardware", "tools", "simulation"):
+    for folder in ("engineering", "runtime", "hardware", "tools", "simulation", "bench"):
         for path in sorted((root / folder).rglob("*")):
-            if path.is_file() and path.suffix in {".c", ".h", ".inc", ".v"}:
+            if path.is_file() and path.suffix in (*CPP_FILES, ".v"):
                 yield path.relative_to(root), counts(path.read_text(encoding="utf-8-sig"), path.suffix == ".v")
     if include_python:
         for folder in ("engineering", "runtime", "hardware", "tools", "bench", "assurance", "simulation", "."):
@@ -86,19 +114,23 @@ def main():
     parser.add_argument("--files", action="store_true")
     parser.add_argument("--all", action="store_true")
     args = parser.parse_args()
-    totals = {s: Counter() for s in (".c", ".h", ".inc", ".v", "C+headers", "C+headers+inc")}
+    totals = {s: Counter() for s in (*CPP_FILES, ".v", "C++ with headers and inc",
+                                     "flight library .cpp", "computer library .cpp",
+                                     "standalone libraries .cpp")}
+    sources = library_sources(ROOT)
     if args.all:
-        totals.update({".py": Counter(), "C+headers+inc+Verilog+Python": Counter()})
+        totals.update({".py": Counter(), "all-programs": Counter()})
     by_area = {}
     print("scope,files,physical,code")
     for path, values in inventory(ROOT, args.all):
         totals[path.suffix].update(values)
         if args.all:
-            totals["C+headers+inc+Verilog+Python"].update(values)
-        if path.suffix in {".c", ".h"}:
-            totals["C+headers"].update(values)
-        if path.suffix in {".c", ".h", ".inc"}:
-            totals["C+headers+inc"].update(values)
+            totals["all-programs"].update(values)
+        if path in sources:
+            totals[sources[path] + " library .cpp"].update(values)
+            totals["standalone libraries .cpp"].update(values)
+        if path.suffix in CPP_FILES:
+            totals["C++ with headers and inc"].update(values)
             by_area.setdefault(category(path), Counter()).update(values)
         if args.files:
             print(path.as_posix(), values["files"], values["lines"], values["code"], sep=",")

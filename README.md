@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>English</b> · <a href="README.zh-CN.md">简体中文</a> ｜
-  <a href="simulation/README.md">Get started</a> ·
+  <a href="docs/Flight-Control.md">Get started</a> ·
   <a href="simulation/distributed/README.md">Simulation cases</a> ·
   <a href="docs/v012/Flow.svg">Control flow</a> ·
   <a href="hardware/README.md">Hardware</a> ·
@@ -12,49 +12,67 @@
 
 **OpenTriplexFCS is an open-source research platform for triplex flight control in crewed electric vertical takeoff and landing aircraft (eVTOLs).** It brings flight computer design, embedded software, simulation and airworthiness research into one project. Follow a measurement from a sensor driver through three control lanes to the response of a simulated aircraft.
 
-Why three lanes? When one controller produces a bad command, the other two may still agree on a useful one. When all three height references develop the same error, a vote can be unanimous and wrong. Replay both faults on the same route and investigate what the system can detect and what it misses.
+Each lane estimates motion and computes a complete command. If one lane diverges, two compatible proposals can still support a decision. A shared height error can mislead all three. The project includes examples of both failures.
 
-> **Development and verification run in offline simulation.** Aircraft and installation evidence remains open. The project has no airworthiness, installation or crewed flight approval.
+> **For research and software development.** The project has no airworthiness, installation or crewed flight approval. The example programs use fixed inputs and do not drive hardware.
 
-## Run your first simulation
+## Start with one control frame
+
+The project uses C++20. Choose the example that matches your input. Both return six thrust demands, six tilt angles and four surface deflections.
+
+| Available input | Working example | Where the decisions happen |
+|---|---|---|
+| Three navigation estimates, air data and measured actuator states | [One frame](engineering/control/client/main.cpp) | [FlightController](engineering/control/FlightController.cpp) |
+| Calibrated inertial, pressure, magnetic and GNSS measurements plus independent feedback | [Sensor to command](engineering/control/client/computer.cpp) | [FlightComputer](engineering/navigation/FlightComputer.cpp) |
+
+Follow the [control flow and operating limits](docs/Flight-Control.md) from the three estimates through [wing handover](engineering/control/conversion.cpp), [fixed-wing modes](engineering/control/FixedWingModes.cpp) and [voting](runtime/src/pilot11.cpp). The [build guide](runtime/CMAKE.md) covers Windows and Linux. The commands below build just the two libraries and test fixed inputs.
+
+```sh
+git clone https://github.com/xyfyf/OpenTriplexFCS.git
+cd OpenTriplexFCS
+b=../triplex-flight
+cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_FLIGHT_ONLY=ON
+cmake --build "$b" --parallel 4
+ctest --test-dir "$b" -L controller --output-on-failure
+```
+
+## Optional aircraft simulation
 
 The reference aircraft has six tilting propulsors, a wing and four control surfaces. Watch it climb from hover, transfer lift to the wing, cruise, convert back, descend and hold a low hover. The simulation ends before touchdown.
 
+- **Compare flight algorithms** in the [navigation, PID and output experiments](docs/Algorithms.md). The current host build uses a 24-state error covariance and a rate PID in each lane. Published v0.12 trajectories retain their original 15-state configuration.
 - **Explore the results** from [42 simulated bench scenarios](docs/v012/Results.md) and the [tilt and common-cause study](docs/v011/Review.md).
 - **Combine faults** with the [public scenario runner](simulation/README.md). Declare events and expectations in JSON and retain the frame-level trace.
 - **Investigate latency** in the [cutoff and recovery trials](simulation/distributed/Timing.md). At frame 203, one receiver resumes voting even with a shared height error.
 - **Investigate common drift** in the [height and vertical speed experiment](simulation/distributed/Height.md). At frame 282 the longer window detects an inconsistency. Both aircraft still follow the same path.
 - **Study motion after a failure** with [nine post-refusal branches](simulation/continuation/README.md) and [paired feedforward trials at 13 loss times](simulation/sensitivity/README.md). None of those station-loss pairs maintain altitude. Check the [remaining thrust and three-axis control reserve](simulation/authority/README.md) to see why a hover can become infeasible.
 - **Compare responses to a failed propulsor** in the [descent study](simulation/descent/README.md). See why isolating it alone can increase the crossing speed and why a thrust step limit must also account for changes of source. [Inspect the adverse cases](assurance/simulation/Descent.md).
-- **On Windows** follow the [PowerShell guide](docs/v012/Guide.md) or build the [offline tilt lab](tools/winlab11/README.md).
-- **On Linux** install Git, GCC, CMake 3.20+, Ninja and Python 3.10+. No flight computer or commercial SDK is needed.
+- **On Windows** follow the [PowerShell guide](runtime/CMAKE.md) or build the [offline tilt lab](tools/winlab11/README.md).
+- **On Linux** install Git, GCC, G++, CMake 3.20+, Ninja and Python 3.10+. No flight computer or commercial SDK is needed.
 
 ```sh
-git clone https://github.com/xyfyf/OpenTriplexFCS.git
-cd OpenTriplexFCS
 b=../triplex-build
-cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc
+cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
 cmake --build "$b" --parallel 4
 "$b/triplex_tilt" nominal --summary
 "$b/triplex_tilt" nominal --stride 10 > "$b/nominal.csv"
 "$b/triplex_bench" spi --details --frames 225 > "$b/spi.csv"
-ctest --test-dir "$b" --output-on-failure -j 2
 ```
 
 The nominal mission lasts 138 seconds. Compare `pitot_mps`, `tilt_deg` and `votes` in `nominal.csv`. Then try `"$b/triplex_tilt" loss0 --onset 5 --summary` to lose propulsion station 0 five seconds into the climb. Expect `STOP / NO_EXIT` and exit code `3`. The model cannot find a feasible exit under those conditions. [Reproduce the failure](docs/v011/Reproduce.md).
 
 ## How the flight control system works
 
-`triplex_tilt` and `triplex_bench` share an aircraft model, three navigation contexts and the control algorithms. The bench adds time gates, two communication paths and ten receivers so you can track a fault across the system. [Read the code frame by frame](docs/v012/Guide.md) · [Flight computer architecture](docs/references/Architecture.md)
+`triplex_tilt` and `triplex_bench` share an aircraft model, three navigation contexts and the control algorithms. The bench adds time gates, two communication paths and ten receivers so you can track a fault across the system. [Read the code frame by frame](runtime/CMAKE.md) · [Flight computer architecture](docs/references/Architecture.md)
 
 | Subsystem | Where to start |
 |---|---|
-| Sensing and navigation | [Five device drivers](engineering/sensors/drivers) read inertial, pressure, airspeed, magnetic and GNSS data over simulated interfaces. A [15-state error-state Kalman filter](engineering/sensors/frontend/nav15.c) estimates motion. |
-| Redundancy management | Every 5 ms the [triplex mission loop](runtime/src/mission11.c) compares candidate commands, isolates disagreements and checks conditions for re-entry. A [separate hover experiment](runtime/README.md) adds two backup lanes. |
-| Control and aircraft dynamics | The [control laws](runtime/src/tilt_law11.c) and [allocator](runtime/src/tilt_alloc11.c) command thrust, tilt and surface deflections. A [six-degree-of-freedom model](runtime/src/tilt_plant11.c) advances the aircraft and feeds the next sensor cycle. |
+| Sensing and navigation | [Five device drivers](engineering/sensors/drivers) read inertial, pressure, airspeed, magnetic and GNSS data over simulated interfaces. The [24-state error covariance filter](engineering/navigation/eskf.cpp) estimates motion and uses synthetic range and differential pressure to estimate terrain and horizontal wind. |
+| Redundancy management | Every 5 ms the [triplex mission loop](runtime/src/mission11.cpp) compares candidate commands, isolates disagreements and checks conditions for re-entry. A [separate hover experiment](runtime/README.md) adds two backup lanes. |
+| Control and aircraft dynamics | The [attitude loop](runtime/src/tilt_law11.cpp), [rate PID](engineering/control/rate.cpp) and [allocator](runtime/src/tilt_alloc11.cpp) command thrust, tilt and surface deflections. A [six-degree-of-freedom model](runtime/src/tilt_plant11.cpp) advances the aircraft and feeds the next sensor cycle. |
 | Computers and real-time software | The [computer architecture](docs/references/Architecture.md) examines power, clock, network and monitor independence. [VxWorks 653 and INTEGRITY-178 integration studies](runtime/avionics/README.md) test partition interfaces with host doubles. Neither commercial kernel has run. |
-| Bench hardware | [Four KiCad schematics, a sensor adapter PCB and parts lists](hardware/README.md) accompany the [supervision logic](hardware/logic/guard12.v) and [C model](hardware/logic/guard12.c). Electrical performance and channel independence still require hardware tests. |
-| Virtual processor | Check [startup, timer and watchdog behavior](simulation/peripheral/README.md) on a big-endian Cortex-R5 instruction model. Inspect [synthetic IRQ and DMA races](simulation/peripheral/IRQ.md) that let samples expire before publication. Execute the receiver’s C code and compare the resulting votes, source changes and thrust requests with an independent calculation. |
+| Bench hardware | [Four KiCad schematics, a sensor adapter PCB and parts lists](hardware/README.md) accompany the [supervision logic](hardware/logic/guard12.v) and [C++ model](hardware/logic/guard12.cpp). Electrical performance and channel independence still require hardware tests. |
+| Virtual processor | Check [startup, timer and watchdog behavior](simulation/peripheral/README.md) on a big-endian Cortex-R5 instruction model. Inspect [synthetic IRQ and DMA races](simulation/peripheral/IRQ.md) that let samples expire before publication. Execute the receiver’s C++ code and compare the resulting votes, source changes and thrust requests with an independent calculation. |
 | Hazard analysis | The [scenario review](assurance/simulation/README.md) connects seven hazard hypotheses to requirements, counterexamples and open gates. Reproducing an expected failure can pass regression. |
 | System safety and verification | [Common-cause experiments](docs/v011/Review.md), [requirements traceability](runtime/TRACE.md) and the [hardware-in-the-loop test plan](assurance/Bench.md) connect failure hypotheses to evidence and open questions. |
 

@@ -1,17 +1,17 @@
-/* Included in nav15.c so the error model and update equations share one
+/* Included in nav15.cpp so the error model and update equations share one
    private type and do not export matrix details at the API boundary. */
 static bool observation(Nav15 *s,const NavInput *in,unsigned i)
 {
     uint32_t ts=i==0?in->baro.us:(i==1?in->mag.us:in->gps.local_us);
     /* Samples must be time-aligned by the caller. Never replay held values. */
     if(ts!=s->now || (s->accepted[i] && ts==s->seen[i])) return false;
-    Observation z={0};
+    Observation z={};
     if(i==0) {
         if(!fits(in->baro.pa,30000,110000)) return false;
         z.n=1; z.h[0][2]=1; z.var[0]=.25f;
         z.res[0]=(in->baro.pa-s->ref.p0)*(8434.5f/s->ref.p0)-s->p[2];
     } else if(i==1) {
-        float r[3][3],field[3]={0},cross[3][3];
+        float r[3][3],field[3]={},cross[3][3];
         rotation(s->q,r);
         for(unsigned j=0;j<3;j++)
             for(unsigned k=0;k<3;k++) field[j]+=r[k][j]*s->ref.field[k];

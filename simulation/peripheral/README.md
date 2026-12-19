@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [IRQ, DMA and receiver feedback](IRQ.md) · [Outer-station loss evidence](Loss.md) · [Vertical-rate backup](Rate.md) · [Simulation overview](../README.md)
 
-Run one freestanding C task on the big-endian Cortex-R5 instruction model in Unicorn.
+Run one freestanding C++20 task on the big-endian Cortex-R5 instruction model in Unicorn.
 The task polls an invented memory-mapped device. A Python harness injects faults
 and checks whether the task publishes a two-word DMA sample. All scenarios use
 the same ELF image.
@@ -32,7 +32,7 @@ the 2,048-instruction cap fail the run. The cap never counts as a watchdog reset
 
 ## Execution model
 
-[startup.c](startup.c) sets the stack pointer and clears BSS before reading the
+[startup.cpp](startup.cpp) sets the stack pointer and clears BSS before reading the
 reset cause. The harness fills RAM with `0xa5` before each boot. [virtual.ld](virtual.ld)
 places code at `0x10000` and RAM at `0x20000`, each with 16 KiB.
 The instruction hook advances the virtual oscillator once before each attempted
@@ -55,7 +55,7 @@ All MMIO accesses are 32-bit words at `0x40000000` plus the following offsets.
 
 [model.py](model.py) transfers a big-endian timestamp and value `0x1248abcd`
 into RAM once. [replay.py](replay.py) converts the little-endian integer words
-used by Unicorn's MMIO callbacks. The C task checks elapsed time before consuming
+used by Unicorn's MMIO callbacks. The C++ task checks elapsed time before consuming
 a completion. It uses unsigned 32-bit differences for short intervals across wrap.
 Freshness refers to the timer read at the decision poll, before publication.
 
@@ -101,11 +101,14 @@ python3 -B simulation/peripheral/test_receiver.py
 python3 -B simulation/peripheral/receiver.py --zig zig --out ../receiver-run
 ```
 
-[receiver.py](receiver.py) compiles the unchanged [receiver](../distributed/receiver.c),
-[transport](../../hardware/sil/transport12.c), [ballot](../../runtime/src/mission11.c)
-and [bounds checks](../../runtime/src/tilt_plant11.c). The freestanding link retains
+[receiver.py](receiver.py) compiles the [receiver](../distributed/receiver.cpp),
+[transport](../../hardware/sil/transport12.cpp), [ballot](../../runtime/src/vote11.cpp)
+and [bounds checks](../../runtime/src/publication11.cpp) as C++20. The ARM entry points
+and shared buffers use C linkage. Zig compiles its bundled musl sources as C.
+The [linker script](virtual.ld) rejects dynamic initialization and initialized data.
+The freestanding link retains
 the reachable code, including Zig's bundled musl `fabs` and `fmax` and compiler memory
-routines. Inlining and floating-point contraction are disabled. [receiver_task.c](receiver_task.c)
+routines. Inlining and floating-point contraction are disabled. [receiver_task.cpp](receiver_task.cpp)
 opens one local receiver at frame zero and calls `d13_decide` for each batch. The harness
 provides the stack, enables VFP in the R5F instruction model and writes complete 272-byte
 OT12 copies plus ingress metadata to virtual RAM. The 1,000,000-instruction cap per call

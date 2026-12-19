@@ -22,7 +22,7 @@ Build the [lab](../lab.py) with `python3 -B simulation/lab.py --out ../triplex-l
 Use Python 3.10+ and the standard library. Run from the repository root. If results already exist, start with the fourth command and pass **one scenario result directory**. On Windows, the root guide describes the Zig build option.
 
 ```sh
-cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-host --target triplex_node
 python -B simulation/distributed/run.py --build ../ot-host --case simulation/distributed/cases/loss-during-climb.json --case simulation/distributed/cases/loss-feedforward.json --out ../ot-review
 python -B simulation/viewer/build.py ../ot-review/loss-during-climb --out ../loss-during-climb.html --lang en

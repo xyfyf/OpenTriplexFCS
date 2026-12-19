@@ -1,4 +1,4 @@
-/* Offline shadow estimator; no control authority or hardware side effects. */
+/* Legacy 15-error-state baseline and shared host observation types. */
 #ifndef T6_SHADOW_NAV_H
 #define T6_SHADOW_NAV_H
 #include "sensors.h"
@@ -22,6 +22,12 @@ typedef struct {
     NavPvt gps;
     unsigned valid;
 } NavInput;
+#ifdef __cplusplus
+extern "C" {
+#endif
 bool nav15_init(Nav15 *,const NavOrigin *,uint32_t);
 bool nav15_step(Nav15 *,const NavInput *);
+#ifdef __cplusplus
+}
+#endif
 #endif

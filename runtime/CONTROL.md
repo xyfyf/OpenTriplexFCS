@@ -1,10 +1,10 @@
 # C10 near-hover control · C10 近悬停控制
 
-**Offline simulation only.** This C11 module maps a synthetic estimate and a target to a requested body wrench. It has no sensor, actuator, board or real-time interface. Its numerical limits are test assumptions. They cannot authorize a flight or establish a safe flight envelope.
+**Offline simulation only.** This C++20 module maps a synthetic estimate and a target to a requested body wrench. It has no sensor, actuator, board or real-time interface. Its numerical limits are test assumptions. They cannot authorize a flight or establish a safe flight envelope.
 
 **仅供离线仿真。** 本模块把合成估计值和目标转换为机体系推力、力矩需求。没有传感器、作动器、实板或实时接口。文中数值仅为试验假设，不能用于放飞或证明安全飞行包线。
 
-[Interface / 接口](include/control10.h) · [C11 implementation / 实现](src/control10.c) · [Host test / 主机试验](tests/test_control10.c)
+[Interface / 接口](include/control10.h) · [C++20 implementation / 实现](src/control10.cpp) · [Host test / 主机试验](tests/test_control10.cpp)
 
 ## Contract · 调用约定
 
@@ -37,12 +37,12 @@ The fixed synthetic mass is 2,400 kg. Gravity is 9.80665 m/s² and principal ine
 
 ## Reproduction · 复现
 
-From the repository root, compile the two C files together. On Windows use `zig cc` in place of `cc` and run the resulting .exe. Keep strict floating-point semantics. No external library beyond the C math library is required.
+From the repository root, compile the two C++ files together. On Windows use `zig c++` in place of `c++` and run the resulting .exe. Keep strict floating-point semantics. No external library beyond the C math library is required.
 
-从仓库根目录编译以下两个源文件。Windows 可将 `cc` 换为 `zig cc` 并运行生成的 .exe。保留严格浮点语义，仅依赖标准 C 数学库。
+从仓库根目录编译以下两个源文件。Windows 可将 `c++` 换为 `zig c++` 并运行生成的 .exe。保留严格浮点语义，仅依赖标准 C 数学库。
 
 ```sh
-cc -std=c11 -O2 -Wall -Wextra -Werror -Wconversion -I runtime/include runtime/src/control10.c runtime/tests/test_control10.c -lm -o test_control10
+c++ -std=c++20 -O2 -fno-exceptions -fno-rtti -Wno-missing-field-initializers -Wall -Wextra -Werror -Wconversion -I runtime/include runtime/src/control10.cpp runtime/tests/test_control10.cpp -lm -o test_control10
 ./test_control10
 ```
 

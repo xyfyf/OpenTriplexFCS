@@ -32,8 +32,13 @@ typedef struct {
     G12Witness independent;
 } G12State;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 /* Start with zeroed storage. Active-low reset clears a trip. An observed
  * low ARM followed by a high ARM sample is required before each run. */
 unsigned g12_drive(G12State *state, unsigned inputs);
-
+#ifdef __cplusplus
+}
+#endif
 #endif

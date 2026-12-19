@@ -8,11 +8,11 @@
 
 | 研究目标 | 已有实现 | 已执行的检查 | 仍需取得的证据 |
 |---|---|---|---|
-| A02、A03、A10 · 单站失效后有可行的飞行与着陆路径 | [退出策略](../../runtime/src/mission11.c)和[飞机模型](../../runtime/src/tilt_plant11.c) | [loss0](data/missions.csv) 在爬升中 `NO_EXIT`。[静态控制余度](../v011/data/authority.csv)揭示部分工况推力不足。 | H06、H07、H10、H12。实测推进和热降额、重量重心、故障后连续可达性、净空、剩余能量、备降、复飞、接地与驾驶员工作负荷。 |
-| A04、A07 · 一路数据异常不会把三路同时带偏 | [采集和有效期](../../runtime/src/observe10.c)、[导航更新](../../engineering/sensors/frontend/nav_update.inc)及[垂向参照](../../runtime/src/vertical11.c) | [I²C、单支路与共偏置](Results.zh-CN.md)。三路磁场或气压同时中断仍会停算。 | H04、H05、H11。独立真值、安装偏置、磁兼容、气路共因、地面/空中风场有效性、时间同步、失效检测时限与无多数处置。 |
+| A02、A03、A10 · 单站失效后有可行的飞行与着陆路径 | [退出策略](../../runtime/src/mission11.cpp)和[飞机模型](../../runtime/src/tilt_plant11.cpp) | [loss0](data/missions.csv) 在爬升中 `NO_EXIT`。[静态控制余度](../v011/data/authority.csv)揭示部分工况推力不足。 | H06、H07、H10、H12。实测推进和热降额、重量重心、故障后连续可达性、净空、剩余能量、备降、复飞、接地与驾驶员工作负荷。 |
+| A04、A07 · 一路数据异常不会把三路同时带偏 | [采集和有效期](../../runtime/src/observe10.cpp)、[导航更新](../../engineering/sensors/frontend/nav_update.inc)及[垂向参照](../../runtime/src/vertical11.cpp) | [I²C、单支路与共偏置](Results.zh-CN.md)。三路磁场或气压同时中断仍会停算。 | H04、H05、H11。独立真值、安装偏置、磁兼容、气路共因、地面/空中风场有效性、时间同步、失效检测时限与无多数处置。 |
 | A04、A05 · 过期许可可在物理端撤销 | [图纸](../../hardware/kicad)、[双时钟逻辑](../../hardware/logic/guard12.v) | [电气筛选与逻辑试验](../../hardware/README.zh-CN.md)。双钟同停且失去回读时存在过期许可。 | H01、H02、H03、H11。物理失效域、时钟独立性、末级关断、电源/地/复位共因、环境类别和安装鉴定。 |
-| A06、A07 · 各作动端采用一致、有效的指令 | [表决与回查](../../hardware/sil/bench12.c)、[报文检查](../../hardware/sil/transport12.c) | [排队矩阵](../../hardware/analysis/delivery.csv)。5 组各端有票但意见不同，327 组有端无票。 | H08、H09。实测端点同时性、偏斜、单向失联和错误重入。对已有部分端动作后的净力矩与后续飞行做独立评估。 |
-| A05、A06、A09 · 分区异常和重启不复用旧权限 | [启动](../../runtime/avionics/launch11.c)、[双缓冲](../../hardware/partition/app12.c) | [两种 APEX 主机接口](data/partitions.csv)和[提交边界](data/injections.csv)。提交后才检测超期的情况仍存在。 | H03、H08、H09、H13。受控 SDK/BSP、编译及链接产物、模块时隙、最坏执行时间（WCET）、栈、共享资源干扰、健康监控、非易失代次与断电恢复。 |
+| A06、A07 · 各作动端采用一致、有效的指令 | [表决与回查](../../hardware/sil/bench12.cpp)、[报文检查](../../hardware/sil/transport12.cpp) | [排队矩阵](../../hardware/analysis/delivery.csv)。5 组各端有票但意见不同，327 组有端无票。 | H08、H09。实测端点同时性、偏斜、单向失联和错误重入。对已有部分端动作后的净力矩与后续飞行做独立评估。 |
+| A05、A06、A09 · 分区异常和重启不复用旧权限 | [启动](../../runtime/avionics/launch11.cpp)、[双缓冲](../../hardware/partition/app12.cpp) | [两种 APEX 主机接口](data/partitions.csv)和[提交边界](data/injections.csv)。提交后才检测超期的情况仍存在。 | H03、H08、H09、H13。受控 SDK/BSP、编译及链接产物、模块时隙、最坏执行时间（WCET）、栈、共享资源干扰、健康监控、非易失代次与断电恢复。 |
 | A01、A08、A11、A12 · 试验件、产品和维护资料一致 | [实测数据核验工具](../../bench/README.zh-CN.md)、[试验记录模板](../../assurance/run_record.csv) | 现有示例为合成数据。检验脚本能拒绝部分不完整记录。 | H11、H12、H13。型号申请人及安装范围、符合性检查、生产配置、批次追溯、持续适航及变化影响评估。 |
 
 ## 三地适用性与保证计划

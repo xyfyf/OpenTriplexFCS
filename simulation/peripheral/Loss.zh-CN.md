@@ -21,8 +21,8 @@ python3 -B simulation/peripheral/loss.py --zig "$zig" --out ../loss-run
 ```
 
 [loss.py](loss.py) 检查 Zig 0.13.0、Unicorn 2.1.4 和 pyelftools 0.33 的版本。
-每次在临时目录中用 [descent.c](../distributed/descent.c) 和
-[loss_task.c](loss_task.c) 编译新的大端 ARM ELF，链接 Zig 随附的 musl 数学源码，
+每次在临时目录中用 [descent.cpp](../distributed/descent.cpp) 和
+[loss_task.cpp](loss_task.cpp) 编译新的大端 ARM ELF，链接 Zig 随附的 musl 数学源码，
 只保留可达的函数。编译时关闭函数内联和浮点运算收缩。
 [virtual.ld](virtual.ld) 分别为 ROM 和 RAM 分配 16 KiB。
 测试程序提供栈并在 R5F 模型中启用 VFP。单次调用执行 1,000,000 条指令仍未返回即失败。
@@ -58,7 +58,7 @@ python3 -B simulation/peripheral/loss.py --zig "$zig" --out ../loss-run
 
 ### 六站请求历史
 
-在 `compensated` 模式下，实际 C 代码将每次**本通道成功发布**的六站请求求和。
+在 `compensated` 模式下，实际 C++ 代码将每次**本通道成功发布**的六站请求求和。
 用更早的请求和已完成的测量估计其余五站的响应。ARM 测试程序只在检测结束后
 才把本帧六个请求写入待提交的控制量。216 字节的反馈包含六个已发布请求、再前一次
 两个外站的请求，以及按时间排列的最近七个已提交总量。发布中断会清空窗口。
@@ -73,7 +73,7 @@ python3 -B simulation/peripheral/loss.py --zig "$zig" --out ../loss-run
 已持有匹配且通过验证的记录时，可直接选择相应的 `loss.py` 命令。
 
 ```sh
-cmake -S . -B ../loss-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../loss-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../loss-host --target triplex_node
 python3 -B simulation/descent/run.py --build ../loss-host --id endpoint-reset --id precoast-93 --id precoast-94 --out ../loss-study
 python3 -B simulation/peripheral/loss.py --zig "$zig" --trace ../loss-study/runs/endpoint-reset --out ../loss-trace

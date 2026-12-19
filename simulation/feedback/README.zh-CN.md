@@ -11,7 +11,7 @@
 在仓库根目录使用 Python 3.10 及以上版本和标准库。若已有当前[分布式仿真入口](../distributed/run.py)生成的 D307 记录，请从第四条命令开始。生成物应留在仓库外。
 
 ```sh
-cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-host --target triplex_node
 python -B simulation/distributed/run.py --build ../ot-host --out ../ot-records
 python -B -m unittest discover -s simulation/feedback -v
@@ -25,13 +25,13 @@ python -B simulation/feedback/run.py --run ../ot-records --json
 
 ## 诊断器可见的信息
 
-每个[影子诊断器](monitor.py)只能看到本通道先前已发送的六站推力提案、发送代次、本地时间、模拟的六站推力回读及其质量和时标。[读取程序](evidence.py)按照 [lane.c](../distributed/lane.c) 的规则将记录中的执行器推力量化为 0.5 N 计数，恰好居中时向上取整。三个诊断器共享同一底层传感器模型，因此三通道一致也可能源于共同的回读错误。
+每个[影子诊断器](monitor.py)只能看到本通道先前已发送的六站推力提案、发送代次、本地时间、模拟的六站推力回读及其质量和时标。[读取程序](evidence.py)按照 [lane.cpp](../distributed/lane.cpp) 的规则将记录中的执行器推力量化为 0.5 N 计数，恰好居中时向上取整。三个诊断器共享同一底层传感器模型，因此三通道一致也可能源于共同的回读错误。
 
 每个输入区间长 5 ms。现有离散模型中，提案 `u[k]` 对应区间 `k`，完成积分后得到时标为 `s = k + 1` 的回读。假设回读到达时的边界为 `t = s + d`，**最近提案**规则使用 `u[t−1]`，**时标对齐**规则使用 `u[s−1]`。末次机体样本之后没有新的通道周期，诊断器也不再执行。实验只改变离线观察者接收回读的方式。原闭环及网络报文时间保持不变。
 
 两种规则都要求相邻样本有效、时标可信，且年龄在零到五帧之间。五帧是本实验选用的历史深度。过期、重复、乱序、来自未来或无效的样本会中断连续计数。本地没有发送提案或发送通道重启时，还会清空提案历史。跳过比较表示该次无法评估，不能据此判定站点健康。
 
-两项失推判据改自 [M11 作动器检查](../../runtime/src/mission11.c)。本通道的提案可能没有被接收端采用。两项判据均使用量化回读。设 `p`、`q` 为前后两次推力回读，`u` 为按相应时间规则取出的本地提案，单位均为 N。两项判据均要求 `u > 300 N`。
+两项失推判据改自 [M11 作动器检查](../../runtime/src/mission11.cpp)。本通道的提案可能没有被接收端采用。两项判据均使用量化回读。设 `p`、`q` 为前后两次推力回读，`u` 为按相应时间规则取出的本地提案，单位均为 N。两项判据均要求 `u > 300 N`。
 
 - 计算 `b = p + c × (u − p)`。当提案小于上次回读时取 `c = 0.222`，否则取 `0.019`。连续三次比较均有 `q < b − 4 N` 且 `q < p − 3 N`，同时当前 `q < 0.90u` 且 `q < 3400 N`，则标记疑似失推。
 - 连续 18 次比较均有 `q < 0.25u` 时，同样标记疑似失推。

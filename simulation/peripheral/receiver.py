@@ -13,16 +13,17 @@ import tempfile
 
 from receiver_cases import COPY, FIELDS, POLICIES, REPORT, scenarios
 from receiver_trace import TraceError, replay_trace
-from replay import HERE, RAM, REGION, ROM, digest
+from replay import ARM_FLAGS, CXX_FLAGS, HERE, RAM, REGION, ROM, digest
 
 
 ROOT = HERE.parents[1]
-SOURCES = ("simulation/peripheral/receiver_task.c", "simulation/distributed/receiver.c",
-           "hardware/sil/transport12.c", "runtime/src/mission11.c", "runtime/src/tilt_plant11.c")
+SOURCES = ("simulation/peripheral/receiver_task.cpp", "simulation/distributed/receiver.cpp",
+           "hardware/sil/transport12.cpp", "runtime/src/vote11.cpp", "runtime/src/publication11.cpp")
 HEADERS = ("simulation/distributed/nodes.h", "hardware/logic/guard12.h", "hardware/sil/transport12.h",
            "runtime/src/tilt_internal.h", "runtime/src/replay_math11.h",
            *("runtime/include/" + h + ".h" for h in
-             ("control10", "drift11", "guards10", "mission11", "observe10", "tilt11", "vertical11")),
+             ("control10", "drift11", "flight11", "guards10", "mission11", "observe10",
+              "tilt11", "vertical11", "vote11")),
            *("engineering/sensors/include/" + h + ".h" for h in ("fcc", "nav15", "sensors")))
 SCRIPT = "simulation/peripheral/virtual.ld"
 HOST = ("simulation/peripheral/receiver.py", "simulation/peripheral/receiver_cases.py",
@@ -32,15 +33,27 @@ HOST = ("simulation/peripheral/receiver.py", "simulation/peripheral/receiver_cas
         "simulation/peripheral/replay.py", "simulation/peripheral/model.py",
         "simulation/distributed/ballot.py", "simulation/distributed/profile13.py")
 LIBM = ("musl/src/math/fabs.c", "musl/src/math/fmax.c")
-FLAGS = ["cc", "-target", "armeb-freestanding-eabi", "-mcpu=cortex_r5", "-marm",
-         "-std=c11", "-O2", "-g0", "-Werror", "-Wall", "-Wextra", "-Wconversion",
-         "-ffreestanding", "-fno-builtin", "-fno-lto", "-fno-stack-protector", "-nostdlib",
-         "-ffunction-sections", "-fdata-sections", "-ffp-contract=off", "-fno-fast-math",
-         "-fno-inline-functions", "-Wl,--gc-sections", "-Wl,--build-id=none", "-Wl,-e,start",
-         "-Isimulation/distributed", "-Ihardware/logic", "-Ihardware/sil", "-Iruntime/include",
-         "-Iengineering/sensors/include", "-idirafter", "@libc/include/arm-linux-musl",
-         "-idirafter", "@libc/include/generic-musl", *SOURCES, *("@libc/" + f for f in LIBM),
-         "-T", SCRIPT, "-o", "receiver.elf"]
+
+
+def arm_commands(name, sources, math_files, math_options=()):
+    """Compile project units as C++20, then link with Zig's bundled C math."""
+    common = ["-ffunction-sections", "-fdata-sections", "-fno-inline-functions",
+              "-idirafter", "@libc/include/arm-linux-musl", "-idirafter", "@libc/include/generic-musl"]
+    includes = ["-Isimulation/distributed", "-Ihardware/logic", "-Ihardware/sil",
+                "-Iruntime/include", "-Iruntime/src", "-Iengineering/sensors/include"]
+    objects = [f"unit{i}.o" for i in range(len(sources))]
+    commands = [[*CXX_FLAGS, *common, *includes, "-c", source, "-o", obj]
+                for source, obj in zip(sources, objects)]
+    # musl uses C-specific headers and narrowing conversions. Keep its
+    # compiler mode and diagnostics separate from all project sources.
+    commands.append(["cc", *ARM_FLAGS, "-std=c11", *common, *math_options,
+                     *objects, *("@libc/" + f for f in math_files),
+                     "-Wl,--gc-sections", "-Wl,--build-id=none", "-Wl,-e,start",
+                     "-T", SCRIPT, "-o", name + ".elf"])
+    return commands
+
+
+COMMANDS = arm_commands("receiver", SOURCES, LIBM)
 FUNCTIONS = ("d13_open", "d13_decide", "n12_receive", "n12_crc32c", "m11_pick", "n12_decide")
 STOP = ROM + REGION - 4
 STACK = RAM + REGION
@@ -85,8 +98,9 @@ def build(zig, libc, folder):
         target = folder / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, target)
-    flags = [arg.replace("@libc", str(libc)) for arg in FLAGS]
-    subprocess.run([zig, *flags], cwd=folder, capture_output=True, check=True, timeout=120)
+    for command in COMMANDS:
+        flags = [arg.replace("@libc", str(libc)) for arg in command]
+        subprocess.run([zig, *flags], cwd=folder, capture_output=True, check=True, timeout=120)
     elf = folder / "receiver.elf"
     return image(elf), digest(elf)
 
@@ -206,7 +220,8 @@ def main():
         if options.out:
             receipt = dict(schema="opentriplex-receiver-instructions-1", layer="synthetic-instruction",
                            cpu="Cortex-R5F", zig=env["version"], unicorn=unicorn.__version__,
-                           pyelftools=elftools.__version__, flags=FLAGS, source_sha256=hashes,
+                           pyelftools=elftools.__version__, flags=COMMANDS[-1], commands=COMMANDS,
+                           source_sha256=hashes,
                            elf_sha256=elf_hash, text_sha256=hashlib.sha256(program[0]).hexdigest(),
                            instruction_cap=CAP, records=records)
             if trace:

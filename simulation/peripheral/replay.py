@@ -14,11 +14,14 @@ from model import BASE, MASK, VALUE, Device, Stimulus
 
 HERE = Path(__file__).resolve().parent
 ROM, RAM, REGION = 0x10000, 0x20000, 0x4000
-SOURCES = ("startup.c", "virtual.ld")
-FLAGS = ["cc", "-target", "armeb-freestanding-eabi", "-mcpu=cortex_r5", "-marm",
-         "-std=c11", "-O2", "-g0", "-Werror", "-Wall", "-Wextra", "-Wconversion",
-         "-ffreestanding", "-fno-builtin", "-fno-lto", "-fno-stack-protector", "-nostdlib",
-         "startup.c", "-T", "virtual.ld", "-Wl,--build-id=none", "-Wl,-e,start", "-o", "task.elf"]
+SOURCES = ("startup.cpp", "virtual.ld")
+ARM_FLAGS = ["-target", "armeb-freestanding-eabi", "-mcpu=cortex_r5", "-marm",
+             "-O2", "-g0", "-Werror", "-Wall", "-Wextra", "-ffreestanding", "-fno-builtin",
+             "-fno-lto", "-fno-stack-protector", "-nostdlib", "-ffp-contract=off", "-fno-fast-math"]
+CXX_FLAGS = ["c++", *ARM_FLAGS, "-std=c++20", "-Wconversion", "-Wno-missing-field-initializers",
+             "-fno-exceptions", "-fno-rtti", "-nostdinc++"]
+FLAGS = [*CXX_FLAGS, "startup.cpp", "-T", "virtual.ld", "-Wl,--build-id=none",
+         "-Wl,-e,start", "-o", "task.elf"]
 RESULTS = {1: "fresh", 2: "stale", 3: "timeout", 4: "safe-restart", 6: "timer-fault"}
 
 
@@ -130,7 +133,7 @@ def campaign(program):
     baseline = run("nominal", Stimulus(), "fresh")
     wrapped = run("timer-wrap", Stimulus(origin=MASK - baseline.started), "fresh")
     check(wrapped.first_timer > wrapped.last_timer, "timer wrap stimulus missed")
-    # Calibrate polling latency, never the C task's acceptance threshold.
+    # Calibrate polling latency, never the C++ task's acceptance threshold.
     latency = (baseline.last_timer - baseline.stamp) & MASK
     check(latency <= 64, "polling latency exceeded the age limit")
     run("age-limit", Stimulus(age=64 - latency), "fresh")

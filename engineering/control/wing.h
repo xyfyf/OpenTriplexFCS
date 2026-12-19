@@ -1,0 +1,114 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Per-lane conversion and fixed-wing control for the six-tilt research
+ * model. Use a zeroed OtWing for each lane. SI, radians, local NED.
+ * Positive height, climb and vertical acceleration point up. */
+#ifndef OT_WING_H
+#define OT_WING_H
+#include <stdbool.h>
+#include <stdint.h>
+
+enum OtRequest { OT_VERTICAL, OT_OUTBOUND, OT_CRUISE, OT_INBOUND, OT_INHIBIT };
+enum OtFlightMode {
+    OT_ROTOR,
+    OT_ACCELERATE,
+    OT_TRANSFER,
+    OT_WING,
+    OT_RELOAD,
+    OT_DECELERATE,
+    OT_FALLBACK
+};
+enum OtWingFlag {
+    OT_LOW_LIFT = 1u,
+    OT_LOW_SPEED = 2u,
+    OT_HIGH_ALPHA = 4u,
+    OT_TILT_LAG = 8u,
+    OT_WAIT_STABLE = 16u,
+    OT_OVERSPEED = 32u,
+    OT_POWER_LIMIT = 64u,
+    OT_PITCH_LIMIT = 128u,
+    OT_BANK_LIMIT = 256u,
+    OT_WIND_LIMIT = 512u,
+    OT_TIMED_OUT = 1024u,
+    OT_NO_AUTHORITY = 2048u,
+    OT_FRAME_GAP = 4096u,
+    OT_SINK = 8192u,
+    OT_RETURN_LATCH = 16384u,
+    OT_OUTSIDE_PATH = 32768u
+};
+enum OtPathKind { OT_TANGENT, OT_LINE, OT_ORBIT };
+
+/* TANGENT follows a moving reference point with specified curvature.
+ * LINE follows an infinite directed line. ORBIT uses the point as center
+ * and positive radius for clockwise. Curvature is in 1/m. */
+typedef struct {
+    unsigned kind;
+    double north, east, course, curvature, radius;
+} OtPath;
+typedef struct {
+    uint32_t frame;
+    unsigned intent;
+    OtPath path;
+    double heading_limit; /* zero for full circle, otherwise |yaw| in rad */
+} OtFlightRequest;
+typedef struct {
+    double north, east, vn, ve, wind_n, wind_e;
+    double ground_speed, lateral_budget;
+} OtTrackSample;
+typedef struct {
+    double course, curvature, error, along, across, intercept, bearing;
+    double crab, yaw, bank, yaw_rate, lateral, speed_air, lookahead;
+    unsigned flags;
+} OtTrack;
+
+/* Input has no truth, plant, fault-injection or simulation-time pointers.
+ * residual is the previous signed request minus allocation in N and N m. */
+typedef struct {
+    OtFlightRequest request;
+    OtTrackSample track;
+    double altitude, climb, airspeed, alpha, beta, bank, pitch, wind_down;
+    double height_sp, climb_sp, accel_sp, climb_accel_sp;
+    double density, mass, support, tilt_min, tilt_max, tilt_command;
+    double thrust_deficit, pitch_deficit;
+    unsigned degraded;
+} OtWingInput;
+
+typedef struct {
+    uint32_t frame;
+    unsigned started, mode, stable, elapsed, poor, vertical, returning, timed_out;
+    unsigned protection, recovery;
+    double blend, lateral_blend, heading_blend, power_i, balance_i, tas, accel, yaw_offset;
+} OtWing;
+typedef struct {
+    OtTrack track;
+    unsigned mode, flags;
+    double blend, lateral_blend, heading_blend, tilt_ceiling, tilt_rate, reserve, min_tas, tas,
+        tas_sp;
+    double lateral_limit;
+    double energy, balance, power_sp, power_measured, climb_demand;
+    double thrust_accel, vertical_accel, pitch_upper, rate_ff;
+} OtWingCommand;
+
+typedef struct {
+    double q[4]; /* unit body-to-NED quaternion, scalar first */
+    double roll, pitch, yaw, yaw_rate, heading_gain;
+} OtAttitudeInput;
+typedef struct {
+    double tilt_error[2], heading_error, heading_weight;
+    double feedforward[3], body_rate[3];
+} OtAttitude;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Both functions leave caller state and output untouched on invalid input.
+ * A frame number identifies one sample. Serial gaps drop acquisition credit
+ * and reset derivative history. A duplicate or stale frame is rejected. */
+bool ot_track(const OtPath *path, const OtTrackSample *sample, OtTrack *out);
+/* Resolve the normal-axis alignment before applying the heading twist. */
+bool ot_attitude(const OtAttitudeInput *input, OtAttitude *out);
+bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingCommand *out);
+const char *ot_wing_mode(unsigned mode);
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -1,6 +1,6 @@
 # G10 system monitors · G10 系统监控
 
-[API / 接口](include/guards10.h) · [Implementation / 实现](src/guards10.c) · [Tests / 试验](tests/test_guards10.c) · [Synthetic feed map / 合成分区](../engineering/config/jas_reference.json)
+[API / 接口](include/guards10.h) · [Implementation / 实现](src/guards10.cpp) · [Tests / 试验](tests/test_guards10.cpp) · [Synthetic feed map / 合成分区](../engineering/config/jas_reference.json)
 
 **Software simulation only.** All thresholds below are test assumptions. They imply no aircraft ratings, approved limits, independent physical monitoring or compliance finding. The monitor cannot issue thrust, tilt or lift-removal commands.
 
@@ -51,7 +51,7 @@ Run from the checkout root with Zig on PATH. 在仓库根目录运行，确保 P
 
 ```powershell
 $test = Join-Path $env:TEMP 'test_guards10.exe'
-zig cc -std=c11 -O2 -Wall -Wextra -Wconversion -Werror -Iruntime/include runtime/src/guards10.c runtime/tests/test_guards10.c -o $test
+zig c++ -std=c++20 -O2 -fno-exceptions -fno-rtti -Wno-missing-field-initializers -Wall -Wextra -Wconversion -Werror -Iruntime/include runtime/src/guards10.cpp runtime/tests/test_guards10.cpp -o $test
 & $test
 ```
 

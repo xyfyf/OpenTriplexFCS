@@ -27,11 +27,16 @@ typedef struct {
 } N12Inbox;
 typedef struct { uint8_t b[N12_BYTES]; } N12Packet;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 uint32_t n12_crc32c(const uint8_t *data, size_t count);
 bool n12_pack(const N12Origin *origin, const M11Offer *offer, N12Packet *out);
 bool n12_open(N12Inbox *rx, uint32_t epoch, uint32_t frame);
 unsigned n12_receive(N12Inbox *rx, unsigned source, unsigned path, uint32_t arrival_us,
                      const uint8_t *packet, size_t length);
 bool n12_decide(const N12Inbox *rx, M11Receipt *result);
-
+#ifdef __cplusplus
+}
+#endif
 #endif

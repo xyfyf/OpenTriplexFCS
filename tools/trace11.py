@@ -41,7 +41,7 @@ def ids(path, field, value):
 
 def local(name):
     path = (ROOT / name).resolve()
-    require(path.is_relative_to(ROOT) and path.is_file() and path.suffix in (".py", ".c")
+    require(path.is_relative_to(ROOT) and path.is_file() and path.suffix in (".py", ".cpp")
             and path.relative_to(ROOT).as_posix() == name, name)
     return path.read_text(encoding="utf8")
 

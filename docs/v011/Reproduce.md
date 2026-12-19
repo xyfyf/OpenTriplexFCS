@@ -7,7 +7,7 @@
 ## Choose a starting point
 
 - **Read the evidence.** After downloading the repository, open `docs/v011/Review.html` locally. Select a language at the top right. Search for `NO_EXIT` or `adc-raw` in the case index to find the corresponding command. Under RTOS hosts, change the candidate, fault, timing record and delay placement. The file works offline.
-- **Run one case.** Use a 64-bit host with CMake 3.20+, Ninja and GCC, Clang or Zig 0.13.0. The C11 targets require no vendor package or Python dependency.
+- **Run one case.** Use a 64-bit host with CMake 3.20+, Ninja and GCC, Clang or Zig 0.13.0. The C++20 targets require no vendor package or Python dependency.
 - **Rebuild the matrices.** Use Python 3.12. All study scripts use the standard library except the independent numerical checks and instruction emulation in the last section. Run all commands from the repository root. Use separate, new directories outside the checkout for each build and capture. Retain earlier data.
 
 ## Build and smoke test
@@ -16,14 +16,14 @@ The Linux example uses GCC. Use another build directory when replacing `gcc` wit
 
 ```sh
 b=../triplex-build
-cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc
+cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build "$b" --parallel 4
 ctest --test-dir "$b" --output-on-failure -j 2
 "$b/triplex_tilt" nominal --summary
 "$b/triplex_tilt" nominal --stride 10 > "$b/nominal.csv"
 "$b/host_vxworks653" tilt_checked_pre
 "$b/host_integrity178" tilt_checked_post
-python3 -B runtime/avionics/run.py --cc gcc --build "$b"
+python3 -B runtime/avionics/run.py --cc g++ --build "$b"
 ```
 
 The Windows example uses PowerShell 7, Zig 0.13.0 and the Python launcher. Check `$LASTEXITCODE` after each command. In an active virtual environment, `python` can replace `py -3.12`.
@@ -31,7 +31,7 @@ The Windows example uses PowerShell 7, Zig 0.13.0 and the Python launcher. Check
 ```powershell
 $zig = (Get-Command zig.exe).Source
 $b = "../triplex-zig"
-cmake -S . -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build $b --parallel 4
 ctest --test-dir $b --output-on-failure -j 2
 & "$b/triplex_tilt.exe" nominal --summary
@@ -41,7 +41,7 @@ ctest --test-dir $b --output-on-failure -j 2
 py -3.12 -B runtime/avionics/run.py --zig $zig --build $b
 ```
 
-Assertions remain enabled. Fast math and floating-point contraction are disabled. Keep the default `BUILD_TESTING=ON` for both host interfaces. The 95 CTest entries include eight delay injections and six startup regressions. `run.py` separately checks compile-time rejections, the earlier contract and the two host matrices. Omit `--build` to exercise its direct compilation path. Without controlled inputs, `--target vxworks653` and `--target integrity178` return 2. They never fall back to a host fixture.
+Assertions remain enabled. Fast math and floating-point contraction are disabled. Keep the default `BUILD_TESTING=ON` for both host interfaces. The CTest entries include eight delay injections and six startup regressions. `run.py` separately checks compile-time rejections, the earlier contract and the two host matrices. Omit `--build` to exercise its direct compilation path. Without controlled inputs, `--target vxworks653` and `--target integrity178` return 2. They never fall back to a host fixture.
 
 ## Reproduce an adverse result
 
@@ -57,7 +57,7 @@ Assertions remain enabled. Fast math and floating-point contraction are disabled
 
 Run the first command separately in a shell with `set -e`. It intentionally stops. The 2,400 kg model loses station 0 and stops after 1,003 accepted frames with `STOP / NO_EXIT`. The 2,100 kg case reaches the horizon in `RETAIN`. Neither demonstrates a safe landing. The earlier `tilt_checked_pre` and `tilt_checked_post` examples both send 7,609 diagnostics. Only the first can discard the candidate before the switch.
 
-The [tilt driver](../../runtime/tilt.c) sends CSV to stdout and a `TILT` summary to stderr. `--summary` suppresses the CSV. `--states` streams 392 binary bytes per frame. Capture these bytes in a script and keep them away from a text terminal. `--stride` controls CSV sampling only. Keep stderr separate from the data.
+The [tilt driver](../../runtime/tilt.cpp) sends CSV to stdout and a `TILT` summary to stderr. `--summary` suppresses the CSV. `--states` streams 392 binary bytes per frame. Capture these bytes in a script and keep them away from a text terminal. `--stride` controls CSV sampling only. Keep stderr separate from the data.
 
 | Exit | Meaning for `triplex_tilt` |
 |---|---|
@@ -117,10 +117,10 @@ python3 -B tools/view11.py --check
 The reference checks used NumPy 2.5.5 and SciPy 1.18.1 for the allocation and static intervals, mpmath 1.3.0 for high-precision arithmetic, and Unicorn 2.1.4 with pyelftools 0.33 for big-endian instruction emulation. Use an isolated development environment and locally reviewed packages. The numerical checks can also use `--zig /path/to/zig`.
 
 ```sh
-python3 -B tools/check_api.py --cc gcc
-python3 -B tools/allocation_oracle11.py --cc gcc --cases 10000 --intervals 2500
-python3 -B tools/allocation_oracle11.py --cc gcc --cases 10000 --intervals 2500 --replay-math
-python3 -B tools/math_oracle11.py --cc gcc --cases 25000
+python3 -B tools/check_api.py --cxx g++
+python3 -B tools/allocation_oracle11.py --cxx g++ --cases 10000 --intervals 2500
+python3 -B tools/allocation_oracle11.py --cxx g++ --cases 10000 --intervals 2500 --replay-math
+python3 -B tools/math_oracle11.py --cxx g++ --cases 25000
 python3 -B runtime/avionics/cross11.py --zig /path/to/zig
 ```
 

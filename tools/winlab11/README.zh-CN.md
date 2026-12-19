@@ -2,7 +2,7 @@
 
 [English](README.md) · [主仓库](https://github.com/xyfyf/OpenTriplexFCS) · [试验依据](https://github.com/xyfyf/OpenTriplexFCS/blob/main/docs/v011/Review.zh-CN.md)
 
-**只做软件在环。** 运行器会真正启动本地 C 程序，用 v0.11 保存的结果核对观察值。`vx` 和 `gh` 分别指向 VxWorks 653 与 INTEGRITY-178 候选的主机替身。程序不调用厂商内核，不访问飞行器设备，不会产生作动器许可。测试一致包括按预期发生的漏检和停算。
+**只做软件在环。** 运行器会真正启动本地 C++ 程序，用 v0.11 保存的结果核对观察值。`vx` 和 `gh` 分别指向 VxWorks 653 与 INTEGRITY-178 候选的主机替身。程序不调用厂商内核，不访问飞行器设备，不会产生作动器许可。测试一致包括按预期发生的漏检和停算。
 
 ## 三分钟演示
 
@@ -49,11 +49,11 @@ $source = (Get-Location).Path.Replace("\","/")
 $b = "../triplex-win64"
 $out = "../triplex-lab"
 $flags = '-target x86_64-windows-gnu -mcpu=baseline "-ffile-prefix-map=' + $source + '=."'
-cmake -S . -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" "-DCMAKE_C_FLAGS=$flags" -DCMAKE_EXE_LINKER_FLAGS=-s -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" "-DCMAKE_CXX_FLAGS=$flags" -DCMAKE_EXE_LINKER_FLAGS=-s -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build $b --parallel 4
 ctest --test-dir $b --output-on-failure -j 2
 py -3.12 -B tools/winlab11/index.py --build $b --out $out
-& $zig cc -target x86_64-windows-gnu -mcpu=baseline -std=c11 -O2 -s -Wall -Wextra -Werror -Wconversion -ffp-contract=off "$out/lab-source/lab.c" "$out/lab-source/windows.c" -lbcrypt -o "$out/OpenTriplex-Lab.exe"
+& $zig c++ -target x86_64-windows-gnu -mcpu=baseline -std=c++20 -O2 -s -Wall -Wextra -Werror -Wconversion -Wno-missing-field-initializers -fno-exceptions -fno-rtti -fno-fast-math -ffp-contract=off "$out/lab-source/lab.cpp" "$out/lab-source/windows.cpp" -lbcrypt -o "$out/OpenTriplex-Lab.exe"
 py -3.12 -B tools/winlab11/test_lab.py --lab $out
 & "$out/OpenTriplex-Lab.exe" --suite demo --csv > ../demo-results.csv
 py -3.12 -B tools/winlab11/receipts.py "$out/cases.csv" ../demo-results.csv --suite demo

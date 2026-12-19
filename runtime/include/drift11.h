@@ -12,6 +12,12 @@ typedef struct {
 } D11State;
 
 /* Start at frame zero with a zero-initialized object. False is latched. */
+#ifdef __cplusplus
+extern "C" {
+#endif
 bool d11_consistent(D11State *state,unsigned frame,const double ne_velocity[2],
                     const double ne_acceleration[2]);
+#ifdef __cplusplus
+}
+#endif
 #endif

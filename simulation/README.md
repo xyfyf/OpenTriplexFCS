@@ -2,11 +2,13 @@
 
 [简体中文](README.zh-CN.md) · [Architecture and community roadmap](../docs/references/Simulation-Ecosystem.md)
 
-Run the six-tilt aircraft model, three logical lanes and ten receivers from source. Combine faults, declare expected outcomes and review frame-level evidence. The quick regression uses a C11 compiler, CMake and the Python 3.10+ standard library.
+For the current [24-error estimator and rate control](../docs/Algorithms.md), use a fresh default CMake build. The [standalone controller](../docs/Flight-Control.md) accepts sensor inputs directly. The lab command below pins 15-P to reproduce the archived v0.12 cases.
+
+Run the six-tilt aircraft model, three logical lanes and ten receivers from source. Combine faults, declare expected outcomes and review frame-level evidence. The quick regression uses a C++20 compiler, CMake and the Python 3.10+ standard library.
 
 ## Start the lab with one command
 
-Use CMake 3.20+, Ninja, Python 3.10+ and a C11 compiler. Launch the [lab](lab.py) from the repository root. Replace `python3` with `python` or `py -3` as needed.
+Use CMake 3.20+, Ninja, Python 3.10+ and a C++20 compiler. Launch the [lab](lab.py) from the repository root. Replace `python3` with `python` or `py -3` as needed.
 
 ```sh
 python3 -B simulation/lab.py --out ../triplex-lab
@@ -27,7 +29,7 @@ Open `review/compare.html` for nine synchronized comparisons. In the first pair,
 | How does yaw balance affect lift? | [Yaw and force bounds](authority/Yaw.md) | Inspect a verified polygon for each of 30 CG and loss combinations |
 | Can the response to a loss make things worse? | [Descent comparison](descent/README.md) | Run 29 or 339 synthetic cases. Compare confirmation, command limits, loss of votes and motion |
 | Does the response persist after thrust returns? | [Derating and recovery](descent/Recovery.md) | Compare confirmation, false latches, rate backup and delivered requests in 62 or 290 cases |
-| Does the virtual processor reproduce local decisions? | [Loss detection](peripheral/Loss.md) and [rate backup](peripheral/Rate.md) | Replay selected C functions on a big-endian Cortex-R5F instruction model |
+| Does the virtual processor reproduce local decisions? | [Loss detection](peripheral/Loss.md) and [rate backup](peripheral/Rate.md) | Replay selected C++ functions on a big-endian Cortex-R5F instruction model |
 | What reaches the aircraft when ten receivers vote locally? | [Distributed closed loop](distributed/README.md) | Reconstruct packets, votes, holds and allocation residuals in 38 short cases and four full missions |
 | Can two timely timestamps still miss the vote? | [Physical cutoff](distributed/Timing.md) | Compare the five rows in `review/timing.html` at frames 200–203 |
 | Can a rate discrepancy identify the bad source? | [Observability](observability/README.md) | Reproduce ambiguous observations and the false alerts from tighter thresholds |
@@ -48,7 +50,7 @@ The six cases below use the original centralized commit rule. Choose the first r
 Run these commands from the repository root. This example uses Ninja and the same Python entry point on Linux and Windows.
 
 ```sh
-cmake -S . -B ../ot-sim -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-sim -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-sim --target triplex_scenario
 python -B simulation/run.py --build ../ot-sim --out ../ot-sim-run
 ```

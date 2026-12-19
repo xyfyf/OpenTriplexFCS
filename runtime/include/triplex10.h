@@ -12,6 +12,14 @@
 #include "pad11.h"
 #include "load10.h"
 
+/* Keep the frozen C11 fixture reproducible. Both modern P and PID runs use
+ * identical arbitration so their controller comparison is meaningful. */
+#if OT_NAV_DIM != 15 || (defined(OT_RATE_PID) && OT_RATE_PID)
+#define T10_TRACK_PUBLICATION 1
+#else
+#define T10_TRACK_PUBLICATION 0
+#endif
+
 enum T10Result {
     T10_OK, T10_BOOT, T10_SEQUENCE, T10_INPUT, T10_METROLOGY,
     T10_ACTUATOR, T10_QUORUM, T10_OUTPUT, T10_NUMERIC, T10_GUARD, T11_VERTICAL, T11_PAD
@@ -62,6 +70,9 @@ typedef struct {
     const char *source, *action;
     unsigned constrained_axes, diagnostic;
 } A10Panel;
+#ifdef __cplusplus
+extern "C" {
+#endif
 A10Panel a10_status(const T10Record *r);
 
 void t10_plant_reset(T10Plant *plant);
@@ -82,4 +93,7 @@ unsigned t11_pad_step(T10Run *run,const T10Input *in,const V11Pair *measurements
 void t10_reset(void);
 int t10_tick(unsigned frame);
 int t10_report(void);
+#ifdef __cplusplus
+}
+#endif
 #endif

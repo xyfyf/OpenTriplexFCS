@@ -1,15 +1,16 @@
-"""Optional numerical comparison with SciPy BVLS. Never used by the C controller."""
+"""Optional numerical comparison with SciPy BVLS. Never used by the C++20 controller."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
 import ctypes as ct
 from pathlib import Path
 import os
-import shutil
 import subprocess
 import tempfile
 
-import numpy as np
-from scipy.optimize import lsq_linear, linprog
+if __package__:
+    from .cxx_driver import CXX_FLAGS, add_compiler_options, cxx_driver
+else:
+    from cxx_driver import CXX_FLAGS, add_compiler_options, cxx_driver
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,6 +21,9 @@ class Problem(ct.Structure):
 
 
 def check(lib, n):
+    import numpy as np
+    from scipy.optimize import lsq_linear
+
     solver = lib.f11_allocate
     solver.restype = ct.c_bool
     solver.argtypes = [ct.POINTER(Problem), ct.POINTER(ct.c_double),
@@ -80,6 +84,9 @@ def check(lib, n):
 
 def collective(lib, n):
     """Compare fixed-moment thrust extrema to an independent HiGHS LP."""
+    import numpy as np
+    from scipy.optimize import linprog
+
     solver = lib.f11_collective
     solver.restype = ct.c_bool
     solver.argtypes = [ct.POINTER(Problem), ct.POINTER(ct.c_double), ct.POINTER(ct.c_double)]
@@ -123,29 +130,33 @@ def collective(lib, n):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--cc")
-    group.add_argument("--zig", default="zig")
+    add_compiler_options(parser)
     parser.add_argument("--cases", type=int, default=1500)
     parser.add_argument("--intervals", type=int, default=500)
-    parser.add_argument("--replay-math", action="store_true", help="Use the host replay norm in C")
+    parser.add_argument("--replay-math", action="store_true", help="Use the host replay norm in C++")
+    parser.add_argument("--build-only", action="store_true",
+                        help="compile and verify both C exports without running numerical cases")
     a = parser.parse_args()
-    exe = shutil.which(a.cc or a.zig)
-    if not exe or not 1 <= a.cases <= 100000 or not 1 <= a.intervals <= 100000:
-        parser.error("Need a compiler and 1..100000 cases")
+    cmd = cxx_driver(parser, a)
+    if not 1 <= a.cases <= 100000 or not 1 <= a.intervals <= 100000:
+        parser.error("Need 1..100000 cases and intervals")
     with tempfile.TemporaryDirectory() as d:
         dll = Path(d) / ("allocation.dll" if os.name == "nt" else "allocation.so")
-        cmd = [str(Path(exe).resolve())] + ([] if a.cc else ["cc"])
         if a.replay_math:
             cmd.append("-DOTF11_REPLAY_MATH=1")
         print("Host arithmetic", "replay" if a.replay_math else "system")
-        subprocess.run([*cmd, "-std=c11", "-O2", "-ffp-contract=off", "-Iruntime/include",
+        subprocess.run([*cmd, *CXX_FLAGS, "-O2", "-Iruntime/include",
                         "-Iengineering/sensors/include", "-shared", "-fPIC",
-                        "runtime/src/tilt_alloc11.c", "runtime/src/collective11.c", "-lm", "-o", dll], cwd=ROOT, check=True)
+                        "runtime/src/tilt_alloc11.cpp", "runtime/src/collective11.cpp", "-lm", "-o", dll],
+                       cwd=ROOT, check=True)
         library = ct.CDLL(str(dll))
         try:
-            check(library, a.cases)
-            collective(library, a.intervals)
+            if a.build_only:
+                print("PASS C++20 shared library, C exports",
+                      library.f11_allocate.__name__, library.f11_collective.__name__)
+            else:
+                check(library, a.cases)
+                collective(library, a.intervals)
         finally:
             if os.name == "nt":
                 import _ctypes

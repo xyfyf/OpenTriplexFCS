@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Compare synthetic lane-local rate decisions in C and Python at every tick."""
+"""Compare synthetic lane-local rate decisions in C++ and Python at every tick."""
 import argparse
 import ctypes
 import math
@@ -22,8 +22,9 @@ FAMILIES = ("level", "drifting-tracker", "doppler-only", "primary-only", "tracke
             "positive-shift", "negative-shift", "jitter", "ramp", "slow-tracker")
 INCLUDES = ("simulation/distributed", "runtime/src", "hardware/logic", "hardware/sil",
             "engineering/flight", "engineering/sensors/include", "runtime/include")
-# Keep the memory layout inside C. Only scalars cross the test boundary.
+# Keep the memory layout inside C++. Only scalars cross the test boundary.
 WRAPPER = """#include "nodes.h"
+extern "C"
 #ifdef _WIN32
 __declspec(dllexport)
 #endif
@@ -31,7 +32,7 @@ void sample(unsigned reset, unsigned tick, unsigned fresh, unsigned trusted,
             double primary, double doppler, double down, double accel, double *out)
 {
     static D13RateBackup s;
-    if (reset) s = (D13RateBackup){0};
+    if (reset) s = D13RateBackup{};
     D13RateSample x = {tick, fresh != 0u, trusted != 0u, primary, doppler, down, accel};
     d13_rate_backup(&s, x);
     out[0] = s.anchored;
@@ -155,25 +156,26 @@ def evaluate(library, trials):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     compiler = parser.add_mutually_exclusive_group(required=True)
-    compiler.add_argument("--cc", help="trusted GCC or Clang executable")
+    compiler.add_argument("--cxx", "--cc", help="trusted C++20 compiler (g++ or clang++)")
     compiler.add_argument("--zig", help="trusted Zig executable")
     parser.add_argument("--full", action="store_true", help="4096 trials instead of 128")
     args = parser.parse_args()
-    tool = shutil.which(args.cc or args.zig or "")
+    tool = shutil.which(args.cxx or args.zig or "")
     if not tool:
         parser.error("compiler unavailable")
-    command = [str(Path(tool).absolute())] + (["cc"] if args.zig else [])
-    flags = ["-std=c11", "-O3", "-Wall", "-Wextra", "-Werror", "-Wconversion",
+    command = [str(Path(tool).absolute())] + (["c++"] if args.zig else [])
+    flags = ["-std=c++20", "-O3", "-Wall", "-Wextra", "-Werror", "-Wconversion",
+             "-Wno-missing-field-initializers", "-fno-exceptions", "-fno-rtti",
              "-fno-fast-math", "-ffp-contract=off", "-shared"]
     if os.name != "nt":
         flags.append("-fPIC")
     # Always build here. Never load a path supplied by a simulation record.
     with tempfile.TemporaryDirectory() as name:
         directory = Path(name).absolute()
-        driver = directory/"driver.c"
+        driver = directory/"driver.cpp"
         driver.write_text(WRAPPER, encoding="ascii")
         result = directory/("rate.dll" if os.name == "nt" else "rate.so")
-        source = ROOT/"simulation/distributed/rate_backup.c"
+        source = ROOT/"simulation/distributed/rate_backup.cpp"
         subprocess.run([*command, *flags, *("-I"+str(ROOT/i) for i in INCLUDES),
                         str(driver), str(source), "-lm", "-o", str(result)],
                        cwd=directory, check=True, timeout=120)

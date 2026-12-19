@@ -40,10 +40,10 @@
 
 /* A project's mapping header can translate service identifiers/types. A
  * signed 64-bit APEX time model with an exact fundamental tick is required. */
-_Static_assert(sizeof(SYSTEM_TIME_TYPE)==8&&((SYSTEM_TIME_TYPE)-1)<0,"signed APEX time");
-_Static_assert(P11_TICK_NS>0&&P11_TICK_NS<=1000,"tick outside experiment");
-_Static_assert(L11_PERIOD_NS%P11_TICK_NS==0&&L11_PREPARE_NS%P11_TICK_NS==0&&
+static_assert(sizeof(SYSTEM_TIME_TYPE)==8&&((SYSTEM_TIME_TYPE)-1)<0,"signed APEX time");
+static_assert(P11_TICK_NS>0&&P11_TICK_NS<=1000,"tick outside experiment");
+static_assert(L11_PERIOD_NS%P11_TICK_NS==0&&L11_PREPARE_NS%P11_TICK_NS==0&&
                L11_MAX_AGE_NS%P11_TICK_NS==0&&L11_FINISH_NS%P11_TICK_NS==0&&
                L11_START_NS%P11_TICK_NS==0,"inexact APEX timing");
-_Static_assert(P11_PRIORITY>0&&P11_STACK_UNITS>0,"process resource fields");
+static_assert(P11_PRIORITY>0&&P11_STACK_UNITS>0,"process resource fields");
 #endif

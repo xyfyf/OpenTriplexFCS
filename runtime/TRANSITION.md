@@ -6,7 +6,7 @@ This page covers the legacy T10 screen. The separate [v0.11 dynamic study](../do
 
 **SW-17 remains OPEN.** This module checks reachability within supplied synthetic tables only. It generates no tilt commands, solves no flight dynamics and grants no permission to transition. The near-hover demo lacks a substantiated aerodynamic table. Its `tr10_permit_demo_transition()` calls the evaluator on a two-node candidate graph. The first edge fails the aerodynamic completeness check with `TR10_UNKNOWN`, returning false. The front end retains the hover restriction.
 
-[接口 / API](include/transition10.h) · [图检查器 / Evaluator](src/transition10.c) · [单元测试 / Tests](tests/test_transition10.c) · [综合调用 / Integration](src/triplex10.c) · [追溯 / Traceability](trace.csv)
+[接口 / API](include/transition10.h) · [图检查器 / Evaluator](src/transition10.cpp) · [单元测试 / Tests](tests/test_transition10.cpp) · [综合调用 / Integration](src/triplex10.cpp) · [追溯 / Traceability](trace.csv)
 
 ## 模型约定 / Model contract
 
@@ -58,10 +58,10 @@ Keep nondominated energy and clearance-loss pairs at each origin. Discard a pair
 
 ```powershell
 $exe = Join-Path $env:TEMP 'test_transition10.exe'
-zig cc -std=c11 -O2 -Wall -Wextra -Werror -Wconversion -Iruntime/include runtime/src/transition10.c runtime/tests/test_transition10.c -o $exe
+zig c++ -std=c++20 -O2 -fno-exceptions -fno-rtti -Wno-missing-field-initializers -Wall -Wextra -Werror -Wconversion -Iruntime/include runtime/src/transition10.cpp runtime/tests/test_transition10.cpp -o $exe
 if ($LASTEXITCODE -eq 0) { & $exe }
 ```
 
-单元测试逐列覆盖六种单失效、边界恰好可行、资源差一个单位、局部功率不足、两个备选终点、缺数、成环、断开的起点、整数溢出防护和容量上限。正例有两个非终点和六种失效，共 12 项。反例中的后续代价分别为 (60 kJ, 10 cm) 和 (10 kJ, 60 cm)，首段耗用 (20 kJ, 20 cm)，余量 (10 kJ, 10 cm)。总预算 (40 kJ, 40 cm) 无解。[综合测试](tests/test_triplex10.c)的 `annunciation` 核查演示拒绝过渡和控制台提示。
+单元测试逐列覆盖六种单失效、边界恰好可行、资源差一个单位、局部功率不足、两个备选终点、缺数、成环、断开的起点、整数溢出防护和容量上限。正例有两个非终点和六种失效，共 12 项。反例中的后续代价分别为 (60 kJ, 10 cm) 和 (10 kJ, 60 cm)，首段耗用 (20 kJ, 20 cm)，余量 (10 kJ, 10 cm)。总预算 (40 kJ, 40 cm) 无解。[综合测试](tests/test_triplex10.cpp)的 `annunciation` 核查演示拒绝过渡和控制台提示。
 
-Unit tests cover each of six failures, exact boundary acceptance, one-unit shortfalls, inadequate local power, alternate terminals, missing data, cycles, disconnected origins, overflow protection and frontier limits. The positive fixture checks two nonterminal nodes under six failures, giving 12 evaluations. A negative fixture has suffix costs of (60 kJ, 10 cm) and (10 kJ, 60 cm), first-leg costs of (20 kJ, 20 cm) and reserves of (10 kJ, 10 cm). Neither option fits a (40 kJ, 40 cm) total budget. The `annunciation` case in the [integration test](tests/test_triplex10.c) checks transition denial and the console indication.
+Unit tests cover each of six failures, exact boundary acceptance, one-unit shortfalls, inadequate local power, alternate terminals, missing data, cycles, disconnected origins, overflow protection and frontier limits. The positive fixture checks two nonterminal nodes under six failures, giving 12 evaluations. A negative fixture has suffix costs of (60 kJ, 10 cm) and (10 kJ, 60 cm), first-leg costs of (20 kJ, 20 cm) and reserves of (10 kJ, 10 cm). Neither option fits a (40 kJ, 40 cm) total budget. The `annunciation` case in the [integration test](tests/test_triplex10.cpp) checks transition denial and the console indication.

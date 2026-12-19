@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Main repository](https://github.com/xyfyf/OpenTriplexFCS) · [Study scope](https://github.com/xyfyf/OpenTriplexFCS/blob/main/docs/v011/Review.md)
 
-**Software in the loop only.** The runner starts local C programs and compares observations to the v0.11 records. `vx` and `gh` select the synthetic host interfaces for VxWorks 653 and INTEGRITY-178 respectively. No supplier kernel runs, no aircraft device is accessed and no actuation authority is issued. A match includes expected missed detections and stops.
+**Software in the loop only.** The runner starts local C++ programs and compares observations to the v0.11 records. `vx` and `gh` select the synthetic host interfaces for VxWorks 653 and INTEGRITY-178 respectively. No supplier kernel runs, no aircraft device is accessed and no actuation authority is issued. A match includes expected missed detections and stops.
 
 ## Three-minute review
 
@@ -49,11 +49,11 @@ $source = (Get-Location).Path.Replace("\","/")
 $b = "../triplex-win64"
 $out = "../triplex-lab"
 $flags = '-target x86_64-windows-gnu -mcpu=baseline "-ffile-prefix-map=' + $source + '=."'
-cmake -S . -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" "-DCMAKE_C_FLAGS=$flags" -DCMAKE_EXE_LINKER_FLAGS=-s -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" "-DCMAKE_CXX_FLAGS=$flags" -DCMAKE_EXE_LINKER_FLAGS=-s -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build $b --parallel 4
 ctest --test-dir $b --output-on-failure -j 2
 py -3.12 -B tools/winlab11/index.py --build $b --out $out
-& $zig cc -target x86_64-windows-gnu -mcpu=baseline -std=c11 -O2 -s -Wall -Wextra -Werror -Wconversion -ffp-contract=off "$out/lab-source/lab.c" "$out/lab-source/windows.c" -lbcrypt -o "$out/OpenTriplex-Lab.exe"
+& $zig c++ -target x86_64-windows-gnu -mcpu=baseline -std=c++20 -O2 -s -Wall -Wextra -Werror -Wconversion -Wno-missing-field-initializers -fno-exceptions -fno-rtti -fno-fast-math -ffp-contract=off "$out/lab-source/lab.cpp" "$out/lab-source/windows.cpp" -lbcrypt -o "$out/OpenTriplex-Lab.exe"
 py -3.12 -B tools/winlab11/test_lab.py --lab $out
 & "$out/OpenTriplex-Lab.exe" --suite demo --csv > ../demo-results.csv
 py -3.12 -B tools/winlab11/receipts.py "$out/cases.csv" ../demo-results.csv --suite demo

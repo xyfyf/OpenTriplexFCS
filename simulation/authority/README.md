@@ -26,7 +26,7 @@ The two tested environments produced byte-identical results. Times in seconds ar
 
 ## What the reserve means
 
-Use the [six stations, five CG offsets and gravity](../../engineering/config/geometry.json) with the [2,400 kg reference plant](../../runtime/src/tilt_plant11.c). The 2,500 kg field in the geometry file belongs to an earlier study. Gravity is 9.80665 m/s². All rotors point vertically in still air, the body is level at zero angular rate, and the failed station has lost all actual thrust. Each other station independently supplies any thrust from 0 to the same limit `C`. The original plant caps this at 7,000 N. Larger values here are hypothetical sizing comparisons.
+Use the [six stations, five CG offsets and gravity](../../engineering/config/geometry.json) with the [2,400 kg reference plant](../../runtime/src/tilt_plant11.cpp). The 2,500 kg field in the geometry file belongs to an earlier study. Gravity is 9.80665 m/s². All rotors point vertically in still air, the body is level at zero angular rate, and the failed station has lost all actual thrust. Each other station independently supplies any thrust from 0 to the same limit `C`. The original plant caps this at 7,000 N. Larger values here are hypothetical sizing comparisons.
 
 Let `F` be total upward thrust and `(L, M, N)` be rotor moments in forward-right-down axes. External disturbances to be balanced have the opposite signs. With [diagonal inertias](../../runtime/src/tilt_internal.h) of 4,800, 6,200 and 8,700 kg·m², an illustrative scale of 0.02 rad/s² gives moment magnitudes **96, 124 and 174 N·m**. This scale is a study choice, independent of the runtime allocation error thresholds.
 

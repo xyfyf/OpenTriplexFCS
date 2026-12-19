@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "fcc.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 typedef enum {
     S_OK, S_WAIT, S_IO, S_ID, S_CONFIG, S_TIMEOUT, S_CLIP, S_BAD,
@@ -80,5 +83,8 @@ SResult frontend_init(Frontend *,const SensorBus *,const ImuCal *,uint8_t);
 SResult frontend_step(Frontend *,const SensorBus *,uint32_t,Sample *);
 SResult hover_observe(HoverAhrs *,const ImuData *,const Pressure *,Sample *);
 uint32_t gather_snapshot(Frontend [SOURCES],const SensorBus [SOURCES],Snapshot *);
+#ifdef __cplusplus
+}
+#endif
 #endif
 

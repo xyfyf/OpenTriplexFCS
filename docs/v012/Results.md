@@ -58,7 +58,7 @@ This experiment uses in-process voting in `triplex_tilt` and the default math li
 
 ```sh
 b=../ot12-study
-cmake -S . -B "$b" -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B "$b" -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build "$b" --parallel 4
 python3 -B tools/study11.py "$b" --out ../full-study --jobs 4 --repeat 1
 python3 -B tools/evidence11.py --extract ../full-study --data ../derived
@@ -82,7 +82,7 @@ The [difference table](data/control-changes.csv) also separates 35 differences b
 
 ### Why two plotted values changed
 
-The [allocator](../../runtime/src/tilt_alloc11.c) uses QR rotations to solve for the remaining degrees of freedom. As of D307, ordinary host builds also follow a fixed order when computing the rotation norm. With `h` the larger absolute value and `l` the smaller, evaluate `h × sqrt(1 + (l / h)²)` for `h > 0` and return zero for two zeros. This reduces the sensitivity of the last rotations to host math libraries. Ordinary builds still use the platform trigonometric functions.
+The [allocator](../../runtime/src/tilt_alloc11.cpp) uses QR rotations to solve for the remaining degrees of freedom. As of D307, ordinary host builds also follow a fixed order when computing the rotation norm. With `h` the larger absolute value and `l` the smaller, evaluate `h × sqrt(1 + (l / h)²)` for `h > 0` and return zero for two zeros. This reduces the sensitivity of the last rotations to host math libraries. Ordinary builds still use the platform trigonometric functions.
 
 The [separate difference table](data/qr-changes.csv) records 40 continuous fields in 19 of 1,939 cases and two plotted values for `rating-actual`. Discrete decisions, stop causes and committed frame counts were unchanged. The host output below has more decimal places than the plot.
 

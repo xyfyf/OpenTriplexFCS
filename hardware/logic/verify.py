@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Compare RTL and generic synthesis against C, and check clock-local invariants."""
+"""Compare RTL and generic synthesis against C++20, and check clock-local invariants."""
 import argparse
 import hashlib
 import subprocess
@@ -15,7 +15,7 @@ def check(condition, reason):
         raise RuntimeError(reason)
 
 
-def verify(dest, cc):
+def verify(dest, cxx):
     check(not dest.resolve().is_relative_to(ROOT.parents[1]), "Use an external directory")
     dest.mkdir(parents=True, exist_ok=False)
 
@@ -30,8 +30,9 @@ def verify(dest, cc):
         check(marker in text, (name, "no evidence of proof or synthesis"))
         print(name, marker)
 
-    run(cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-UNDEBUG",
-        "-I", ROOT, ROOT / "guard12.c", ROOT.parent / "test/test_guard12.c", "-o", "model")
+    run(cxx, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", "-Wconversion", "-UNDEBUG",
+        "-Wno-missing-field-initializers", "-fno-exceptions", "-fno-rtti", "-fno-fast-math", "-ffp-contract=off",
+        "-I", ROOT, ROOT / "guard12.cpp", ROOT.parent / "test/test_guard12.cpp", "-o", "model")
     with (dest / "vectors.txt").open("xb") as out:
         subprocess.run(["./model", "--vectors"], cwd=dest, check=True, stdout=out, timeout=45)
     vectors = (dest / "vectors.txt").read_bytes()
@@ -78,6 +79,6 @@ def verify(dest, cc):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--cc", default="gcc")
+    parser.add_argument("--cxx", "--cc", default="g++", help="C++20 compiler driver")
     opts = parser.parse_args()
-    verify(opts.directory, opts.cc)
+    verify(opts.directory, opts.cxx)

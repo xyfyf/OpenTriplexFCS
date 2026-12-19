@@ -2,7 +2,7 @@
 
 [简体中文](Guide.zh-CN.md) · [Home](../../README.md) · [Replay](Replay.html) · [Results](Results.md) · [Hardware](../../hardware/README.md) · [Assurance](Assurance.md)
 
-**Runtime.** The current system runs as a C11 software-in-the-loop (SIL) simulation on Windows or Linux. A call advances simulated time by 5 ms, equivalent to 200 Hz. It needs no real-time operating system. VxWorks 653 and INTEGRITY-178 are candidates. Two project-defined ARINC 653 APEX test doubles run the same simulation application. No vendor SDK, BSP or target hardware has been exercised.
+**Runtime.** This page describes the historical 15-P configuration. The current 24-PID build has its own [standalone entry points](../Flight-Control.md). The historical configuration runs as a C++20 software-in-the-loop (SIL) simulation on Windows or Linux. A call advances simulated time by 5 ms, equivalent to 200 Hz. It needs no real-time operating system. VxWorks 653 and INTEGRITY-178 are candidates. Two project-defined ARINC 653 APEX test doubles run the same simulation application. No vendor SDK, BSP or target hardware has been exercised.
 
 ![Sensor input, control allocation and six-degree-of-freedom feedback](Flow.svg)
 
@@ -21,14 +21,14 @@ Try `split` next. Receiver 9 sees only P2 and P3. Its peers see all three. Each 
 
 ## Build from source
 
-From the repository root use a fresh build directory outside the checkout, CMake 3.20+, Ninja and a 64-bit C11 compiler. Enable strict replay math as below to check published state hashes. The [default build](../../runtime/CMAKE.md) is also suitable for development. The analysis and test scripts use the Python 3.12 standard library.
+From the repository root use a fresh build directory outside the checkout, CMake 3.20+, Ninja and a 64-bit C++20 compiler. Enable strict replay math as below to check published state hashes. The [default build](../../runtime/CMAKE.md) is also suitable for development. The analysis and test scripts use the Python 3.12 standard library.
 
 ### Windows PowerShell
 
 ```powershell
 $zig = (Get-Command zig.exe).Source
 $b = "../ot12-win"
-cmake -S . -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_REPLAY_MATH=ON
+cmake -S . -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_REPLAY_MATH=ON -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build $b --parallel 4
 ctest --test-dir $b --output-on-failure -j 2
 & "$b/triplex_bench.exe" --list
@@ -45,7 +45,7 @@ Tested with Zig 0.13.0. Check `$LASTEXITCODE` after each command. Capture `--sta
 
 ```sh
 b=../ot12-linux
-cmake -S . -B "$b" -G Ninja -DCMAKE_C_COMPILER=gcc -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_REPLAY_MATH=ON
+cmake -S . -B "$b" -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_REPLAY_MATH=ON -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build "$b" --parallel 4
 ctest --test-dir "$b" --output-on-failure -j 2
 "$b/triplex_bench" --list
@@ -56,25 +56,25 @@ awk -F, 'NR==1 || $1==199 || $1==200 || $1==201 || $1==219 || $1==220' "$b/spi.c
 "$b/bench_integrity178" nominal --frames 512 --warm
 ```
 
-Expect exit code 3 for `triplex_bench split --summary`, 0 for completion and 2 for a usage error. `--frames` must include the specified fault onset and cannot exceed 27,600. `--stride` retains extra rows near events. See [CLI options](../../hardware/sil/main12.c) and the [injection catalog](../../hardware/sil/cases12.c).
+Expect exit code 3 for `triplex_bench split --summary`, 0 for completion and 2 for a usage error. `--frames` must include the specified fault onset and cannot exceed 27,600. `--stride` retains extra rows near events. See [CLI options](../../hardware/sil/main12.cpp) and the [injection catalog](../../hardware/sil/cases12.cpp).
 
 ## Follow the code
 
-1. **Reference trajectory.** [m11_reference](../../runtime/src/reference11.c) specifies 138 seconds. Hover for 2 s, climb to 12 m by 14 s, convert during 18–56 s, cruise until 65 s and decelerate until 113 s. Descent starts at 119 s. The last 6 s target a 2 m hover. The bench requests 62 m/s in cruise. Touchdown and a complete diversion are outside this model.
-2. **Sensors and time.** [observe10.c](../../runtime/src/observe10.c) turns the previous aircraft state into quantized, biased and noisy register values or bytes for the drivers below. Each lane has its own sensor records and filter state. On a pressure trigger, save the state. Three frames later, apply the reading at its original timestamp and replay up to four inputs. Drop the conversion on a failed read. Differential pressure feeds airspeed and consistency checks separately from the navigation updates.
-3. **Estimation.** [nav15_step](../../engineering/sensors/frontend/nav15.c) propagates a quaternion, position and velocity from specific force and angular rate. Body axes are forward, right and down (FRD). Local axes are north, east and down (NED). The 15 errors cover three components each of position, velocity, small attitude error, accelerometer bias and gyro bias. [Observation updates](../../engineering/sensors/frontend/nav_update.inc) check times and innovations for barometer, magnetic and GNSS measurements. Assumptions include near-level initial alignment, a known magnetic field, colocated sensors and synchronized clocks.
-4. **Cross-checks.** [evaluate](../../runtime/src/mission11.c) calls `acquire`, `monitor_air`, `actuators`, `exit_check` and `route`. Checks include local height and vertical speed, pitot data against ground velocity minus wind, estimated wing support, thrust and position feedback, power supplies and exit feasibility. Some faults abort conversion. Others stop the run. Several references and supervisory functions are shared.
-5. **Control and allocation.** [f11_control](../../runtime/src/tilt_law11.c) uses height, climb rate, speed error and wing support to request collective thrust, pitch and six tilt angles. Track, crosswind and attitude loops produce roll, pitch and yaw moment demands. [f11_allocate](../../runtime/src/tilt_alloc11.c) solves for six thrusts and four surface deflections using bounded damped least squares and Givens QR, with current tilt, moment arms, dynamic pressure and actuator limits. The longitudinal law schedules tilt separately. [f11_recheck](../../runtime/src/tilt_recheck11.c) checks the proposed command.
-6. **Voting and delivery.** `select_lane` requires a compatible pair. With one pair, use that pair. With two, select the lane common to both. With three, select the lane with the smallest total distance. One lane supplies an entire command. `triplex_tilt` calls `m11_pick` directly. `triplex_bench` adds [authorization, dual paths and ten local votes](../../hardware/sil/bench12.c), then checks against the original offers. Two copies of one source count once. A central simulation barrier enforces agreement.
-7. **Feedback.** `enforce` checks movement direction, zone power and energy. [f11_integrate](../../runtime/src/tilt_plant11.c) integrates the actuators and six-degree-of-freedom aircraft with two RK4 substeps per bench frame. The simulator also checks limits using plant truth. Success supplies the next sensor frame. A failed attempt leaves the previous committed state intact.
+1. **Reference trajectory.** [m11_reference](../../runtime/src/reference11.cpp) specifies 138 seconds. Hover for 2 s, climb to 12 m by 14 s, convert during 18–56 s, cruise until 65 s and decelerate until 113 s. Descent starts at 119 s. The last 6 s target a 2 m hover. The bench requests 62 m/s in cruise. Touchdown and a complete diversion are outside this model.
+2. **Sensors and time.** [observe10.cpp](../../runtime/src/observe10.cpp) turns the previous aircraft state into quantized, biased and noisy register values or bytes for the drivers below. Each lane has its own sensor records and filter state. On a pressure trigger, save the state. Three frames later, apply the reading at its original timestamp and replay up to four inputs. Drop the conversion on a failed read. Differential pressure feeds airspeed and consistency checks separately from the navigation updates.
+3. **Estimation.** [nav15_step](../../engineering/sensors/frontend/nav15.cpp) propagates a quaternion, position and velocity from specific force and angular rate. Body axes are forward, right and down (FRD). Local axes are north, east and down (NED). The 15 errors cover three components each of position, velocity, small attitude error, accelerometer bias and gyro bias. [Observation updates](../../engineering/sensors/frontend/nav_update.inc) check times and innovations for barometer, magnetic and GNSS measurements. Assumptions include near-level initial alignment, a known magnetic field, colocated sensors and synchronized clocks.
+4. **Cross-checks.** [evaluate](../../runtime/src/mission11.cpp) calls `acquire`, `monitor_air`, `actuators`, `exit_check` and `route`. Checks include local height and vertical speed, pitot data against ground velocity minus wind, estimated wing support, thrust and position feedback, power supplies and exit feasibility. Some faults abort conversion. Others stop the run. Several references and supervisory functions are shared.
+5. **Control and allocation.** [f11_control](../../runtime/src/tilt_law11.cpp) uses height, climb rate, speed error and wing support to request collective thrust, pitch and six tilt angles. Track, crosswind and attitude loops produce roll, pitch and yaw moment demands. [f11_allocate](../../runtime/src/tilt_alloc11.cpp) solves for six thrusts and four surface deflections using bounded damped least squares and Givens QR, with current tilt, moment arms, dynamic pressure and actuator limits. The longitudinal law schedules tilt separately. [f11_recheck](../../runtime/src/tilt_recheck11.cpp) checks the proposed command.
+6. **Voting and delivery.** `select_lane` requires a compatible pair. With one pair, use that pair. With two, select the lane common to both. With three, select the lane with the smallest total distance. One lane supplies an entire command. `triplex_tilt` calls `m11_pick` directly. `triplex_bench` adds [authorization, dual paths and ten local votes](../../hardware/sil/bench12.cpp), then checks against the original offers. Two copies of one source count once. A central simulation barrier enforces agreement.
+7. **Feedback.** `enforce` checks movement direction, zone power and energy. [f11_integrate](../../runtime/src/tilt_plant11.cpp) integrates the actuators and six-degree-of-freedom aircraft with two RK4 substeps per bench frame. The simulator also checks limits using plant truth. Success supplies the next sensor frame. A failed attempt leaves the previous committed state intact.
 
 | Driver | Simulated input and rate | Purpose |
 |---|---|---|
-| [ICM-42688-P](../../engineering/sensors/drivers/icm42688p.c) | SPI, 200 Hz | Inertial propagation, angular rate and specific force |
-| [BMP280](../../engineering/sensors/drivers/bmp280.c) | I²C, 50 Hz, 15 ms delay | Pressure altitude update |
-| [MS4525DO](../../engineering/sensors/drivers/ms4525do.c) | I²C, 50 Hz | Differential pressure and airspeed cross-check |
-| [LIS3MDL](../../engineering/sensors/drivers/lis3mdl.c) | I²C, 40 Hz | Magnetic direction update |
-| [UBX-NAV-PVT](../../engineering/sensors/drivers/ubx_nav.c) | Serial byte stream, 10 Hz | GNSS position, velocity and message checks |
+| [ICM-42688-P](../../engineering/sensors/drivers/icm42688p.cpp) | SPI, 200 Hz | Inertial propagation, angular rate and specific force |
+| [BMP280](../../engineering/sensors/drivers/bmp280.cpp) | I²C, 50 Hz, 15 ms delay | Pressure altitude update |
+| [MS4525DO](../../engineering/sensors/drivers/ms4525do.cpp) | I²C, 50 Hz | Differential pressure and airspeed cross-check |
+| [LIS3MDL](../../engineering/sensors/drivers/lis3mdl.cpp) | I²C, 40 Hz | Magnetic direction update |
+| [UBX-NAV-PVT](../../engineering/sensors/drivers/ubx_nav.cpp) | Serial byte stream, 10 Hz | GNSS position, velocity and message checks |
 
 ## Read the traces
 
@@ -85,23 +85,26 @@ Expect exit code 3 for `triplex_bench split --summary`, 0 for completion and 2 f
 
 ## RTOS and code size
 
-The [partition application](../../hardware/partition/app12.c) prepares a frame in a second bank. A 48-byte sampling message permits only the next predefined synthetic frame. The application sends a `PREPARED` diagnostic and checks time before changing banks. A late discovery after commit cannot undo it. [Interface timing and object builds](../../runtime/avionics/README.md) describe both bindings. `triplex_schedule` is a static cyclic executive for a [separate hover study](../../runtime/CYCLIC.md).
+The [partition application](../../hardware/partition/app12.cpp) prepares a frame in a second bank. A 48-byte sampling message permits only the next predefined synthetic frame. The application sends a `PREPARED` diagnostic and checks time before changing banks. A late discovery after commit cannot undo it. [Interface timing and object builds](../../runtime/avionics/README.md) describe both bindings. `triplex_schedule` is a static cyclic executive for a [separate hover study](../../runtime/CYCLIC.md).
 
 The [T10 hover restart exercise](../../assurance/simulation/Interfaces.md) checks each lane’s parameters before frame zero. Run `triplex_sil track --restart 2 confirmed confirmed tried` to reproduce P3 falling back to revision 1. Expect exit code 3 and empty CSV output.
 
-Run `python3 -B tools/source_count.py --files` for an inventory. The current checkout, including [distributed simulation](../../simulation/distributed/README.md), has 126 C sources, 46 headers and one included C fragment with **19,802 physical lines and 18,143 lines with code**. Tests account for 5,085 code lines and host programs and tools for 3,488. The remaining 9,570 still include the simulated aircraft, virtual buses and interface definitions. Two Verilog files add 172 physical lines. See the [counting method](../../tools/source_count.py). These figures give neither installed size nor coverage.
+Use `python3 -B tools/source_count.py --files` to inspect the inventory. The checkout contains 162 `.cpp` files with **25,227 lines of code**. The [two standalone flight software libraries](../../engineering/control/FlightSources.cmake) use 29 of these files with **4,826 lines of code**. This subset excludes headers, tests, host examples, the aircraft model and Python.
 
-| C source group | Lines with code | Contents |
+Including 57 `.h` files, 5 `.hpp` files and one `.inc` fragment gives 30,791 physical lines and 28,063 lines with code. The 14,562 lines outside tests and host tools still include [distributed simulation](../../simulation/distributed/README.md), models and interface definitions. Two Verilog files add 172 physical lines. The [counting method](../../tools/source_count.py) includes directives and braces on separate lines. Counts cannot establish installed size, coverage or assurance level.
+
+| C++ sources and headers | Lines with code | Contents |
 |---|---:|---|
-| Runtime | 4,776 | Mission management, control laws, allocation, voting and simulation |
-| Simulation | 1,898 | Scenario driver, process workers, continuation, descent and virtual peripherals |
-| Sensors | 831 | Drivers, calibration, navigation filter and interfaces |
-| Partition integration | 797 | APEX binding, startup, epochs and compilation checks |
-| Bench | 813 | Grants, transport, ten receivers and partition application |
-| Earlier controller and platform | 455 | Earlier flight control, execution and supervision interfaces |
-| Host programs and tools | 3,488 | Simulator entry points, host APEX services and tools |
-| Tests | 5,085 | C unit and integration tests |
+| Flight software | 3,307 | C++ APIs, estimation, guidance, attitude and energy |
+| Runtime | 6,305 | Mission, control, allocation, voting and models |
+| Simulation | 1,928 | Scenario driver, workers, descent and virtual peripherals |
+| Sensors | 846 | Drivers, calibration, baseline navigation and interfaces |
+| Partition integration | 838 | APEX binding, startup and epoch checks |
+| Bench | 868 | Grants, transport, ten receivers and partition application |
+| Earlier controller and platform | 470 | Flight control, execution and supervision interfaces |
+| Host programs and tools | 4,536 | Entry points, probes and host APEX services |
+| Tests | 8,965 | Unit and integration checks |
 
-Use `python3 -B tools/source_count.py --all` for separate Python, Verilog and combined counts. This excludes build scripts, documentation, HTML pages, drawings and data. Run `python3 -B tools/check_api.py --cc gcc` to verify the host link for 147 external functions across 30 headers and 53 implementation files.
+Use `python3 -B tools/source_count.py --all` for separate Python, Verilog and combined counts. Build manifests, documentation, pages, drawings and data are excluded. Run `python3 -B tools/check_api.py --cxx g++` to link a temporary C11 client against 168 external C functions across 38 public headers and 70 C++ implementations in the default 24-PID build. Standalone installed examples exercise the C++ classes.
 
 Next, [reproduce the 42 bench cases and broader tilt study](Results.md) or [review unresolved hardware, sensing and integration questions](Assurance.md).

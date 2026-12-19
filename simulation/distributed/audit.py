@@ -205,7 +205,7 @@ def plant_check(k, state, frames, previous):
 
 def vertical_instruments(k, active, down, speed, p, v):
     """Reconstruct corruption and independent encoder quantization from
-    event starts and the last completed plant interval, outside the C code."""
+    event starts and the last completed plant interval, outside the C++ code."""
     def ticks(kind):
         return sum((k - e["start"]) * e["mmps"] for e in active if e["kind"] == kind)
 
@@ -240,7 +240,7 @@ class VerticalCheck:
 
     def increments(self, p, d, acceleration):
         """Check chronological endpoint differences against accumulated
-        trapezoids rather than recomputing the circular buffer sums in C."""
+        trapezoids rather than recomputing the circular buffer sums in C++."""
         if acceleration is None:
             self.history.clear()
             for errors in self.failures.values():

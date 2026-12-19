@@ -83,7 +83,7 @@ def templates(dest):
             "/* Disabled review placeholder. Keep outside the public tree. */\n"
             "#error P11_REPLACE_WITH_CONTROLLED_PROJECT_BINDING\n"
             "/* Map supplier declarations, units, reserved IDs and signatures.\n"
-            " * Review binding11.h and review11.c before enabling local compilation. */\n"
+            " * Review binding11.h and review11.cpp before enabling local compilation. */\n"
             "#define P11_MAPPING_REVIEWED 0\n"
             f"#define P11_FAMILY_ID {653 if family == 'vxworks653' else 178}\n")
         (root/files["mapping"]).write_text(header, encoding="ascii", newline="\n")

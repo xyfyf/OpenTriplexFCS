@@ -25,6 +25,10 @@ typedef struct {
     double ground_time_s, ground_down_mps, ground_horizontal_mps;
 } C12Run;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Step 0 is the start of the uncommitted interval. Initial limits count.
  * At or below the assumed plane, status is GROUND with no new crossing. */
 bool c12_init(C12Run *run, const F11Plant *start, const F11World *world,
@@ -48,4 +52,7 @@ C12Status c12_latched_step(C12Run *run, const F11World *world,
                            unsigned latch_us, unsigned substeps);
 const char *c12_status(C12Status status);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

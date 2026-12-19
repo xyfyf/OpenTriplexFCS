@@ -1,92 +1,205 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 cmake_minimum_required(VERSION 3.20)
-set(OPENTRIPLEX_ZIG "" CACHE FILEPATH "Optional absolute path to Zig (uses zig cc, ar and ranlib)")
+set(OPENTRIPLEX_NAV "24" CACHE STRING "SIL navigation error states (15, 22 or 24)")
+set_property(CACHE OPENTRIPLEX_NAV PROPERTY STRINGS 15 22 24)
+if(NOT OPENTRIPLEX_NAV MATCHES "^(15|22|24)$")
+    message(FATAL_ERROR "OPENTRIPLEX_NAV must be 15, 22 or 24")
+endif()
+set(ot_rate_default ON)
+if(OPENTRIPLEX_NAV STREQUAL "15")
+    set(ot_rate_default OFF)
+endif()
+option(OPENTRIPLEX_RATE_PID "Use the C++20 rate loop with signed allocation feedback" ${ot_rate_default})
+option(OPENTRIPLEX_FLIGHT_ONLY "Build just the controller library and sensor-input tests" OFF)
+if(OPENTRIPLEX_FLIGHT_ONLY AND NOT OPENTRIPLEX_RATE_PID)
+    message(FATAL_ERROR "The flight library requires OPENTRIPLEX_RATE_PID=ON")
+endif()
+set(OPENTRIPLEX_ZIG "" CACHE FILEPATH "Optional absolute path to Zig (uses zig c++, ar and ranlib)")
 if(OPENTRIPLEX_ZIG)
     if(NOT EXISTS "${OPENTRIPLEX_ZIG}")
         message(FATAL_ERROR "Zig executable not found: ${OPENTRIPLEX_ZIG}")
     endif()
-    set(CMAKE_C_COMPILER "${OPENTRIPLEX_ZIG}")
-    set(CMAKE_C_COMPILER_ARG1 "cc")
-    if(CMAKE_HOST_WIN32 AND NOT CMAKE_USER_MAKE_RULES_OVERRIDE_C)
+    set(CMAKE_CXX_COMPILER "${OPENTRIPLEX_ZIG}")
+    set(CMAKE_CXX_COMPILER_ARG1 "c++")
+    foreach(lang IN ITEMS CXX)
         # CMake probes the MinGW linker with -Wl,-v. Zig 0.13 rejects
         # that diagnostic option. Keep the ABI probe and compiler checks.
-        set(CMAKE_USER_MAKE_RULES_OVERRIDE_C "${CMAKE_BINARY_DIR}/zig-abi.cmake")
-        file(WRITE "${CMAKE_USER_MAKE_RULES_OVERRIDE_C}"
-            "unset(CMAKE_C_VERBOSE_LINK_FLAG)\n")
-    endif()
+        if(CMAKE_HOST_WIN32 AND NOT CMAKE_USER_MAKE_RULES_OVERRIDE_${lang})
+            set(CMAKE_USER_MAKE_RULES_OVERRIDE_${lang} "${CMAKE_BINARY_DIR}/zig-abi-${lang}.cmake")
+            file(WRITE "${CMAKE_USER_MAKE_RULES_OVERRIDE_${lang}}"
+                "unset(CMAKE_${lang}_VERBOSE_LINK_FLAG)\n")
+        endif()
+    endforeach()
 endif()
 
-project(OpenTriplexFCS LANGUAGES C)
+project(OpenTriplexFCS LANGUAGES CXX)
 include(CTest)
 option(OPENTRIPLEX_REPLAY_MATH "Experimental strict binary64 math for tilt SIL replay" OFF)
-set(CMAKE_C_STANDARD 11)
-set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+# Partial aggregates in public C-layout records zero all omitted fields.
+add_compile_options(
+    -Wall -Wextra -Werror -Wconversion -Wno-missing-field-initializers
+    -fno-exceptions -fno-rtti -UNDEBUG -fno-fast-math -ffp-contract=off
+)
 
 if(OPENTRIPLEX_ZIG)
     # A Zig installation provides these tools as subcommands.
-    set(CMAKE_C_ARCHIVE_CREATE "\"${OPENTRIPLEX_ZIG}\" ar qc <TARGET> <OBJECTS>")
-    set(CMAKE_C_ARCHIVE_APPEND "\"${OPENTRIPLEX_ZIG}\" ar q <TARGET> <OBJECTS>")
-    set(CMAKE_C_ARCHIVE_FINISH "\"${OPENTRIPLEX_ZIG}\" ranlib <TARGET>")
+    foreach(lang IN ITEMS CXX)
+        set(CMAKE_${lang}_ARCHIVE_CREATE "\"${OPENTRIPLEX_ZIG}\" ar qc <TARGET> <OBJECTS>")
+        set(CMAKE_${lang}_ARCHIVE_APPEND "\"${OPENTRIPLEX_ZIG}\" ar q <TARGET> <OBJECTS>")
+        set(CMAKE_${lang}_ARCHIVE_FINISH "\"${OPENTRIPLEX_ZIG}\" ranlib <TARGET>")
+    endforeach()
 endif()
-if(NOT CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" OR MSVC)
+if(NOT CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" OR MSVC)
     message(FATAL_ERROR "Use GCC, Clang with the GNU driver, or -DOPENTRIPLEX_ZIG=<path>")
 endif()
 
 # Host-only SIL. The command-line programs and tests have separate mains.
 file(GLOB core_sources CONFIGURE_DEPENDS
-    engineering/flight/*.c
-    engineering/sensors/drivers/*.c
-    engineering/sensors/frontend/*.c
-    runtime/src/*.c
+    engineering/flight/*.cpp
+    engineering/sensors/drivers/*.cpp
+    engineering/sensors/frontend/*.cpp
+    runtime/src/*.cpp
 )
+if(OPENTRIPLEX_RATE_PID)
+    # One implementation of the laws and voter for standalone consumers
+    # and the SIL. No simulated peripherals or plant objects in this archive.
+    include(engineering/control/FlightSources.cmake)
+    list(TRANSFORM flight_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+    list(REMOVE_ITEM core_sources ${flight_sources})
+    add_library(opentriplex_flight STATIC ${flight_sources})
+    add_library(OpenTriplex::Flight ALIAS opentriplex_flight)
+    target_compile_features(opentriplex_flight PUBLIC cxx_std_20)
+    set_target_properties(opentriplex_flight PROPERTIES EXPORT_NAME Flight)
+    target_compile_definitions(opentriplex_flight PUBLIC OT_RATE_PID=1
+                               PRIVATE OT_NAV_DIM=${OPENTRIPLEX_NAV})
+    if(OPENTRIPLEX_REPLAY_MATH)
+        target_compile_definitions(opentriplex_flight PRIVATE OTF11_REPLAY_MATH=1)
+    endif()
+    target_include_directories(opentriplex_flight PUBLIC
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/runtime/include>"
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/engineering/control>"
+        "$<INSTALL_INTERFACE:include/opentriplex>"
+        PRIVATE engineering/sensors/include engineering/navigation engineering/flight)
+    target_link_libraries(opentriplex_flight PUBLIC m)
+    install(TARGETS opentriplex_flight EXPORT FlightTargets
+            ARCHIVE DESTINATION lib COMPONENT Flight)
+    install(FILES runtime/include/pilot11.h runtime/include/flight11.h runtime/include/control10.h
+            runtime/include/vote11.h engineering/control/wing.h engineering/control/rate.h
+            engineering/control/route.h engineering/control/modes.h engineering/control/FlightController.hpp
+            DESTINATION include/opentriplex COMPONENT Flight)
+    if(NOT OPENTRIPLEX_NAV STREQUAL "15")
+        # The same sensor drivers and ESKF objects serve the standalone
+        # computer and the optional workstation integrations.
+        include(engineering/navigation/Computer.cmake)
+    endif()
+    install(EXPORT FlightTargets FILE OpenTriplexConfig.cmake NAMESPACE OpenTriplex::
+            DESTINATION lib/cmake/OpenTriplex COMPONENT Flight)
+    install(FILES LICENSE NOTICE.md DESTINATION share/opentriplex COMPONENT Flight)
+    if(BUILD_TESTING)
+        foreach(name IN ITEMS rate wing route pilot attitude controller modes)
+            set(test_name test_${name})
+            if(name STREQUAL "rate")
+                set(test_name test_rate_pid)
+            endif()
+            add_executable(${test_name} engineering/control/test_${name}.cpp)
+            target_link_libraries(${test_name} PRIVATE opentriplex_flight)
+            add_test(NAME ${test_name} COMMAND ${test_name})
+            set_tests_properties(${test_name} PROPERTIES LABELS controller)
+        endforeach()
+    endif()
+    if(OPENTRIPLEX_FLIGHT_ONLY)
+        return()
+    endif()
+endif()
+
 add_library(opentriplex STATIC ${core_sources})
+target_compile_definitions(opentriplex PUBLIC OT_NAV_DIM=${OPENTRIPLEX_NAV})
+if(OPENTRIPLEX_RATE_PID)
+    target_link_libraries(opentriplex PUBLIC opentriplex_flight)
+endif()
+message(STATUS "SIL configuration: NAV=${OPENTRIPLEX_NAV}, RATE_PID=${OPENTRIPLEX_RATE_PID}")
+if(TARGET opentriplex_computer)
+    target_link_libraries(opentriplex PUBLIC opentriplex_computer)
+elseif(NOT OPENTRIPLEX_NAV STREQUAL "15")
+    target_sources(opentriplex PRIVATE engineering/navigation/eskf.cpp)
+    target_include_directories(opentriplex PUBLIC engineering/navigation)
+endif()
 target_include_directories(opentriplex PUBLIC
     engineering/flight
     engineering/sensors/include
     runtime/include
-)
-target_compile_options(opentriplex PUBLIC
-    -Wall -Wextra -Werror -Wconversion -UNDEBUG -fno-fast-math -ffp-contract=off
 )
 target_link_libraries(opentriplex PUBLIC m)
 if(OPENTRIPLEX_REPLAY_MATH)
     target_compile_definitions(opentriplex PUBLIC OTF11_REPLAY_MATH=1)
 endif()
 
-add_executable(triplex_sil runtime/cli.c)
+add_executable(triplex_sil runtime/cli.cpp)
 target_link_libraries(triplex_sil PRIVATE opentriplex)
 
-add_executable(triplex_schedule runtime/scheduled.c)
+add_executable(triplex_nav engineering/navigation/benchmark.cpp)
+target_link_libraries(triplex_nav PRIVATE opentriplex)
+add_executable(triplex_control engineering/control/benchmark.cpp)
+target_link_libraries(triplex_control PRIVATE opentriplex)
+
+add_executable(triplex_schedule runtime/scheduled.cpp)
 target_link_libraries(triplex_schedule PRIVATE opentriplex)
 
-add_executable(triplex_common runtime/common.c)
+add_executable(triplex_common runtime/common.cpp)
 target_link_libraries(triplex_common PRIVATE opentriplex)
 
-add_executable(triplex_pad runtime/pad.c)
+add_executable(triplex_pad runtime/pad.cpp)
 target_link_libraries(triplex_pad PRIVATE opentriplex)
 
-add_executable(triplex_outages runtime/outages.c)
+add_executable(triplex_outages runtime/outages.cpp)
 target_link_libraries(triplex_outages PRIVATE opentriplex)
 
-add_executable(triplex_tilt runtime/tilt.c runtime/avionics/host/trajectory11.c)
+add_executable(triplex_tilt runtime/tilt.cpp runtime/avionics/host/trajectory11.cpp)
 target_link_libraries(triplex_tilt PRIVATE opentriplex)
 
 if(BUILD_TESTING)
+    if(OPENTRIPLEX_RATE_PID)
+        add_executable(test_managed11 engineering/control/test_managed11.cpp)
+        target_include_directories(test_managed11 PRIVATE runtime/src)
+        target_link_libraries(test_managed11 PRIVATE opentriplex)
+        add_test(NAME test_managed11 COMMAND test_managed11)
+        add_test(NAME managed_conversion COMMAND triplex_tilt nominal --managed
+                 --wing-climb 6 --turn 20 --wind-e 3 --summary)
+        set_tests_properties(managed_conversion PROPERTIES
+            PASS_REGULAR_EXPRESSION "WING accepted_frames=[1-9][0-9]* requested_return=0 last_mode=rotor"
+            FAIL_REGULAR_EXPRESSION "outcome=(STOP|MISS|ABORT)")
+    endif()
+    add_test(NAME triplex_nav COMMAND triplex_nav)
+    add_test(NAME triplex_control COMMAND triplex_control)
+    if(NOT OPENTRIPLEX_NAV STREQUAL "15")
+        add_executable(test_recovery engineering/control/test_recovery.cpp)
+        target_link_libraries(test_recovery PRIVATE opentriplex)
+        add_test(NAME test_recovery COMMAND test_recovery)
+    endif()
+    if(NOT OPENTRIPLEX_NAV STREQUAL "15")
+        foreach(name IN ITEMS test_eskf test_frontend)
+            add_executable(${name} engineering/navigation/${name}.cpp)
+            target_link_libraries(${name} PRIVATE opentriplex)
+            add_test(NAME ${name} COMMAND ${name})
+        endforeach()
+    endif()
     add_test(NAME triplex_schedule COMMAND triplex_schedule)
     foreach(family IN ITEMS vxworks653 integrity178)
         string(TOUPPER "${family}" selector)
         set(partition "host_${family}")
-        add_executable("${partition}" runtime/avionics/apex11.c
-            runtime/avionics/sil11.c runtime/avionics/mission_port11.c
-            runtime/avionics/host/test_partition11.c runtime/avionics/host/stats11.c
-            runtime/avionics/host/trajectory11.c)
+        add_executable("${partition}" runtime/avionics/apex11.cpp
+            runtime/avionics/sil11.cpp runtime/avionics/mission_port11.cpp
+            runtime/avionics/host/test_partition11.cpp runtime/avionics/host/stats11.cpp
+            runtime/avionics/host/trajectory11.cpp)
         target_compile_definitions("${partition}" PRIVATE P11_HOST=1 "P11_${selector}=1")
         target_include_directories("${partition}" PRIVATE runtime/avionics)
         target_link_libraries("${partition}" PRIVATE opentriplex)
         set(reentry "reentry_${family}")
-        add_executable("${reentry}" runtime/avionics/apex11.c runtime/avionics/sil11.c
-            runtime/avionics/mission_port11.c runtime/avionics/host/test_reentry11.c)
+        add_executable("${reentry}" runtime/avionics/apex11.cpp runtime/avionics/sil11.cpp
+            runtime/avionics/mission_port11.cpp runtime/avionics/host/test_reentry11.cpp)
         target_compile_definitions("${reentry}" PRIVATE P11_HOST=1 "P11_${selector}=1")
         target_include_directories("${reentry}" PRIVATE runtime/avionics)
         target_link_libraries("${reentry}" PRIVATE opentriplex)
@@ -94,7 +207,7 @@ if(BUILD_TESTING)
         add_test(NAME "${reentry}_commit" COMMAND "${reentry}" tilt warm single 2 commit-after)
         add_test(NAME "${reentry}_wait" COMMAND "${reentry}" tilt cold checked 0 wait)
         set(layout "layout_${family}")
-        add_executable("${layout}" runtime/avionics/host/layout11.c)
+        add_executable("${layout}" runtime/avionics/host/layout11.cpp)
         target_compile_definitions("${layout}" PRIVATE P11_HOST=1 "P11_${selector}=1")
         target_include_directories("${layout}" PRIVATE runtime/avionics)
         target_link_libraries("${layout}" PRIVATE opentriplex)
@@ -102,9 +215,9 @@ if(BUILD_TESTING)
         # Separate checked-start fixture. Reserve the last 3.5 ms of each
         # 4 ms research window by choosing a 0.5 ms release phase.
         set(launch "launch_${family}")
-        add_executable("${launch}" runtime/avionics/apex11.c runtime/avionics/sil11.c
-            runtime/avionics/epoch11.c runtime/avionics/mission_port11.c
-            runtime/avionics/launch11.c runtime/avionics/host/test_launch11.c)
+        add_executable("${launch}" runtime/avionics/apex11.cpp runtime/avionics/sil11.cpp
+            runtime/avionics/epoch11.cpp runtime/avionics/mission_port11.cpp
+            runtime/avionics/launch11.cpp runtime/avionics/host/test_launch11.cpp)
         target_compile_definitions("${launch}" PRIVATE P11_HOST=1 "P11_${selector}=1"
             P11_REVIEW_MAJOR_NS=100000000 P11_REVIEW_PHASE_NS=500000 P11_REVIEW_CLOCK_ERROR_NS=10000)
         target_include_directories("${launch}" PRIVATE runtime/avionics)
@@ -116,8 +229,8 @@ if(BUILD_TESTING)
         add_test(NAME "${launch}_ambiguous" COMMAND "${launch}" ambiguous)
         set_tests_properties("${launch}_ambiguous" PROPERTIES PASS_REGULAR_EXPRESSION ",3,6,0,2,1,0,0,0,0,0,0,0,0,7095500000")
         set(window "window_${family}")
-        add_executable("${window}" runtime/avionics/apex11.c runtime/avionics/sil11.c
-            runtime/avionics/epoch11.c runtime/avionics/host/test_window11.c)
+        add_executable("${window}" runtime/avionics/apex11.cpp runtime/avionics/sil11.cpp
+            runtime/avionics/epoch11.cpp runtime/avionics/host/test_window11.cpp)
         target_compile_definitions("${window}" PRIVATE P11_HOST=1 "P11_${selector}=1")
         target_include_directories("${window}" PRIVATE runtime/avionics)
         target_link_libraries("${window}" PRIVATE opentriplex)
@@ -152,7 +265,7 @@ if(BUILD_TESTING)
             add_test(NAME "${partition}_${case}" COMMAND "${partition}" "${case}")
         endforeach()
     endforeach()
-    file(GLOB tests CONFIGURE_DEPENDS runtime/tests/test_*.c)
+    file(GLOB tests CONFIGURE_DEPENDS runtime/tests/test_*.cpp)
     if(NOT tests)
         message(FATAL_ERROR "No runtime tests found")
     endif()
@@ -167,5 +280,5 @@ endif()
 add_subdirectory(hardware)
 add_subdirectory(simulation/continuation)
 add_subdirectory(simulation/distributed)
-add_executable(triplex_scenario simulation/scenario.c)
+add_executable(triplex_scenario simulation/scenario.cpp)
 target_link_libraries(triplex_scenario PRIVATE ot_bench)

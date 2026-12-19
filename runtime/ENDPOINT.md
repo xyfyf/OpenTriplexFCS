@@ -1,6 +1,6 @@
 # E10 virtual effector endpoints · E10 虚拟作动端
 
-[API / 接口](include/endpoint10.h) · [C11 implementation / 实现](src/endpoint10.c) · [Host tests / 主机试验](tests/test_endpoint10.c)
+[API / 接口](include/endpoint10.h) · [C++20 implementation / 实现](src/endpoint10.cpp) · [Host tests / 主机试验](tests/test_endpoint10.cpp)
 
 **Offline software experiment only.** Six simulated thrust stations prepare one complete vector. The caller sees a new vector only after every station passes. No physical interface, motor driver or live bus exists here. A rejected transaction ends this model run. It provides no aircraft fallback response.
 
@@ -43,7 +43,7 @@ From the repository root with Zig on PATH, place the executable outside the chec
 
 ```powershell
 $test = Join-Path $env:TEMP 'test_endpoint10.exe'
-zig cc -std=c11 -O2 -Wall -Wextra -Wconversion -Werror -Iruntime/include runtime/src/endpoint10.c runtime/tests/test_endpoint10.c -o $test
+zig c++ -std=c++20 -O2 -fno-exceptions -fno-rtti -Wno-missing-field-initializers -Wall -Wextra -Wconversion -Werror -Iruntime/include runtime/src/endpoint10.cpp runtime/tests/test_endpoint10.cpp -o $test
 & $test
 ```
 

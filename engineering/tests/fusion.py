@@ -1,4 +1,4 @@
-"""Synthetic observations -> C ESKF x3 -> C triplex -> six-axis plant."""
+"""Synthetic observations -> C++ ESKF x3 -> C++ triplex -> six-axis plant."""
 from bridge import *
 from plant import rotate
 import math,random

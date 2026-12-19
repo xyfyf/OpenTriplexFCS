@@ -16,7 +16,7 @@ def main(argv=None):
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--out", type=Path, help="new directory outside the checkout")
     mode.add_argument("--verify", type=Path, help="read-only verification of local records")
-    p.add_argument("--replay", action="store_true", help="replay the C lanes and plant")
+    p.add_argument("--replay", action="store_true", help="replay the C++ lanes and plant")
     p.add_argument("--view", type=Path, help="write a new local HTML file (standard or full)")
     selection = p.add_mutually_exclusive_group()
     selection.add_argument("--full", action="store_true")

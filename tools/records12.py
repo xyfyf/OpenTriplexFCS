@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from xml.etree import ElementTree
 
-from source_count import ROOT, category, counts, inventory, python_counts
+from source_count import CPP_FILES, ROOT, category, counts, inventory, library_sources, python_counts
 
 DOC = ROOT / "docs/v012"
 
@@ -30,7 +30,8 @@ def links(path):
 
 
 def documents():
-    for name in ("README", "hardware/README", "docs/v012/Guide", "docs/v012/Results",
+    for name in ("README", "hardware/README", "docs/Algorithms", "docs/Flight-Control",
+                 "docs/v012/Guide", "docs/v012/Results",
                  "docs/v012/Assurance", "docs/references/Simulation-Ecosystem",
                  "simulation/README", "simulation/authority/README", "simulation/authority/Yaw",
                  "simulation/comparison/README", "simulation/continuation/README", "simulation/descent/README",
@@ -64,13 +65,18 @@ def sizes():
     require(counts("wire a=1'b1;\n// test\nwire b=1'b0;", True)["code"] == 2, "RTL lexical rules")
     require(python_counts('"Module"\n# comment\ndef f():\n    "help"\n    return 1\n')["code"] == 2,
             "Python lexical rules")
-    groups = {k: Counter() for k in ("tests", "host", "core", ".v", ".c", ".h")}
+    groups = {k: Counter() for k in ("tests", "host", "core", "libraries", ".v", *CPP_FILES)}
+    sources = library_sources(ROOT)
+    for folder in ("engineering", "runtime", "hardware", "tools", "simulation", "bench"):
+        require(not any((ROOT / folder).rglob("*.c")), ("unexpected C implementation", folder))
     paths = set()
     for path, info in inventory(ROOT, include_python=True):
         paths.add(path.as_posix())
         if path.suffix in groups:
             groups[path.suffix].update(info)
-        if path.suffix in {".c", ".h", ".inc"}:
+        if path in sources:
+            groups["libraries"].update(info)
+        if path.suffix in CPP_FILES:
             key = category(path)
             groups[key if key in ("tests", "host") else "core"].update(info)
     require(len(paths) == len({x.lower() for x in paths}), "ambiguous program paths")
@@ -78,7 +84,9 @@ def sizes():
     for language in ("", ".zh-CN"):
         doc = (DOC / ("Guide" + language + ".md")).read_text(encoding="utf8")
         for number in (all_c["lines"], all_c["code"], groups["tests"]["code"], groups["host"]["code"],
-                       groups["core"]["code"], groups[".c"]["files"], groups[".h"]["files"], groups[".v"]["lines"]):
+                       groups["core"]["code"], groups[".cpp"]["files"], groups[".h"]["files"],
+                       groups[".hpp"]["files"], groups[".cpp"]["code"], groups[".v"]["lines"],
+                       groups["libraries"]["files"], groups["libraries"]["code"]):
             require(f"{number:,}" in doc, ("refresh guide size section", language, number))
 
 

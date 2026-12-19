@@ -11,7 +11,7 @@ Both Windows x86-64 Release studies used Zig 0.13.0. E is the [archived capture]
 | E | 1,656,000 | 0.5466 ms | 0 |
 | F | 1,656,000 | 48.2413 ms | 722 |
 
-The [observer](../../runtime/avionics/host/stats11.c) measures from the first `GET_TIME` in a frame to entry into `PERIODIC_WAIT` or `STOP_SELF` with an OS monotonic clock. It includes instrumentation. `peak_frame` is zero-based. The longest F observation was frame 5,652 in `vxworks653 / tilt_jam / 1` at about 9.65 periods of 5 ms. **The host runs continuously and releases are scripted.** A simulated commit can be on time while the desktop callback exceeds the window. There are no measurements of real partition release jitter, preemption bounds or target WCET.
+The [observer](../../runtime/avionics/host/stats11.cpp) measures from the first `GET_TIME` in a frame to entry into `PERIODIC_WAIT` or `STOP_SELF` with an OS monotonic clock. It includes instrumentation. `peak_frame` is zero-based. The longest F observation was frame 5,652 in `vxworks653 / tilt_jam / 1` at about 9.65 periods of 5 ms. **The host runs continuously and releases are scripted.** A simulated commit can be on time while the desktop callback exceeds the window. There are no measurements of real partition release jitter, preemption bounds or target WCET.
 
 The [placement experiment](../../tools/stalls11.py) uses all 120 measured maxima and 73 boundary values as hypothetical extra pauses in the second frame of a two-frame hover test. Each starts at release, read, computation, before commit or during commit. Each duration is used with two fixtures, four clock models and five positions for [7,720 cases](portability/delays.csv). Only the magnitude comes from the observations. Neither a real event sequence nor the time spent in a particular operation can be inferred.
 
@@ -49,7 +49,7 @@ We compared x86-64 Release builds with Zig 0.13.0 on Windows and GCC 13.3 on Ubu
 | `loss2-35` · `loss2 --onset 35` | 8 | 27,455 | 12.49052 N |
 | `lag-55` · `loss2 --onset 38 --thrust-tau 0.25` | 17 | 27,212 | 14.40113 N |
 
-All [25 events](portability/selection.csv) occur with station 2 failed, `votes=7` and the model holding forward flight. Both trajectories end in `FORWARD`. When all three pairs agree, the [selector](../../runtime/src/mission11.c) sums distances and changes lane for a strictly lower score. Small numerical changes near a tie can change the source of the entire command vector. The default path and adverse cases remain available. No acceptance finding has been made for the discrepancy.
+All [25 events](portability/selection.csv) occur with station 2 failed, `votes=7` and the model holding forward flight. Both trajectories end in `FORWARD`. When all three pairs agree, the [selector](../../runtime/src/mission11.cpp) sums distances and changes lane for a strictly lower score. Small numerical changes near a tie can change the source of the entire command vector. The default path and adverse cases remain available. No acceptance finding has been made for the discrepancy.
 
 ## Optional bounded replay
 
@@ -66,7 +66,9 @@ Both programs must run in the same test environment. The example uses GCC and Cl
 ```sh
 for cc in gcc clang; do
   d="../replay-$cc"
-  cmake -S . -B "$d" -G Ninja -DCMAKE_C_COMPILER="$cc" -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_REPLAY_MATH=ON
+  cxx=g++
+  if [ "$cc" = clang ]; then cxx=clang++; fi
+  cmake -S . -B "$d" -G Ninja -DCMAKE_CXX_COMPILER="$cxx" -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_REPLAY_MATH=ON -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
   cmake --build "$d" --parallel 4
 done
 a=../replay-gcc

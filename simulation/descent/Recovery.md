@@ -8,10 +8,10 @@ These are three distinct events. The physical fault clears, a diagnosis latches 
 
 ## Reproduce the comparisons
 
-Run from the repository root with Python 3.10+, CMake 3.20+, Ninja and a C11 compiler. On Windows see the [build guide](../../docs/v012/Guide.md) for Zig and substitute `py -3` for `python3` if needed. Use fresh output locations outside the checkout. The private D307 protocol requires matching tools and engine.
+Run from the repository root with Python 3.10+, CMake 3.20+, Ninja and a C++20 compiler. On Windows see the [build guide](../../docs/v012/Guide.md) for Zig and substitute `py -3` for `python3` if needed. Use fresh output locations outside the checkout. The private D307 protocol requires matching tools and engine.
 
 ```sh
-cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B ../ot-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_NAV=15 -DOPENTRIPLEX_RATE_PID=OFF
 cmake --build ../ot-host --target triplex_node
 python3 -B simulation/descent/recovery.py --build ../ot-host --out ../recovery
 python3 -B simulation/descent/recovery.py --build ../ot-host --verify ../recovery --replay --view ../recovery.html
@@ -64,19 +64,19 @@ Each group shares a plant, input schedule, feedback disturbance and receiver rul
 
 ### Loss and derating at the plant
 
-`station-loss` drives selected targets to zero. `station-cap` selects a `stations` mask and an integer `thrust_n` from 1 to 6,999 N. Intervals include the start and exclude the end. Events affecting the same station cannot overlap. With a physical latch, the new ceiling applies to both the old and the new requests during their respective parts of the frame. Memory retains the original request for the next frame. The [plant](../distributed/worker.c) integrates a first-order lag and the [independent dynamics model](../reference/README.md) checks the same inputs.
+`station-loss` drives selected targets to zero. `station-cap` selects a `stations` mask and an integer `thrust_n` from 1 to 6,999 N. Intervals include the start and exclude the end. Events affecting the same station cannot overlap. With a physical latch, the new ceiling applies to both the old and the new requests during their respective parts of the frame. Memory retains the original request for the next frame. The [plant](../distributed/worker.cpp) integrates a first-order lag and the [independent dynamics model](../reference/README.md) checks the same inputs.
 
 ### Loss confirmation
 
-[Local detection](../distributed/descent.c) covers only the outer stations 0 and 3 at low speed and small tilt. The original rule uses consecutive publications, thrust feedback, vertical acceleration and change in roll rate. A lane cannot infer the full receiver output from its own requests.
+[Local detection](../distributed/descent.cpp) covers only the outer stations 0 and 3 at low speed and small tilt. The original rule uses consecutive publications, thrust feedback, vertical acceleration and change in roll rate. A lane cannot infer the full receiver output from its own requests.
 
 - `sustained` requires both final downward acceleration increments to exceed 0.015 m/s². It also propagates a lower bound from the opposite station’s initial reading minus 50.25 N. At each interval it uses the smaller of two consecutive requests and a response fraction of 0.019 or 0.222. The detector abstains if the final opposite reading plus 50.25 N falls below this bound.
-- `compensated` additionally checks whether all 21 pairs of seven readings admit a common decay ratio from 0.775 to 0.982 with a 50.25 N measurement half-width. C compares integer powers and uses fixed-count bisection. The [Python check](../distributed/descent_check.py) uses fractional powers. For the other five stations, the first interval uses the mean of adjacent published totals and the last two use the smaller total. The model assumes a mass of 2,400 kg and estimates the other stations’ response from the suspect station. Latency, unequal response and aerodynamic forces can invalidate that estimate.
+- `compensated` additionally checks whether all 21 pairs of seven readings admit a common decay ratio from 0.775 to 0.982 with a 50.25 N measurement half-width. C++ compares integer powers and uses fixed-count bisection. The [Python check](../distributed/descent_check.py) uses fractional powers. For the other five stations, the first interval uses the mean of adjacent published totals and the last two use the smaller total. The model assumes a mass of 2,400 kg and estimates the other stations’ response from the suspect station. Latency, unequal response and aerodynamic forces can invalidate that estimate.
 - Missing a publication clears uncommitted evidence. A latched diagnosis persists until a lane restart clears its history. A six-frame pulse can supply the same local evidence as a permanent loss at the first confirmation. Rejection of five-frame pulses offers no general duration guarantee.
 
 ### Rate availability
 
-The [backup estimator](../distributed/rate_backup.c) integrates each lane’s local vertical acceleration from an assumed stationary start. It requires 40 consecutive trusted samples. Both primary and Doppler rates must jump by more than 0.205 m/s in absolute value after subtraction of the inertial increment. The jumps must agree within 0.045 m/s. Single-interval, cumulative and 200 ms displacement residuals constrain the estimate. It can become ready at the third consecutive interval and lasts at most 1,600 intervals.
+The [backup estimator](../distributed/rate_backup.cpp) integrates each lane’s local vertical acceleration from an assumed stationary start. It requires 40 consecutive trusted samples. Both primary and Doppler rates must jump by more than 0.205 m/s in absolute value after subtraction of the inertial increment. The jumps must agree within 0.045 m/s. Single-interval, cumulative and 200 ms displacement residuals constrain the estimate. It can become ready at the third consecutive interval and lasts at most 1,600 intervals.
 
 The report counts use only on a published proposal with an active loss and unavailable height source. Only the initial descent reference and subsequent collective demand may use the backup. The navigation packet, warning and receiver eligibility retain their original meanings. An interrupted inertial history or a restart precludes re-anchoring in flight. Simultaneous rate recovery can leave a drifting tracker. See the [independent rate check](../distributed/rate_check.py), [virtual ARM loss experiment](../peripheral/Loss.md) and [virtual ARM rate experiment](../peripheral/Rate.md).
 
