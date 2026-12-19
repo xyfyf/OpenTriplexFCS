@@ -73,6 +73,7 @@ typedef struct {
  * Positive values for all axes require the projected support model. */
 typedef struct {
     double roll_nm, pitch_nm, yaw_nm;
+    unsigned coupled; /* 1 also reserves the eight simultaneous sign combinations */
 } OtMomentFloor;
 typedef struct {
     uint32_t frame;

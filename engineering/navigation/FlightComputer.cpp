@@ -225,7 +225,7 @@ bool FlightComputer::verified_return(const SensorFrame& frame,
 
     const auto& moments = out.feedback.lane[lane].moments;
     const bool limited = out.moment_hold || moments.negative_mask || moments.positive_mask ||
-                         (out.protection_flags & OT_VECTOR_LIMIT) ||
+                         moments.box.short_corners || (out.protection_flags & OT_VECTOR_LIMIT) ||
                          (out.thrust_vector.flags &&
                           out.wing.combined_support_fraction < out.thrust_vector.floor_fraction) ||
                          std::abs(out.residual_thrust_n) > 150. ||

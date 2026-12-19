@@ -15,7 +15,7 @@ struct MomentContext {
 
 [[nodiscard]] inline bool moment_short(const F11MomentReport& r) noexcept
 {
-    return (r.negative_mask | r.positive_mask) != 0u;
+    return (r.negative_mask | r.positive_mask | r.box.short_corners) != 0u;
 }
 
 [[nodiscard]] inline bool moment_blocked(const F11Action& action) noexcept

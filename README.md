@@ -48,7 +48,7 @@ ctest --test-dir "$b" -L controller --output-on-failure
 
 **Which command feeds the three PID loops after a vote?** The [one-frame example](engineering/control/client/feedback.cpp) prints three different roll residuals. Only the winning command goes to the output. Each lane keeps its own measurements and integral history. The [climb example](engineering/control/client/climb.cpp) shows how reducing a motor rating changes a wing-borne climb request.
 
-**How much yaw authority remains after supporting the aircraft?** In the [moment example](engineering/control/client/moments.cpp), yaw torque can decrease by 53.14 N·m or increase by 84.46 N·m. Raising the required margin on each side from 40 to 60 N·m holds the transfer.
+**How much yaw authority remains after supporting the aircraft?** In the [single-axis example](engineering/control/client/moments.cpp), yaw torque can decrease by 53.14 N·m or increase by 84.46 N·m. The [combined example](engineering/control/client/coupled.cpp) shows why a simultaneous roll, pitch and yaw correction can exceed travel even when every axis passes on its own.
 
 ## Optional aircraft simulation
 

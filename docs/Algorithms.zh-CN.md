@@ -82,6 +82,18 @@ horizontal_change = hypot(delta_along, delta_right)
 
 可从[退化矩阵和解析解](../engineering/control/test_axis_reserve.cpp)、[控制权交接](../engineering/control/test_moment_transfer.cpp)和[表决与报告复核](../engineering/control/test_moment_vote.cpp)开始阅读。
 
+## 三个轴能同时纠偏多少
+
+偏航靠两片尾舵的差动，俯仰靠它们的共同偏转。把两项各自最大的舵角相加，可能会撞上同一片舵面的行程上限。可从[共享尾舵算例](../engineering/control/test_combined_moments.cpp)看起。单轴余量全部达标，最不利的联合方向却只能达到要求的三分之二。
+
+[MomentRay.hpp](../engineering/control/MomentRay.hpp) 的 `moment_ray` 接收一组三轴力矩增量 `v`。在总推力不变、承载和行程都满足的条件下，它寻找最大的非负倍数 `t`，让同一套执行器产生 `t × v`。当 `t = 0` 时计算仍然可以有效完成。没有通过最优性或物理复核时，接口返回空值。
+
+[CombinedMoments.cpp](../engineering/control/CombinedMoments.cpp) 对三轴门槛的八种正负组合逐一求解。以滚转、俯仰和偏航为第 0、1、2 位，置位表示正向。例如角点 5 为正滚转、负俯仰、正偏航。每个角点保留一套完整可行分配。取八个倍数中的最小值 `s`，得到全部方向都能覆盖的长方体。原因是冻结几何后的约束为线性约束，任何顶点的凸组合仍然可行。`mix_moments` 可在这个范围内插值，返回同时实现三轴增量的整套替代分配，并复核原始物理量。范围以外的特定方向可以另用 `moment_ray` 求解。
+
+将 `plan.moment_floor.coupled` 设为 `1`，上述检查就进入受管控制链。若 `s < 1`，暂停交接并阻止角速度积分增长。若 `s ≥ 1`，每轴用于改变积分的额外预算为 `(s − 1) × 该轴门槛`。[IntegralBudget.cpp](../engineering/control/IntegralBudget.cpp) 先用转动惯量把退积分量换算为力矩，再用统一比例缩小各轴新增积分。退积分本身超出预算时，仍允许向零回退，`rate_budget.unwind_exceeded_mask` 标记超支轴，并停止其他增长。此时不能据此推断下一帧仍具备原来的余量。
+
+这组计算只处理本帧可选指令。未在执行器上施加测试扰动。积分预算也不预测下一帧传感器、比例项或微分项的变化。
+
 ## 按需复核已有对照
 
 只测试控制器请看[算法库指南](Flight-Control.zh-CN.md)。完整主机构建见 [CMake 指南](../runtime/CMAKE.md)。以下可选命令将结果写到源码树外的新目录。对照构建包括 `15-P`、`22-PID`、`24-P`、`24-PID`。不同布局的可执行文件与头文件不可混用。

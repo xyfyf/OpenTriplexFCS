@@ -106,6 +106,8 @@ if(OPENTRIPLEX_RATE_PID)
             engineering/control/ForceFeedback.hpp
             engineering/control/SurfaceReserve.hpp engineering/control/MomentReserve.hpp
             engineering/control/AxisReserve.hpp
+            engineering/control/MomentRay.hpp engineering/control/CombinedMoments.hpp
+            engineering/control/IntegralBudget.hpp
             engineering/control/SupportBalance.hpp
             engineering/control/EnergyProtection.hpp engineering/control/CorridorProtection.hpp
             engineering/control/VerticalPath.hpp
@@ -130,6 +132,7 @@ if(OPENTRIPLEX_RATE_PID)
                               propulsion_axes directional_authority tilt_reach vector_collective
                               vector_support vector_transfer vector_release
                               moment_reserve surface_reserve axis_reserve moment_transfer moment_vote
+                              moment_ray integral_budget combined_moments
                               support_balance balance_release
                               command_feedback force_window force_feedback
                               slip_damper power_envelope air_path_power climb_power)

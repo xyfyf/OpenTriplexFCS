@@ -25,6 +25,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/feedback_client"
 "$b/client/climb_client"
 "$b/client/moments_client"
+"$b/client/coupled_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -43,6 +44,7 @@ target_link_libraries(balance_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(feedback_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(climb_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(moments_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(coupled_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -91,7 +93,7 @@ flowchart TD
     A --> AB[Keep achieved moments while recovering support if possible]
     AB --> VS[Check each tilt path against allocated thrust]
     VS -->|retry with support protection| H
-    VS --> MA[Check each signed roll, pitch and yaw margin]
+    VS --> MA[Check separate axes and optional combined moment box]
     MA -->|retry without forward tilt or transfer growth| H
     MA --> D[Independent effort reconstruction]
     D --> R2[Confirm wing and rotor handover]
@@ -146,6 +148,8 @@ flowchart TD
 [climb.cpp](../engineering/control/client/climb.cpp) 固定姿态和空速，改变单台电机上限。观察 `maximum_ground_climb_mps`、`permitted_mps`。前者为负时，控制器会报告维持平飞的功率缺口。此模块最多取消正爬升请求，不能自行选择下降轨迹。
 
 **复核顺序。** 在尚未推进的控制器上用 `confirms_turn`、`confirms_vector`、`confirms_moments`、`confirms_slip`、`confirms_climb` 对照原始测量。在刚成功更新的控制器上调用 `confirms_feedback`，核对整套指令、投票与隔离掩码、三路残差和积分。上层 `FlightComputer` 自己保留两个状态副本。若用 C 接口，请区分本帧的 `f11_publication_ok` 与需要上帧状态的复核。库和调用端须一起重编。
+
+[coupled.cpp](../engineering/control/client/coupled.cpp) 把三个门槛设置为 1,800、650 和 50 N·m。每个轴单独都够用，联合余量 `moments.box.minimum_scale` 只有 0.63047。把三个门槛都减半，联合余量变为 1.26093，`rate_budget.growth_fraction` 恢复到 1。两组门槛用于说明算法。`coupled` 全零时保留原来的逐轴判断。
 
 ### 调用约定
 

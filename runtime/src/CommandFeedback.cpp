@@ -3,6 +3,7 @@
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "CommandFeedback.hpp"
 #include "MomentGuard.hpp"
+#include "RateFeedback.hpp"
 #include "VectorDirector.hpp"
 #include "ClimbReview.hpp"
 #include "PilotCycle.hpp"
@@ -41,16 +42,6 @@ std::optional<F11LaneFeedback> feedback_at(const F11Sense& sample, const F11Acti
     return r;
 }
 
-bool apply_rate_feedback(OtRate& rate, const F11LaneFeedback& r) noexcept
-{
-    double acceleration[3]{};
-    for (unsigned i = 0; i < 3; ++i)
-        acceleration[i] = r.residual[i + 1] / inertia[i];
-    // ot_rate_feedback always starts at prior_i and free_i. It replaces
-    // the provisional saturation decision without a second PID step.
-    return ot_rate_feedback_limited(&rate, acceleration, r.moments.negative_mask,
-                                    r.moments.positive_mask);
-}
 } // namespace
 
 bool permits_handover(const F11Sense& sample, const F11Action& local,
@@ -67,7 +58,8 @@ bool empty_feedback(const F11LaneFeedback& report) noexcept
             return false;
     return !report.limited && !report.blocked_rate_axes && same_force_report(report.force, {}) &&
            !report.climb.active && report.climb.tas_rate_mps2 == 0. &&
-           report.climb.ceiling_mps == 0. && same_moments(report.moments, {});
+           report.climb.ceiling_mps == 0. && same_moments(report.moments, {}) &&
+           same_rate_budget(report.rate_budget, {});
 }
 
 bool review_issued_feedback(const F11Sense& sample, const F11Actuators& command,
@@ -86,7 +78,10 @@ bool review_issued_feedback(const F11Sense& sample, const F11Actuators& command,
             limited |= 1u << j;
     }
     auto check = staged.rate;
-    if (limited != report.limited || !apply_rate_feedback(check, report) ||
+    F11RateBudget reapplied{};
+    if (limited != report.limited ||
+        !close_rate_integral(check, report.residual, report.moments, reapplied) ||
+        !same_rate_budget(reapplied, report.rate_budget) ||
         check.blocked != report.blocked_rate_axes)
         return false;
     for (unsigned j = 0; j < 3; ++j)
@@ -132,7 +127,7 @@ bool pilot::Cycle::track_issued()
             next[lane].healthy = 0u;
             continue;
         }
-        if (!apply_rate_feedback(control.rate, *r))
+        if (!close_rate_integral(control.rate, r->residual, r->moments, r->rate_budget))
             return false;
         // Before the crossing, a peer's incompatible effort only cancels
         // THIS lane's accumulation. It does not veto normal track keeping.

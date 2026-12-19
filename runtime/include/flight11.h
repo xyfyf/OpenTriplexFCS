@@ -47,13 +47,25 @@ enum F11MomentStatus {
     F11_MOMENT_OFF,
     F11_MOMENT_SOLVED,
     F11_MOMENT_LOW_SUPPORT,
-    F11_MOMENT_UNVERIFIED
+    F11_MOMENT_UNVERIFIED,
+    F11_MOMENT_BOX_UNVERIFIED
 };
+/* Corner index bits 0,1,2 choose positive roll, pitch and yaw. Each
+ * scale applies to all three signed floor values at that corner. */
+typedef struct {
+    unsigned active, short_corners;
+    double floor_nm[3], scale[8], minimum_scale;
+} F11MomentBox;
+typedef struct {
+    double growth_fraction;
+    unsigned limited_mask, unwind_exceeded_mask;
+} F11RateBudget;
 typedef struct {
     unsigned status;
     unsigned negative_mask, positive_mask; /* short axes, bits 0..2 = roll/pitch/yaw */
     double required_up_n, protected_up_n;
     double negative_nm[3], positive_nm[3]; /* nonnegative magnitudes */
+    F11MomentBox box;
 } F11MomentReport;
 
 /* Projected forces are conditional on frozen attitude and thrust.

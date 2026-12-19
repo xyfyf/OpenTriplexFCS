@@ -32,9 +32,9 @@ inline bool valid_projected_support(double fraction)
 inline bool valid_moment_floor(const OtMomentFloor& floor, double support)
 {
     if (floor.roll_nm == 0. && floor.pitch_nm == 0. && floor.yaw_nm == 0.)
-        return true;
-    return ok(support, .90, 1.) && ok(floor.roll_nm, .01, 1.e5) && ok(floor.pitch_nm, .01, 1.e5) &&
-           ok(floor.yaw_nm, .01, 1.e5);
+        return !floor.coupled;
+    return floor.coupled <= 1u && ok(support, .90, 1.) && ok(floor.roll_nm, .01, 1.e5) &&
+           ok(floor.pitch_nm, .01, 1.e5) && ok(floor.yaw_nm, .01, 1.e5);
 }
 inline double ramp(double x, double low, double high)
 {

@@ -74,6 +74,9 @@ set(flight_sources
     engineering/control/SurfacePolytope.cpp
     engineering/control/SurfaceReserve.cpp
     engineering/control/AxisReserve.cpp
+    engineering/control/CombinedMoments.cpp
+    engineering/control/IntegralBudget.cpp
+    runtime/src/RateFeedback.cpp
     runtime/src/Effectiveness.cpp
     runtime/src/MomentGuard.cpp
     runtime/src/MomentVote.cpp

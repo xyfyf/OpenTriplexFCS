@@ -10,6 +10,7 @@
 #include "VectorDirector.hpp"
 #include "BalanceDirector.hpp"
 #include "MomentGuard.hpp"
+#include "RateFeedback.hpp"
 #include "AirPathPower.hpp"
 #include "ClimbPower.hpp"
 #include "wing_internal.h"
@@ -902,11 +903,9 @@ static bool control(F11Law *state, const F11Sense *m, const F11Target *target, d
     }
 #if defined(OT_RATE_PID) && OT_RATE_PID
     if (!request) {
-        double shortfall[3];
-        for (unsigned i = 0; i < 3; ++i)
-            shortfall[i] = result.residual[i + 1] / inertia[i];
-        if (!ot_rate_feedback_limited(&next.rate, shortfall, result.moments.negative_mask,
-                                      result.moments.positive_mask))
+        F11RateBudget provisional{};
+        if (!opentriplex::close_rate_integral(next.rate, result.residual, result.moments,
+                                              provisional))
             return false;
     }
 #endif

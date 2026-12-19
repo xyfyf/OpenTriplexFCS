@@ -90,6 +90,7 @@ typedef struct {
     OtForceReport force;
     F11ClimbConstraint climb;
     F11MomentReport moments;
+    F11RateBudget rate_budget;
 } F11LaneFeedback;
 typedef struct {
     unsigned tracking_mask;

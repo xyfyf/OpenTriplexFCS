@@ -160,6 +160,63 @@ void disabled_and_invalid()
     assert(scalar.producer.start(aircraft, scalar.plan, scalar.previous, 0u, 0u) ==
            StartStatus::InvalidRoute);
 }
+
+void simultaneous()
+{
+    const auto load = [](Sample& x, double factor) {
+        x.plan.moment_floor = {900. * factor, 325. * factor, 25. * factor, 1u};
+        for (auto& lane : x.frame.lanes)
+            lane.navigation.angular_rate_rad_s = {.0004, .0003, .0002};
+        x.accept();
+    };
+
+    Sample clear, held, partial;
+    load(clear, 1.);
+    const auto& full = clear.out.feedback.lane[0];
+    const double scale = full.moments.box.minimum_scale;
+    assert(scale > 1.25 && scale < 1.27 && !clear.out.moment_hold);
+    assert(!full.moments.box.short_corners && !full.rate_budget.limited_mask);
+    assert(full.rate_budget.growth_fraction == 1. && !full.blocked_rate_axes);
+
+    load(held, 2.);
+    for (const auto& lane : held.out.feedback.lane) {
+        const auto& m = lane.moments;
+        assert(m.status == F11_MOMENT_SOLVED && m.box.active);
+        assert(!m.negative_mask && !m.positive_mask && !lane.limited);
+        assert(std::abs(2. * m.box.minimum_scale - scale) < 1.e-10);
+        assert(m.box.short_corners == 255u && held.out.moment_hold);
+        assert(lane.rate_budget.growth_fraction == 0. && lane.rate_budget.limited_mask == 7u);
+        assert(!lane.rate_budget.unwind_exceeded_mask && lane.blocked_rate_axes == 7u);
+    }
+    held.reject([](auto& y) { y.feedback.lane[1].moments.box.scale[6] += .001; });
+    held.reject([](auto& y) { y.feedback.lane[2].moments.box.floor_nm[2] -= .01; });
+    held.reject([](auto& y) { y.feedback.lane[0].moments.box.short_corners = 0u; });
+    held.reject([](auto& y) { y.feedback.lane[1].moments.box.minimum_scale = 1.; });
+
+    // Leave a little headroom, but less than the free integrator step.
+    // All three additions must use the same fraction, without a hold.
+    load(partial, scale / 1.00001);
+    const auto& row = partial.out.feedback.lane[0];
+    const auto& r = row.rate_budget;
+    assert(!partial.out.moment_hold && !row.moments.box.short_corners);
+    assert(r.growth_fraction > 0. && r.growth_fraction < .5);
+    assert(r.limited_mask == 7u && row.blocked_rate_axes == 7u);
+    auto changed = partial.out;
+    changed.feedback.lane[2].rate_budget.growth_fraction = 1.;
+    assert(!partial.producer.confirms_feedback(partial.frame, changed));
+    changed = partial.out;
+    changed.feedback.lane[1].rate_budget.unwind_exceeded_mask = 1u;
+    assert(!partial.producer.confirms_feedback(partial.frame, changed));
+}
+
+void invalid_joint_settings()
+{
+    for (const auto floor : {OtMomentFloor{0., 0., 0., 1u}, OtMomentFloor{40., 50., 60., 2u}}) {
+        Sample x;
+        x.plan.moment_floor = floor;
+        assert(x.producer.start(aircraft, x.plan, x.previous, 0u, 0u) == StartStatus::InvalidRoute);
+    }
+}
 } // namespace
 
 int main()
@@ -169,4 +226,6 @@ int main()
     final_pair();
     actual_motion_box();
     disabled_and_invalid();
+    simultaneous();
+    invalid_joint_settings();
 }

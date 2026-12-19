@@ -25,6 +25,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/feedback_client"
 "$b/client/climb_client"
 "$b/client/moments_client"
+"$b/client/coupled_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -43,6 +44,7 @@ target_link_libraries(balance_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(feedback_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(climb_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(moments_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(coupled_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -91,7 +93,7 @@ flowchart TD
     A --> AB[Keep achieved moments while recovering support if possible]
     AB --> VS[Check each tilt path against allocated thrust]
     VS -->|retry with support protection| H
-    VS --> MA[Check each signed roll, pitch and yaw margin]
+    VS --> MA[Check separate axes and optional combined moment box]
     MA -->|retry without forward tilt or transfer growth| H
     MA --> D[Independent effort reconstruction]
     D --> R2[Confirm wing and rotor handover]
@@ -146,6 +148,8 @@ For managed turns, distinguish `turn.goal_mps` from `turn.speed_mps`. A feasible
 [climb.cpp](../engineering/control/client/climb.cpp) varies the per-motor ceiling at fixed attitude and airspeed. Compare `maximum_ground_climb_mps` and `permitted_mps`. A negative maximum indicates inadequate power for level flight. This component can withdraw positive climb. It cannot select a descent path.
 
 **Review order.** Use `confirms_turn`, `confirms_vector`, `confirms_moments`, `confirms_slip` and `confirms_climb` on a controller that still has its previous state. Call `confirms_feedback` on the controller just updated successfully to check the complete command, vote and isolation masks, residuals and integrals. The higher-level `FlightComputer` keeps both banks. The C function `f11_publication_ok` can check one proposal. Reviewing history requires the previous state as well. Rebuild all consumers with the library.
+
+[coupled.cpp](../engineering/control/client/coupled.cpp) sets the three floors to 1,800, 650 and 50 N·m. Each axis passes on its own, but `moments.box.minimum_scale` is only 0.63047. Halving all three floors brings the scale to 1.26093 and restores `rate_budget.growth_fraction` to 1. These settings illustrate the calculation. Zero `coupled` retains separate axis checks.
 
 ### Calling convention
 

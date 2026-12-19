@@ -234,6 +234,35 @@ void climb_and_support()
     assert(m.negative_mask == 7u && m.positive_mask == 7u);
     assert(!shortfall.state.wing.stable && shortfall.state.wing.poor == 1u);
     low.corrupt(shortfall.action, [](auto& y) { y.moments.status = F11_MOMENT_SOLVED; });
+    low.flight.moment_floor.coupled = 1u;
+    const auto no_box = low.run();
+    assert(no_box.action.moments.status == F11_MOMENT_LOW_SUPPORT);
+    assert(no_box.action.moments.box.active && no_box.action.moments.box.short_corners == 255u);
+    assert(no_box.action.moments.box.minimum_scale == 0.);
+}
+
+void joint_acquisition()
+{
+    Frame x;
+    const auto nominal = x.run();
+    const auto& m = nominal.action.moments;
+    const auto floor = [&](unsigned i) {
+        return .93 * std::min(m.negative_nm[i], m.positive_nm[i]);
+    };
+    x.flight.moment_floor = {floor(0), floor(1), floor(2)};
+    const auto separate = x.run();
+    assert(separate.action.wing.mode == OT_WING && !separate.action.moment_hold);
+
+    x.flight.moment_floor.coupled = 1u;
+    const auto protected_step = x.run();
+    const auto& report = protected_step.action.moments;
+    assert(report.status == F11_MOMENT_SOLVED && report.box.active);
+    assert(!report.negative_mask && !report.positive_mask && report.box.short_corners);
+    assert(protected_step.action.moment_hold && protected_step.state.wing.mode == OT_TRANSFER);
+    assert(protected_step.state.wing.stable == 0u && protected_step.state.wing.poor == 1u);
+    assert(protected_step.action.tilt_ref <= x.flight.previous.tilt[0]);
+    x.corrupt(protected_step.action, [](auto& y) { y.moments.box.scale[3] += 1.; });
+    x.corrupt(protected_step.action, [](auto& y) { y.moments.box.short_corners = 0u; });
 }
 
 void invalid_configuration()
@@ -271,5 +300,6 @@ int main()
     acquisition(yaw);
     return_and_release();
     climb_and_support();
+    joint_acquisition();
     invalid_configuration();
 }

@@ -124,7 +124,7 @@ void steering_margin_from_measurements()
     assert(computer.align(initial));
     auto route = plan();
     route.min_projected_support = .95;
-    route.moment_floor = {100., 100., 80.};
+    route.moment_floor = {100., 100., 80., 1u};
     assert(computer.start(aircraft, route, hover(), 0, step) == StartStatus::Ready);
     FlightOutput output{};
     assert(computer.update(frame(0, step), output).accepted());
@@ -133,6 +133,7 @@ void steering_margin_from_measurements()
         const auto& r = lane.moments;
         assert(!lane.limited && r.status == F11_MOMENT_SOLVED);
         assert(r.negative_mask == 4u && r.positive_mask == 4u);
+        assert(r.box.active && r.box.short_corners && r.box.minimum_scale < 1.);
         assert(r.protected_up_n > r.required_up_n && r.negative_nm[2] > 60.);
     }
     // Losing a sensor cannot turn a missing margin into takeover evidence.

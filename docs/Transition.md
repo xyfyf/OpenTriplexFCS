@@ -90,6 +90,8 @@ The [example](../engineering/control/client/moments.cpp) sets `plan.min_projecte
 
 In `feedback.lane[i].moments`, bits 0, 1 and 2 of `negative_mask` and `positive_mask` mark insufficient roll, pitch and yaw margin. If support is low or the optimum cannot be verified, both masks are 7. Check `status` to distinguish those cases from zero physical authority. See [moment optimization and integral feedback](Algorithms.md).
 
+With `plan.moment_floor.coupled = 1`, check the [eight joint demands](../engineering/control/client/coupled.cpp) as well. `moments.box.short_corners` identifies the combinations that fall short and `minimum_scale` is the common factor available to all of them. A joint shortfall can occur with both individual masks clear. `F11_MOMENT_BOX_UNVERIFIED` means that single-axis calculations succeeded but the joint solution failed verification. It grants no combined margin.
+
 ## Wing-borne climb limits
 
 In [climb.cpp](../engineering/control/client/climb.cpp) a 2,400 kg aircraft at 60 m/s TAS reserves 7.2 kW for a planned speed increase of 0.05 m/s². The fixed input uses a previous command of 740 N per motor.

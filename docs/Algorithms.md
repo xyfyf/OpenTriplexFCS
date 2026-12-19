@@ -82,6 +82,18 @@ The [fixed-input example](../engineering/control/client/moments.cpp) has a yaw r
 
 See [degeneracy and analytic solutions](../engineering/control/test_axis_reserve.cpp), [transfer boundaries](../engineering/control/test_moment_transfer.cpp) and [voting and publication review](../engineering/control/test_moment_vote.cpp).
 
+## What can the three axes do together?
+
+Pitch uses the sum of the two tail deflections. Yaw uses their difference. Adding the two maximum requests can run one surface into a stop. In the [shared-tail example](../engineering/control/test_combined_moments.cpp) each axis has enough margin in isolation, yet the most constrained combined direction can deliver only two thirds of the request.
+
+The [moment_ray function](../engineering/control/MomentRay.hpp) takes a signed moment increment `v`. It maximizes a nonnegative scale `t` for which a single allocation produces `t × v` while preserving collective, support and travel. A verified zero scale is a valid result. A failed optimality or physical check returns an empty optional.
+
+[CombinedMoments.cpp](../engineering/control/CombinedMoments.cpp) solves all eight sign combinations of the three floors. Bits 0, 1 and 2 select positive roll, pitch and yaw. For example, corner 5 means positive roll, negative pitch and positive yaw. Each corner has its own feasible allocation. The smallest scale `s` defines a box covered in all directions. At frozen geometry these constraints are linear, so every convex combination of the vertices stays feasible. Use `mix_moments` to interpolate one full alternative inside this box and check it against the physical rows. A request outside the box can be checked separately with `moment_ray`.
+
+Set `plan.moment_floor.coupled` to `1` to enable the managed check. If `s < 1`, pause the transfer and prevent rate integral growth. If `s ≥ 1`, the extra budget per axis is `(s − 1) × axis floor`. [IntegralBudget.cpp](../engineering/control/IntegralBudget.cpp) first charges inertia times the change toward zero, then applies one common scale to the growing portions of the three integrals. If unwinding alone exceeds the budget, it still proceeds. The report sets `rate_budget.unwind_exceeded_mask` and stops further growth. The original margin can no longer be assumed for the next step.
+
+These calculations concern alternatives at the current sample. No test disturbance is sent to an actuator. The integral budget cannot predict changes in sensors or in proportional and derivative terms at the next frame.
+
 ## Reproduce only the comparison you need
 
 For controller-only tests use the [library guide](Flight-Control.md). For the complete host build use the [CMake guide](../runtime/CMAKE.md). The optional commands below write to new directories outside the source tree. The comparison builds `15-P`, `22-PID`, `24-P` and `24-PID`. Never mix an executable from one layout with the headers of another.

@@ -217,8 +217,9 @@ bool FlightExecutive::valid_proposal() const noexcept
         if (out.selected_lane >= lane_count)
             return false;
         const auto& moments = out.feedback.lane[out.selected_lane].moments;
-        const bool allocated = !out.moment_hold && !moments.negative_mask &&
-                               !moments.positive_mask && std::abs(out.residual_thrust_n) <= 150. &&
+        const bool allocated = !out.moment_hold && !moments.box.short_corners &&
+                               !moments.negative_mask && !moments.positive_mask &&
+                               std::abs(out.residual_thrust_n) <= 150. &&
                                std::abs(residual.forward) <= 150. &&
                                std::abs(residual.right) <= 150. && std::abs(residual.down) <= 50.;
         if ((out.launch.stable_samples &&

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// 总推力固定。每次只改变一个力矩，其余两个力矩保持已经实现的值。
+// 总推力固定。单轴余量与三轴同步力矩增量共用同一组效应器约束。
 #include "AxisReserve.hpp"
 #include "BoundedPolytope.hpp"
+#include "MomentRay.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -105,18 +106,41 @@ struct Slice {
     Solver::Region region{};
     Solver::Direction objective{};
     std::array<unsigned, 2> dependent{variables, variables};
+    unsigned lead{};
+    MomentVector request{};
 };
 
-// Substitute the two held moment rows before solving inequalities.
+// Follow one line in moment space. The largest request component k is
+// the objective. For each other axis i, enforce v[k] dM[i] - v[i] dM[k]
+// = 0. Form the cross product before multiplying by stroke, avoiding a
+// division by a small secondary component. A zero request holds that axis.
+Solver::Direction proportional_row(Input x, const Travel& t, unsigned lead, unsigned other,
+                                   const MomentVector& v) noexcept
+{
+    if (v[other] == 0.)
+        return t.moment[other];
+    const auto coefficient = [&](unsigned j) {
+        return v[lead] * x.p.b[other + 1u][j] - v[other] * x.p.b[lead + 1u][j];
+    };
+    Solver::Direction row{};
+    const double common = coefficient(t.anchor);
+    for (unsigned k = 0; k < variables; ++k) {
+        const unsigned j = t.index[k];
+        row[k] = (coefficient(j) - (j < F11_STATIONS ? common : 0.)) * t.stroke[k];
+    }
+    return row;
+}
+
+// Substitute the two proportionality rows before solving inequalities.
 // For example, d2 = -epsilon*d1 with d2 >= 0 forbids d1 > 0 even if
 // epsilon is smaller than the simplex pivot threshold. After elimination
 // the surviving band is scaled by its own largest coefficient.
-Slice hold_other_moments(const Travel& t, unsigned axis) noexcept
+Slice along_line(Input x, const Travel& t, unsigned lead, const MomentVector& request) noexcept
 {
-    Slice s{.region = t.region, .objective = t.moment[axis]};
+    Slice s{.region = t.region, .objective = t.moment[lead], .lead = lead, .request = request};
     auto& bands = s.region.constraint;
     for (unsigned i = 0; i < 2u; ++i)
-        bands[hold_band + i].a = t.moment[(axis + i + 1u) % 3u];
+        bands[hold_band + i].a = proportional_row(x, t, lead, (lead + i + 1u) % 3u, request);
     for (unsigned i = 0; i < 2u; ++i) {
         auto& equation = bands[hold_band + i];
         unsigned pivot = 0;
@@ -174,9 +198,11 @@ bool reconstruct(Input x, const Travel& t, const Solver::Direction& shift,
 }
 
 // Check the original four physical rows again after rounding to the box.
-// Only the selected row may change, and only in the requested sense.
-bool certify(Input x, unsigned row, double sign, AxisEndpoint& point) noexcept
+// Check proportionality and the upper-bound gap in N m, even when the
+// requested moment magnitudes differ by many orders of magnitude.
+bool certify(Input x, const Slice& slice, double sign, AxisEndpoint& point) noexcept
 {
+    MomentVector change{}, rebuilt{};
     for (unsigned i = 0; i < 4u; ++i) {
         double delta = 0., before = 0., after = 0.;
         for (unsigned j = 0; j < F11_EFFECTORS; ++j) {
@@ -188,11 +214,20 @@ bool certify(Input x, unsigned row, double sign, AxisEndpoint& point) noexcept
         const double tolerance = i ? moment_tolerance : force_tolerance;
         if (!(std::abs((after - before) - delta) <= tolerance))
             return false;
-        if (i == row)
-            point.available_nm = sign * delta;
-        else if (!(std::abs(delta) <= tolerance && std::abs(after - before) <= tolerance))
+        if (i) {
+            change[i - 1u] = delta;
+            rebuilt[i - 1u] = after - before;
+        } else if (!(std::abs(delta) <= tolerance && std::abs(after - before) <= tolerance))
             return false;
     }
+    const double scale = change[slice.lead] / slice.request[slice.lead];
+    for (unsigned i = 0; i < 3u; ++i) {
+        const double expected = scale * slice.request[i];
+        if (!(std::abs(change[i] - expected) <= moment_tolerance &&
+              std::abs(rebuilt[i] - expected) <= moment_tolerance))
+            return false;
+    }
+    point.available_nm = sign * change[slice.lead];
     if (!(point.available_nm >= -moment_tolerance &&
           point.available_nm <= point.upper_nm + moment_tolerance &&
           point.upper_nm - point.available_nm <= gap_tolerance))
@@ -205,8 +240,7 @@ bool certify(Input x, unsigned row, double sign, AxisEndpoint& point) noexcept
     return true;
 }
 
-bool endpoint(Input x, const Travel& t, Slice& slice, unsigned axis, double sign,
-              AxisEndpoint& point) noexcept
+bool endpoint(Input x, const Travel& t, Slice& slice, double sign, AxisEndpoint& point) noexcept
 {
     const auto& arm = slice.objective;
     double scale = 0.;
@@ -234,7 +268,7 @@ bool endpoint(Input x, const Travel& t, Slice& slice, unsigned axis, double sign
         return false;
     point.upper_nm = scale * solution->upper_gain;
     point.pivots = solution->pivots;
-    return certify(x, axis + 1u, sign, point);
+    return certify(x, slice, sign, point);
 }
 } // namespace
 
@@ -247,11 +281,45 @@ std::optional<AxisReserve> axis_reserve(const F11Problem& problem, const Effecto
     const auto t = reduce(x);
     AxisReserve result{};
     for (unsigned axis = 0; axis < 3u; ++axis) {
-        auto slice = hold_other_moments(t, axis);
-        if (!endpoint(x, t, slice, axis, -1., result.negative[axis]) ||
-            !endpoint(x, t, slice, axis, 1., result.positive[axis]))
+        MomentVector unit{};
+        unit[axis] = 1.;
+        auto slice = along_line(x, t, axis, unit);
+        if (!endpoint(x, t, slice, -1., result.negative[axis]) ||
+            !endpoint(x, t, slice, 1., result.positive[axis]))
             return std::nullopt;
     }
     return result;
+}
+
+std::optional<MomentRay> moment_ray(const F11Problem& problem, const EffectorValues& allocated,
+                                    const StationValues& up, double minimum_up_n,
+                                    const MomentVector& requested_nm) noexcept
+{
+    const Input x{problem, allocated, up, minimum_up_n};
+    if (!valid(x))
+        return std::nullopt;
+    unsigned lead = 0;
+    for (unsigned i = 0; i < 3u; ++i) {
+        if (!(std::abs(requested_nm[i]) <= 100000.))
+            return std::nullopt;
+        if (std::abs(requested_nm[i]) > std::abs(requested_nm[lead]))
+            lead = i;
+    }
+    const double magnitude = std::abs(requested_nm[lead]);
+    if (magnitude < .01)
+        return std::nullopt;
+    const auto t = reduce(x);
+    // An unavailable component rules out every positive multiplier,
+    // even when a requested minor component is too small for its cross
+    // product with an actuator coefficient to survive rounding.
+    for (unsigned i = 0; i < 3u; ++i)
+        if (requested_nm[i] != 0. && t.moment[i] == Solver::Direction{})
+            return MomentRay{.command = allocated};
+    auto slice = along_line(x, t, lead, requested_nm);
+    AxisEndpoint result{};
+    if (!endpoint(x, t, slice, std::copysign(1., requested_nm[lead]), result))
+        return std::nullopt;
+    return MomentRay{result.command, result.available_nm / magnitude, result.upper_nm / magnitude,
+                     result.pivots};
 }
 } // namespace opentriplex

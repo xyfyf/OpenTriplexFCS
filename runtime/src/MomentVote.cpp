@@ -9,7 +9,8 @@ namespace
 bool matching_floors(const MomentContext& a, const MomentContext& b)
 {
     return a.floor.roll_nm == b.floor.roll_nm && a.floor.pitch_nm == b.floor.pitch_nm &&
-           a.floor.yaw_nm == b.floor.yaw_nm && a.support_fraction == b.support_fraction;
+           a.floor.yaw_nm == b.floor.yaw_nm && a.floor.coupled == b.floor.coupled &&
+           a.support_fraction == b.support_fraction;
 }
 
 bool needs_clearance(const Candidate& c)

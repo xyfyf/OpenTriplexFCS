@@ -90,6 +90,8 @@ plan.waypoints[1] = {.north_m = 4500., .height_m = 12.};
 
 读 `feedback.lane[i].moments` 时，`negative_mask` 和 `positive_mask` 的第 0、1、2 位分别指滚转、俯仰、偏航余量不足。低于支撑下限或无法验证最优解时，两组掩码均为 7。请用 `status` 区分这两种情况和真实的零余量。详见[力矩求解和积分反馈](Algorithms.zh-CN.md)。
 
+若 `plan.moment_floor.coupled = 1`，还要检查 [八种三轴组合](../engineering/control/client/coupled.cpp)。`moments.box.short_corners` 指出哪些组合不够，`minimum_scale` 是全部组合都能维持的共同倍数。即使两个单轴掩码均为零，联合余量仍可能不足。`F11_MOMENT_BOX_UNVERIFIED` 表示单轴计算成功、联合解未通过验证。该状态下不授予联合控制余量。
+
 ## 固定翼怎样限制爬升
 
 在 [climb.cpp](../engineering/control/client/climb.cpp) 里，质量 2,400 kg，真空速 60 m/s，计划空速加速度 0.05 m/s²，需要先为加速保留 7.2 kW。以下数值来自固定观测，假定上一帧每台电机指令为 740 N。
