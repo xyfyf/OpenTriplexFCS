@@ -20,6 +20,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
+"$b/client/inertial_client"
 ```
 
 ```cmake
@@ -28,6 +29,7 @@ target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
+target_link_libraries(inertial_client PRIVATE OpenTriplex::Computer)
 ```
 
 The target exports the `OT_RATE_PID=1` layout and links the math library. Keep all translation units on the same ABI. Do not serialize struct padding or mix historical and current headers. For Windows builds add the [Zig flags](../runtime/CMAKE.md) to both configure commands.
@@ -38,7 +40,11 @@ The target exports the `OT_RATE_PID=1` layout and links the math library. Keep a
 flowchart TD
     Fix[Waypoints and turn radii] --> Plan[Plan geometry and limits]
     Plan --> C[Three route cursors]
-    I[Calibrated measurements] --> W[Six IMU epochs per lane]
+    I[Calibrated measurements] --> W[Six control epochs per lane]
+    I --> HR[Optional five IMU samples per epoch]
+    RPM[Shaft RPM] --> F[Tracking notches and low pass]
+    HR --> F
+    F --> W
     W --> N[Three independent ESKF states]
     N --> S[Three timestamped estimates]
     S --> G[Validity and sequence gates]
@@ -109,6 +115,24 @@ Read [the frame definition](../engineering/control/FlightInputs.hpp) and [the ad
 All comparisons use the same pair for speed, density, dynamic pressure, horizontal and vertical wind, and wing support. If A agrees with B and B with C but A differs from C, three live lanes have no unique pair. `AmbiguousPair` refuses the frame. An already isolated observer cannot remove a healthy pair. See [fixed comparisons](../engineering/control/test_air_data.cpp).
 
 The sensor path projects bias-corrected IMU specific force onto local up and compares it with the sum of the measured rotor and aerodynamic loads divided by weight. Specific force at level rest points up at one g. At zero sensor skew, a discrepancy over 0.55 g is rejected immediately. A discrepancy over 0.18 g requires four same-sign distinct readbacks. The thresholds increase by 5 g/s times the timestamp difference. For external estimates, `force_checked == false` means the check was unavailable. Wind estimated with the same pressure sensor can mask an airspeed bias. Shared attitude, installation or calibration errors can pass the checks. These residuals cannot identify the failed device.
+
+### Five IMU samples per control frame
+
+Run [`inertial_client`](../engineering/control/client/inertial.cpp) for a fixed input example. Keep the default single-sample mode or select `ImuSchedule::FiveAt1kHz` for each high-rate lane when aligning. The latter requires all five samples, exactly 1,000 µs apart from the last estimate. A missed block leaves a gap that requires a new alignment on that lane. Never backfill it with repeated values.
+
+| Input source | Calls per 5 ms |
+|---|---|
+| Calibrated body data | Give each [sampler](../engineering/navigation/InertialSampler.cpp) one sample per millisecond. The first four `push` calls return `S_WAIT`. Only `S_OK` on the fifth call permits `Measurements::set_block`. |
+| ICM-42688-P registers | Set `SensorConfiguration::high_rate` before initialization. Call [`capture_imu`](../engineering/navigation/SensorAcquisition.cpp) at 1, 2, 3 and 4 ms, requiring `S_OK` each time. A normal `poll` reads sample five and the other devices. Check `status.imu` separately from the return value. |
+| Shaft tachometers | Call `observe` or `observe_rpm` with a station index 0–5, measured RPM, sample time and reception time. Without fresh speed data the corresponding notch fades out. The low-pass sections remain active. |
+
+[NavigationLane](../engineering/navigation/NavigationLane.cpp) propagates the estimate and covariance five times. It applies available aiding observations once at the final epoch. Delayed corrections replay each saved sub-sample. `inertial_samples` counts the new samples and `replayed_inertial_samples` counts the earlier ones reprocessed for a correction. The [fixed tests](../engineering/navigation/test_inertial_sampler.cpp) compare these results with one-by-one updates.
+
+The [filter](../engineering/navigation/VibrationFilter.cpp) tracks up to two orders per shaft, merges nearby centers and applies fixed filtering. The four-pole default uses 1× and 2× shaft speed, Q = 6 and a 60 Hz cutoff. Order means a multiple of shaft rotation frequency. For example, 2,400 RPM gives 40 and 80 Hz. Actual blade counts and structural modes require independent identification.
+
+**Delay and rejection.** With all six shafts at 2,400 RPM and the tracking notches 20% engaged on the fifth sample, `response(5.)` freezes the current coefficients. The default 60 Hz four-pole filter gives about 7.07 ms of group delay near 5 Hz. The example selects `TwoPoleWithFoldNotches` with a 70 Hz two-pole low pass and fixed notches at 200 and 400 Hz. It gives about 3.72 ms. This option suppresses the two frequencies that fold to DC but provides less rejection near 100 Hz. Recalculate after RPM or notch depth changes. At a notch zero, `phase_defined` is false.
+
+The age gate checks acquisition timestamps. These calculations omit sensor, transport, navigation and actuator delays and cannot establish closed-loop stability or phase margin. Scheduling at 1 kHz, worst-case execution time and the filtered noise model remain unverified.
 
 ### From pressure to airspeed
 

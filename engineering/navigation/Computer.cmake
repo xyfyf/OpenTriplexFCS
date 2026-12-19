@@ -16,6 +16,7 @@ install(FILES
     engineering/navigation/ActuatorMonitor.hpp engineering/navigation/FlightExecutive.hpp
     engineering/navigation/ActuatorLink.hpp
     engineering/navigation/SensorAcquisition.hpp engineering/navigation/eskf.h
+    engineering/navigation/InertialSampler.hpp
     engineering/navigation/AirDataComputer.hpp
     engineering/navigation/LocalProjection.hpp
     engineering/sensors/include/nav15.h engineering/sensors/include/sensors.h
@@ -24,7 +25,7 @@ install(FILES
     DESTINATION include/opentriplex COMPONENT Flight)
 if(BUILD_TESTING)
     foreach(name IN ITEMS acquisition air_computer environment navigation_lane computer
-                          actuator_monitor actuator_link executive projection)
+                          actuator_monitor actuator_link executive projection inertial_sampler)
         add_executable(test_${name} engineering/navigation/test_${name}.cpp)
         target_link_libraries(test_${name} PRIVATE opentriplex_computer)
         add_test(NAME test_${name} COMMAND test_${name})

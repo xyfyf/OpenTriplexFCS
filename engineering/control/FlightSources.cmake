@@ -42,6 +42,8 @@ set(computer_sources
     engineering/sensors/drivers/ubx_nav.cpp
     engineering/sensors/frontend/calibration.cpp
     engineering/navigation/SensorAcquisition.cpp
+    engineering/navigation/InertialSampler.cpp
+    engineering/navigation/VibrationFilter.cpp
     engineering/navigation/AirDataComputer.cpp
     engineering/navigation/LocalProjection.cpp
     engineering/navigation/eskf.cpp

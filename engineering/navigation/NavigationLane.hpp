@@ -8,12 +8,15 @@
 namespace opentriplex
 {
 
+enum class ImuSchedule { OnePerFrame, FiveAt1kHz };
+
 // An explicit alignment is necessary. Coordinates, quaternion and velocity
 // describe this lane at the instant before the first IMU measurement.
 struct Alignment {
     NavOrigin reference{};
     Navigation initial{};
     NorthEastDown wind_mps{};
+    ImuSchedule imu_schedule{ImuSchedule::OnePerFrame};
 };
 
 // Aerodynamic support and measured actuator positions come from independent
@@ -49,6 +52,7 @@ struct NavigationReport {
     NavigationHealth health{NavigationHealth::Unaligned};
     unsigned inserted{}, late{}, duplicates{}, unaligned{}, rejected{};
     unsigned corrected_steps{};
+    unsigned inertial_samples{}, replayed_inertial_samples{};
     unsigned missing_aids{};
     std::array<unsigned, EKF_GROUPS> reason{};
     // Conservative age at release_us. Unavailable observations report UINT32_MAX.
@@ -58,7 +62,7 @@ struct NavigationReport {
 };
 
 // Bounded, chronological reprocessing for instruments with different
-// conversion delays. One base snapshot, the live solution and six samples.
+// conversion delays. One base snapshot, the live solution and six epochs.
 // No heap, wall clock, plant state, device handles or truth input.
 class NavigationLane final
 {
@@ -79,16 +83,20 @@ class NavigationLane final
   private:
     // The direct airspeed and observation ages must follow the same
     // chronology as the filter, including delayed corrections.
+    struct Epoch {
+        EkfInput last{};
+        std::optional<ImuSubsamples> earlier{};
+    };
     struct Checkpoint {
         EkfState filter{};
         std::optional<PitotReading> pitot{};
         std::optional<GroundClearance> clearance{};
         std::array<Microseconds, EKF_GROUPS> age_us{};
 
-        [[nodiscard]] bool advance(const EkfInput& sample) noexcept;
+        [[nodiscard]] bool advance(const Epoch& epoch) noexcept;
     };
 
-    using History = std::array<EkfInput, window_size>;
+    using History = std::array<Epoch, window_size>;
     [[nodiscard]] bool append(const Measurements& data, Microseconds release,
                               NavigationReport& report) noexcept;
     [[nodiscard]] bool air_data(const AirframeFeedback& feedback, Microseconds release,
@@ -96,6 +104,7 @@ class NavigationLane final
 
     Checkpoint base_{}, current_{};
     History history_{};
+    ImuSchedule imu_schedule_{ImuSchedule::OnePerFrame};
     unsigned used_{};
 };
 

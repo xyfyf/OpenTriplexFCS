@@ -4,6 +4,7 @@
 #pragma once
 #include "AirDataComputer.hpp"
 #include "EnvironmentSensors.hpp"
+#include "InertialSampler.hpp"
 #include <cstdint>
 #include <optional>
 
@@ -19,6 +20,15 @@ struct Measurements {
     std::optional<NavPvt> gnss{};
     std::optional<SlantRange> range{};
     std::optional<PitotReading> pitot{};
+    // In the 1 kHz mode imu is sample five. The four earlier samples
+    // belong to that same block and keep their original timestamps.
+    std::optional<ImuSubsamples> earlier_imu{};
+
+    void set_block(const InertialBlock& block) noexcept
+    {
+        earlier_imu = block.earlier;
+        imu = block.last;
+    }
 };
 
 struct SensorConfiguration {
@@ -28,6 +38,7 @@ struct SensorConfiguration {
     ProbeCalibration probe{};
     std::uint8_t sht3x_address{}; // 0 disables the optional device
     bool lidar_lite_v3{};
+    std::optional<VibrationSettings> high_rate{};
 };
 
 struct AcquisitionStatus {
@@ -40,6 +51,7 @@ struct AcquisitionStatus {
     Conversion<AmbientReading> environment{};
     Conversion<SlantRange> ranging{};
     std::uint8_t lidar_status{};
+    VibrationReport vibration{};
 };
 
 class SensorAcquisition final
@@ -50,6 +62,12 @@ class SensorAcquisition final
     [[nodiscard]] SResult initialize(const SensorBus& bus,
                                      const SensorConfiguration& config) noexcept;
     [[nodiscard]] SResult receive_gnss(std::uint8_t byte, std::uint32_t received_us) noexcept;
+    // Optional 1 kHz path. Call capture_imu at +1, +2, +3, +4 ms, then
+    // one regular poll at +5 ms. S_OK means this intermediate sample
+    // was captured. Poll reads the fifth sample and all other devices.
+    [[nodiscard]] SResult capture_imu(Microseconds now_us) noexcept;
+    [[nodiscard]] SResult observe_rpm(unsigned station, ShaftSpeed speed,
+                                      Microseconds received_us) noexcept;
     [[nodiscard]] bool poll(std::uint32_t now_us, double density_kg_m3, Measurements& output,
                             AcquisitionStatus& status) noexcept;
     // Use the latest static pressure at its original conversion epoch.
@@ -72,8 +90,13 @@ class SensorAcquisition final
                                AcquisitionStatus& status) noexcept;
     void sample_environment(std::uint32_t now_us, Measurements& fresh,
                             AcquisitionStatus& check) noexcept;
+    [[nodiscard]] SResult read_inertial(Microseconds now, ImuData& data) const noexcept;
+    [[nodiscard]] SResult collect_inertial(Microseconds now, Measurements *fresh) noexcept;
     SensorBus bus_{};
     SensorConfiguration config_{};
+    InertialSampler sampler_{};
+    Microseconds imu_clock_{};
+    bool imu_timed_{};
     Bmp barometer_{};
     std::optional<Pressure> static_pressure_{};
     std::optional<OutsideAirTemperature> temperature_{};

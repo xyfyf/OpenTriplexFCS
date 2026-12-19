@@ -20,6 +20,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
+"$b/client/inertial_client"
 ```
 
 ```cmake
@@ -28,6 +29,7 @@ target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
+target_link_libraries(inertial_client PRIVATE OpenTriplex::Computer)
 ```
 
 该目标导出 `OT_RATE_PID=1` 布局并链接数学库。所有编译单元必须使用同一 ABI。禁止直接序列化结构体填充字节或混用历史头文件。Windows 上两次配置均可加上 [Zig 构建选项](../runtime/CMAKE.md)。
@@ -38,7 +40,11 @@ target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
 flowchart TD
     Fix[Waypoints and turn radii] --> Plan[Plan geometry and limits]
     Plan --> C[Three route cursors]
-    I[Calibrated measurements] --> W[Six IMU epochs per lane]
+    I[Calibrated measurements] --> W[Six control epochs per lane]
+    I --> HR[Optional five IMU samples per epoch]
+    RPM[Shaft RPM] --> F[Tracking notches and low pass]
+    HR --> F
+    F --> W
     W --> N[Three independent ESKF states]
     N --> S[Three timestamped estimates]
     S --> G[Validity and sequence gates]
@@ -109,6 +115,24 @@ IMU 中断超过 10 ms 后，被隔离通道需独立重新对准。航线中断
 同一对通道必须同时满足空速、密度、动压、水平风、垂直风和机翼承载的容差。当三路都有表决资格时，若 A 与 B 相符、B 与 C 相符，但 A 与 C 不符，就找不到唯一一对，`AmbiguousPair` 会拒绝该帧。已被隔离的旁路不能否决健康两路。可对照[固定输入用例](../engineering/control/test_air_data.cpp)。
 
 传感器入口把扣除偏置的 IMU 比力投影到当地向上方向，与实测旋翼及气动承载之和除以重量的结果比较。水平静止时，向上比力为 1 g。时标同步时，差值超过 0.55 g 立即拒绝，超过 0.18 g 须有四份不同时间的同向越限读回。两项门限都按 5 g/s 乘时间差增加。使用外部估计时，`force_checked == false` 表示缺少这项检查。用同一压差传感器估风可能掩盖空速偏差。共同的姿态、安装或标定误差也可能通过检查。残差无法直接定位失效器件。
+
+### 一帧内采集五次惯性数据
+
+用 [`inertial_client`](../engineering/control/client/inertial.cpp) 读取固定输入示例。默认每帧提供一次读数。高频通道须在对准时选择 `ImuSchedule::FiveAt1kHz`，从上一估计时刻开始，依次提供五个相隔 1,000 微秒的读数。整组丢失后该通道需要重新对准，禁止重复使用同一读数补齐。
+
+| 输入来源 | 每 5 毫秒的调用 |
+|---|---|
+| 已标定的机体系数据 | 对每个[采样器](../engineering/navigation/InertialSampler.cpp)每毫秒调用一次 `push`。前四次返回 `S_WAIT`，第五次返回 `S_OK` 后才能调用 `Measurements::set_block`。 |
+| ICM-42688-P 寄存器 | 初始化前填写 `SensorConfiguration::high_rate`。在第 1、2、3、4 毫秒分别调用 [`capture_imu`](../engineering/navigation/SensorAcquisition.cpp)，每次须返回 `S_OK`。第 5 毫秒调用常规 `poll` 读取末次惯性样本及其他设备。还要单独检查 `status.imu`。 |
+| 轴转速传感器 | 将 0–5 号推进站的实测转速、采样与接收时刻交给 `observe` 或 `observe_rpm`。转速过期后相应陷波逐步退出，低通滤波仍保留。 |
+
+[导航通道](../engineering/navigation/NavigationLane.cpp)连续推进五次状态与协方差，在末次采样时融合一次可用的辅助观测。遇到迟到修正时，重放此前保存的子样本。`inertial_samples` 表示新增的惯性样本数，`replayed_inertial_samples` 表示因修正而重算的历史样本数。[固定输入检查](../engineering/navigation/test_inertial_sampler.cpp)将其与单次逐点更新的结果对照。
+
+[滤波器](../engineering/navigation/VibrationFilter.cpp)每根轴最多跟踪两个阶次，合并频率接近的陷波，再按配置做固定频率滤波。默认四阶低通，阶次为 1 和 2，品质因数为 6，低通截止频率为 60 Hz。阶次指轴转频的倍数，例如每分钟 2,400 转对应 40 和 80 Hz。实际叶片数和结构模态需要另行辨识。
+
+**时延和衰减如何取舍。** 在示例的六轴转速均为 2,400 RPM、第五次采样、跟踪陷波深度为 20% 的条件下，用 `response(5.)` 固定当前系数，默认 60 Hz 四阶低通在 5 Hz 附近的群延迟约为 7.07 毫秒。示例选择 `TwoPoleWithFoldNotches`，使用 70 Hz 二阶低通和 200、400 Hz 两个固定陷波，得到约 3.72 毫秒。后者降低了这两个频率折叠到直流的影响，但在 100 Hz 附近抑制较弱。转速或陷波深度变化后要重新计算。陷波零点处 `phase_defined` 为假。
+
+采样时标只能用于检查数据年龄。上述数值不包含传感器、通信、估计器和执行器时延，不能用于推断闭环稳定性或相位裕度。尚未验证 1 kHz 调度、最坏执行时间和滤波后的噪声模型。
 
 ### 从压差得到空速
 

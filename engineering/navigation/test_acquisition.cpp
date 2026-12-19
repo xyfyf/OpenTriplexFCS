@@ -94,6 +94,40 @@ struct RegisterFixture {
     }
 };
 
+void high_rate_registers()
+{
+    RegisterFixture f;
+    auto& driver = f.acquisition;
+    f.config.high_rate = VibrationSettings{};
+    f.config.high_rate->quality = 0.;
+    assert(driver.initialize(f.bus, f.config) == S_CONFIG && !f.devices.spi_count);
+    f.config.high_rate->quality = 5.;
+    assert(driver.initialize(f.bus, f.config) == S_OK);
+    assert(driver.observe_rpm(0, {.sampled_us = 0, .rpm = 1800.}, 0) == S_OK);
+    for (Microseconds time = 1000; time < step; time += 1000) {
+        f.latch();
+        assert(driver.capture_imu(time) == S_OK);
+        const auto transactions = f.devices.spi_count;
+        assert(driver.capture_imu(time) == S_STALE && f.devices.spi_count == transactions);
+        assert(!driver.poll(time, 1.225, f.data, f.status) && f.devices.spi_count == transactions);
+    }
+    f.latch();
+    assert(driver.poll(step, 1.225, f.data, f.status));
+    assert(f.status.imu == S_OK && f.data.imu && f.data.earlier_imu);
+    assert(f.data.imu->us == step && f.data.earlier_imu->front().us == 1000);
+    assert(f.data.earlier_imu->back().us == 4000 && f.status.vibration.collected == 5);
+    assert(f.status.vibration.current_stations == 1 && f.status.vibration.center_hz[0] == 30.);
+    // Missing a sub-sample does not downgrade the next output to one sample.
+    f.latch();
+    assert(driver.capture_imu(7000) == S_OVERRUN);
+    f.latch();
+    assert(driver.poll(2 * step, 1.225, f.data, f.status));
+    assert(f.status.imu == S_OVERRUN && !f.data.imu && !f.data.earlier_imu);
+    f.latch();
+    f.devices.imu[0x2d] = 0x10;
+    assert(driver.capture_imu(11000) == S_CONFIG && !driver.ready());
+}
+
 void acquisition_contract()
 {
     RegisterFixture f;
@@ -105,6 +139,7 @@ void acquisition_contract()
     assert(driver.initialize(f.bus, f.config) == S_ID && !driver.ready());
     f.devices.imu[0x75] = 0x47;
     assert(driver.initialize(f.bus, f.config) == S_OK && driver.ready());
+    assert(driver.capture_imu(1000) == S_CONFIG);
     assert(driver.initialize(f.bus, f.config) == S_CONFIG);
     const auto initialization_delay = f.devices.delay;
     f.latch();
@@ -323,6 +358,7 @@ void pending_gnss()
 
 int main()
 {
+    high_rate_registers();
     acquisition_contract();
     barometer_reset();
     magnetic_configuration();

@@ -60,12 +60,11 @@ bool valid_pitot(const PitotReading& data) noexcept
 // The input window is in acquisition order. Timestamp duplicates are
 // resolved per observation group. A slow auxiliary sensor cannot replace
 // an IMU sample or another instrument's reading.
-class ObservationWindow
+template <typename History> class ObservationWindow
 {
   public:
-    using History = std::array<EkfInput, NavigationLane::window_size>;
     ObservationWindow(History& history, unsigned size, NavigationReport& report) noexcept
-        : samples_(history), count_(size), report_(report), now_(history[size - 1].core.imu.us)
+        : samples_(history), count_(size), report_(report), now_(history[size - 1].last.core.imu.us)
     {
     }
 
@@ -141,7 +140,7 @@ class ObservationWindow
         unsigned index = 0;
         Microseconds best = unknown_age;
         for (unsigned i = 0; i < count_; ++i) {
-            const Microseconds stamp = samples_[i].core.imu.us;
+            const Microseconds stamp = samples_[i].last.core.imu.us;
             const Microseconds difference = std::min(time - stamp, stamp - time);
             if (difference < best) {
                 index = i;
@@ -154,7 +153,7 @@ class ObservationWindow
             report_.unaligned |= mask;
             return nullptr;
         }
-        if (present(samples_[index]) & mask) {
+        if (present(samples_[index].last) & mask) {
             report_.duplicates |= mask;
             return nullptr;
         }
@@ -164,7 +163,7 @@ class ObservationWindow
         report_.inserted |= mask;
         if (index + 1u != count_)
             correct_ = true;
-        return &samples_[index];
+        return &samples_[index].last;
     }
 
     History& samples_;
@@ -195,7 +194,9 @@ bool NavigationLane::align(const Alignment& alignment) noexcept
     const auto& initial = alignment.initial;
     const auto& q = initial.attitude;
     const double norm = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
-    if (!between(norm, .99999, 1.00001) ||
+    if ((alignment.imu_schedule != ImuSchedule::OnePerFrame &&
+         alignment.imu_schedule != ImuSchedule::FiveAt1kHz) ||
+        !between(norm, .99999, 1.00001) ||
         !bounded(initial.position_m, LocalProjection::position_limit_m) ||
         !bounded(initial.velocity_mps, 100.) || !bounded(alignment.wind_mps, 30.))
         return false;
@@ -220,14 +221,26 @@ bool NavigationLane::align(const Alignment& alignment) noexcept
     base_ = {.filter = seed};
     base_.age_us.fill(unknown_age);
     current_ = base_;
+    imu_schedule_ = alignment.imu_schedule;
     used_ = 0;
     history_ = {};
     return true;
 }
 
-bool NavigationLane::Checkpoint::advance(const EkfInput& sample) noexcept
+bool NavigationLane::Checkpoint::advance(const Epoch& epoch) noexcept
 {
+    const auto& sample = epoch.last;
     const auto elapsed = sample.core.imu.us - filter.now;
+    // 高频样本逐次推进姿态和协方差。慢速辅助观测只在末次更新融合。
+    // Never average rotations or apply the same aiding observation five times.
+    if (epoch.earlier) {
+        EkfInput substep{};
+        for (const auto& reading : *epoch.earlier) {
+            substep.core.imu = reading;
+            if (!ot_ekf_step(&filter, &substep))
+                return false;
+        }
+    }
     // The filter requires exact epoch equality. Keep the original UART
     // timestamp in history so alignment never makes a fix look younger.
     EkfInput aligned = sample;
@@ -284,7 +297,8 @@ bool NavigationLane::append(const Measurements& data, Microseconds release,
         --size;
     }
     staged[size] = {};
-    staged[size].core.imu = *data.imu;
+    staged[size].last.core.imu = *data.imu;
+    staged[size].earlier = data.earlier_imu;
     ++size;
     ObservationWindow observations(staged, size, report);
     observations.insert(data);
@@ -295,6 +309,11 @@ bool NavigationLane::append(const Measurements& data, Microseconds release,
         if (!solution.advance(staged[i]))
             return false;
         observations.record(i, solution.filter);
+        const unsigned steps = staged[i].earlier ? imu_samples_per_frame : 1u;
+        if (i + 1u == size)
+            report.inertial_samples = steps;
+        else
+            report.replayed_inertial_samples += steps;
     }
     if (delayed)
         report.corrected_steps = size - 1u;
@@ -357,7 +376,29 @@ NavigationReport NavigationLane::update(FrameNumber frame, Microseconds release,
         return result;
     }
     const auto& imu = *input.sensors.imu;
+    if (input.sensors.earlier_imu.has_value() != (imu_schedule_ == ImuSchedule::FiveAt1kHz)) {
+        result.health = NavigationHealth::InvalidEpoch;
+        return result;
+    }
     const auto elapsed = imu.us - current_.filter.now;
+    if (input.sensors.earlier_imu) {
+        Microseconds prior = current_.filter.now;
+        for (const auto& data : *input.sensors.earlier_imu) {
+            if (data.us - prior != InertialSampler::sample_period_us) {
+                result.health = NavigationHealth::InvalidEpoch;
+                return result;
+            }
+            if (!plausible(data)) {
+                result.health = NavigationHealth::InvalidImu;
+                return result;
+            }
+            prior = data.us;
+        }
+        if (imu.us - prior != InertialSampler::sample_period_us) {
+            result.health = NavigationHealth::InvalidEpoch;
+            return result;
+        }
+    }
     if (elapsed < 1000u || elapsed > 10000u ||
         release - imu.us > FlightController::max_navigation_age_us) {
         result.health = NavigationHealth::InvalidEpoch;
