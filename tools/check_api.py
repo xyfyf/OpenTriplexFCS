@@ -29,10 +29,10 @@ IMPLEMENTATION = ("engineering/flight", "engineering/sensors", *ALGORITHMS, "run
 # are linked separately, once for each host ABI, by the CMake tests.
 PROGRAMS = {"hardware/sil/main12.cpp", "hardware/partition/host12.cpp",
             "simulation/distributed/worker.cpp", "simulation/continuation/main12.cpp",
-            "engineering/control/client/main.cpp", "engineering/control/client/computer.cpp",
-            "engineering/control/client/executive.cpp", "engineering/control/client/link.cpp",
-            "engineering/control/client/inertial.cpp", "engineering/control/benchmark.cpp",
-            "engineering/navigation/benchmark.cpp"}
+            "engineering/control/benchmark.cpp", "engineering/navigation/benchmark.cpp"}
+# Consumers of the installed package each define their own main. New
+# clients are discovered by CMake and never become library objects.
+CLIENTS = ROOT / "engineering/control/client"
 MARKER = re.compile(r'^#\s*(?:line\s+)?\d+\s+"((?:\\.|[^"\\])*)"')
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|[A-Za-z_]\w*|[{}(),;*]')
 
@@ -106,7 +106,8 @@ def declarations(text: str) -> list[str]:
 def check(cxx: list[str], tmp: Path) -> None:
     headers = [h for h in files(PUBLIC, "*.h") if not h.name.endswith("_internal.h")]
     sources = [p for p in files(IMPLEMENTATION, "*.cpp")
-               if p.relative_to(ROOT).as_posix() not in PROGRAMS and not p.name.startswith("test_")]
+               if CLIENTS not in p.parents and p.relative_to(ROOT).as_posix() not in PROGRAMS
+               and not p.name.startswith("test_")]
     flags = ["-O0", "-DOT_NAV_DIM=24", "-DOT_RATE_PID=1", "-I", str(ROOT)]
     for folder in (*PUBLIC, "runtime/avionics", "runtime/src"):
         flags += ["-I", str(ROOT / folder)]
