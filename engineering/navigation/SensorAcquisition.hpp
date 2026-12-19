@@ -2,7 +2,7 @@
 // One acquisition context for one physical or virtual sensor suite.
 // No background threads. The caller serializes all events for this lane.
 #pragma once
-#include "sensors.h"
+#include "AirDataComputer.hpp"
 #include <cstdint>
 #include <optional>
 
@@ -12,11 +12,6 @@ namespace opentriplex
 struct SlantRange {
     std::uint32_t time_us{};
     double metres{};
-};
-
-struct PitotReading {
-    Pressure differential{};
-    double density_kg_m3{}; // measured or supplied at the pressure epoch
 };
 
 // Only newly acquired measurements belong in a batch. Empty optional
@@ -34,6 +29,7 @@ struct SensorConfiguration {
     ImuCal calibration{};
     std::uint8_t barometer_address{0x76};
     std::uint8_t magnetometer_address{0x1e};
+    ProbeCalibration probe{};
 };
 
 struct AcquisitionStatus {
@@ -42,6 +38,7 @@ struct AcquisitionStatus {
     SResult imu{S_WAIT}, barometer{S_WAIT}, magnetic{S_WAIT}, gnss{S_WAIT}, pitot{S_WAIT};
     SResult conversion_start{S_WAIT};
     unsigned missed_gnss{};
+    PitotSolution air{};
 };
 
 class SensorAcquisition final
@@ -54,13 +51,23 @@ class SensorAcquisition final
     [[nodiscard]] SResult receive_gnss(std::uint8_t byte, std::uint32_t received_us) noexcept;
     [[nodiscard]] bool poll(std::uint32_t now_us, double density_kg_m3, Measurements& output,
                             AcquisitionStatus& status) noexcept;
+    // Use the latest static pressure at its original conversion epoch.
+    // Absence or expiry of OAT or pressure never selects a default density.
+    [[nodiscard]] bool poll_with_temperature(std::uint32_t now_us,
+                                             const OutsideAirTemperature& ambient,
+                                             Measurements& output,
+                                             AcquisitionStatus& status) noexcept;
     [[nodiscard]] bool ready() const noexcept { return initialized_; }
     void reset() noexcept;
 
   private:
+    [[nodiscard]] bool acquire(std::uint32_t now_us, double supplied_density,
+                               const OutsideAirTemperature *ambient, Measurements& output,
+                               AcquisitionStatus& status) noexcept;
     SensorBus bus_{};
     SensorConfiguration config_{};
     Bmp barometer_{};
+    std::optional<Pressure> static_pressure_{};
     Ubx receiver_{};
     SResult gnss_status_{S_WAIT};
     unsigned missed_gnss_{};

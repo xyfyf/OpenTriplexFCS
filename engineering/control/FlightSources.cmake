@@ -16,6 +16,7 @@ set(flight_sources
     engineering/control/track.cpp
     engineering/control/attitude.cpp
     engineering/control/FlightController.cpp
+    engineering/control/AirDataMonitor.cpp
     engineering/control/PowerBudget.cpp
     engineering/control/CruiseReview.cpp
     engineering/control/plan.cpp
@@ -34,6 +35,7 @@ set(computer_sources
     engineering/sensors/drivers/ubx_nav.cpp
     engineering/sensors/frontend/calibration.cpp
     engineering/navigation/SensorAcquisition.cpp
+    engineering/navigation/AirDataComputer.cpp
     engineering/navigation/LocalProjection.cpp
     engineering/navigation/eskf.cpp
     engineering/navigation/NavigationLane.cpp

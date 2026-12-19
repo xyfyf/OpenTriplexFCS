@@ -210,6 +210,7 @@ StartStatus FlightController::start(const Aircraft& aircraft, const FlightPlan& 
         return StartStatus::InvalidRoute;
 
     aircraft_ = aircraft;
+    air_monitor_ = {};
     next_release_us_ = first_release_us;
     history_ = {};
     return StartStatus::Ready;
@@ -295,31 +296,57 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
         input.lane[i] = estimate(frame.lanes[i], aircraft_);
     }
 
-    // 3. The pilot advances each route and control loop on a tentative
+    // 3. Requiring the same pair throughout prevents a speed majority
+    // from being combined with an incompatible load or wind majority.
+    auto air = air_monitor_;
+    decision.air = air.inspect(frame, aircraft_, input.valid, pilot_.quarantine);
+    for (unsigned i = 0; i < lane_count; ++i) {
+        const unsigned bit = 1u << i;
+        if (!(input.valid & bit))
+            continue;
+        if (decision.air.lanes[i].reasons)
+            decision.lanes[i] = LaneHealth::InvalidAirData;
+        else if (!(decision.air.usable_lanes & bit) &&
+                 decision.air.status != AirStatus::InsufficientData)
+            decision.lanes[i] = LaneHealth::AirDataDisagreement;
+    }
+    if (!decision.air.accepted()) {
+        decision.status = decision.air.status == AirStatus::InsufficientData
+                              ? FrameStatus::InsufficientSensors
+                              : FrameStatus::AirDataDisagreement;
+        return decision;
+    }
+    input.valid = decision.air.usable_lanes;
+
+    // 4. The pilot advances each route and control loop on a tentative
     // image. A rejected vote cannot change the committed controller.
     F11PilotOutput result{};
     decision.status = translate(f11_pilot_step(&pilot_, &input, &result));
     if (!decision.accepted())
         return decision;
 
-    // 4. Commit input history with the selected publication. Only callers
+    // 5. Commit input history with the selected publication. Only callers
     // that received Accepted may forward this output to another component.
     for (unsigned i = 0; i < lane_count; ++i) {
         const unsigned bit = 1u << i;
+        // Retain the newest admitted epoch even for a dissenting lane.
+        // It cannot subsequently replace a held sample by an older one
+        // during the isolation and requalification window.
+        if (decision.air.timed_lanes & bit) {
+            const auto& sample = frame.lanes[i];
+            history_[i] = {true, sample.navigation.time_us, sample.air.time_us,
+                           sample.readback_time_us};
+        }
         if (!(input.valid & bit))
             continue;
         if (!(result.sensed & bit))
             decision.lanes[i] = LaneHealth::InvalidEstimate;
         else if (!(result.computed & bit))
             decision.lanes[i] = LaneHealth::ControlRejected;
-        else {
-            if (result.quarantine & bit)
-                decision.lanes[i] = LaneHealth::Isolated;
-            const auto& sample = frame.lanes[i];
-            history_[i] = {true, sample.navigation.time_us, sample.air.time_us,
-                           sample.readback_time_us};
-        }
+        else if (result.quarantine & bit)
+            decision.lanes[i] = LaneHealth::Isolated;
     }
+    air_monitor_ = air;
     output = publication(result);
     next_release_us_ += period_us;
     return decision;
@@ -329,6 +356,7 @@ void FlightController::reset() noexcept
 {
     pilot_ = {};
     aircraft_ = {};
+    air_monitor_ = {};
     history_ = {};
     next_release_us_ = 0;
 }

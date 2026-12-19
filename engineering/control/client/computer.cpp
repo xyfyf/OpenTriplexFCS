@@ -26,7 +26,10 @@ int main()
     const ComputerReport report = computer.update(frame, output);
     if (!report.accepted())
         return 3;
-    std::printf("ready=%u votes=%u mode=%s first_thrust_N=%.2f\n", report.ready_mask,
-                output.voting_mask, ot_wing_mode(output.mode), output.command.thrust_newtons[0]);
+    const auto& air = report.control.air;
+    const auto& selected = air.lanes[output.selected_lane];
+    std::printf("ready=%u air=%u votes=%u mode=%s first_thrust_N=%.2f force_error_g=%.4f\n",
+                report.ready_mask, air.usable_lanes, output.voting_mask, ot_wing_mode(output.mode),
+                output.command.thrust_newtons[0], selected.force_residual_g);
     return output.voting_mask == 7 ? 0 : 4;
 }

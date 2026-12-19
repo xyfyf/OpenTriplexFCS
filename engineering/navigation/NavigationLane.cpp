@@ -184,6 +184,8 @@ Navigation to_navigation(const EkfState& state, const ImuData& imu) noexcept
         .attitude = {state.q[0], state.q[1], state.q[2], state.q[3]},
         .angular_rate_rad_s = {imu.w[0] - state.bg[0], imu.w[1] - state.bg[1],
                                imu.w[2] - state.bg[2]},
+        .specific_force_mps2 =
+            BodyAxes{imu.a[0] - state.ba[0], imu.a[1] - state.ba[1], imu.a[2] - state.ba[2]},
     };
 }
 } // namespace

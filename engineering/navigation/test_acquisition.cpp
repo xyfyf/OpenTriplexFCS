@@ -157,7 +157,16 @@ void from_registers_to_commands()
             if (tick == 1)
                 assert(suite.gnss(5, now) == S_OK);
             auto& lane = frame.lanes[i];
-            assert(suite.acquisition.poll(now, 1.225, lane.sensors, suite.status));
+            assert(suite.acquisition.poll_with_temperature(now, {step, 15.}, lane.sensors,
+                                                           suite.status));
+            if (tick < 4) {
+                assert(suite.status.air.status == PitotStatus::WaitingForStatic);
+                assert(!lane.sensors.pitot);
+            } else {
+                assert(suite.status.air.status == PitotStatus::Corrected);
+                assert(lane.sensors.pitot && lane.sensors.pitot->differential.us == now);
+                assert(std::abs(lane.sensors.pitot->density_kg_m3 - 1.217) < .002);
+            }
             lane.feedback = {.qualified = true, .time_us = now, .measured = hover()};
             lane.feedback.external_wind_mps = NorthEastDown{};
         }

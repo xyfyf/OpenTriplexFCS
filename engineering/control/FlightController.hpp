@@ -2,107 +2,10 @@
 // Start here. One object owns three input histories, route cursors and
 // control states. Each lane's navigation estimate comes from the caller.
 #pragma once
-#include "pilot11.h"
-#include <array>
-#include <cstdint>
+#include "AirDataMonitor.hpp"
 
 namespace opentriplex
 {
-
-using Microseconds = std::uint32_t;
-using FrameNumber = std::uint32_t;
-constexpr unsigned lane_count = 3;
-
-struct NorthEastDown {
-    double north{}, east{}, down{};
-};
-
-struct BodyAxes {
-    double forward{}, right{}, down{};
-};
-
-struct Attitude {
-    double w{1.0}, x{}, y{}, z{}; // unit quaternion from body to local NED
-};
-
-struct Actuators {
-    std::array<double, F11_STATIONS> thrust_newtons{};
-    std::array<double, F11_STATIONS> tilt_radians{};
-    std::array<double, F11_SURFACES> surface_radians{};
-
-    // Shared numeric and travel limits for commands and measured feedback.
-    // Agreement, freshness and allowed movement require separate checks.
-    [[nodiscard]] bool within_limits() const noexcept;
-};
-
-struct Aircraft {
-    double mass_kg{};
-    BodyAxes center_of_gravity_m{};
-};
-
-struct Navigation {
-    Microseconds time_us{};
-    NorthEastDown position_m{};
-    NorthEastDown velocity_mps{};
-    Attitude attitude{};
-    BodyAxes angular_rate_rad_s{};
-};
-
-struct AirData {
-    Microseconds time_us{};
-    double axial_speed_mps{};
-    double density_kg_m3{};
-    double wing_support_fraction{}; // 1 means vertical aero load equals weight
-    NorthEastDown wind_mps{};
-};
-
-// A qualified sample is a caller assertion. Local range and freshness
-// checks still run. Shared biases are not detectable by timestamp checks.
-struct LaneSample {
-    bool qualified{};
-    FrameNumber frame{};
-    Navigation navigation{};
-    AirData air{};
-    Microseconds readback_time_us{};
-    Actuators measured{};
-};
-
-enum class LateralMode : unsigned {
-    Route = OT_LNAV,
-    Track = OT_TRACK_SELECT,
-    Heading = OT_HEADING_SELECT
-};
-enum class VerticalMode : unsigned {
-    Profile = OT_VNAV,
-    Altitude = OT_ALTITUDE_SELECT,
-    VerticalSpeed = OT_VERTICAL_SPEED
-};
-enum class SpeedMode : unsigned {
-    Plan = OT_PLAN_SPEED,
-    Ground = OT_GROUND_SPEED,
-    TrueAir = OT_TRUE_AIRSPEED
-};
-
-// Renew selections at least every 40 frames. A default selection resumes
-// the route. Vertical speed always includes an altitude to capture.
-struct SelectedModes {
-    FrameNumber issued_frame{};
-    LateralMode lateral{LateralMode::Route};
-    VerticalMode vertical{VerticalMode::Profile};
-    SpeedMode speed{SpeedMode::Plan};
-    double angle_rad{};
-    double height_m{};
-    double vertical_mps{};
-    double speed_mps{};
-};
-
-struct SensorFrame {
-    FrameNumber number{};
-    Microseconds release_us{};
-    std::array<LaneSample, lane_count> lanes{};
-    bool request_return{}; // latched on acceptance, not a landing command
-    SelectedModes selection{};
-};
 
 struct Waypoint {
     double north_m{}, east_m{}, height_m{}, turn_radius_m{};
@@ -140,6 +43,8 @@ enum class LaneHealth {
     ReversedAirData,
     StaleReadback,
     ReversedReadback,
+    InvalidAirData,
+    AirDataDisagreement,
     InvalidEstimate,
     ControlRejected,
     Isolated
@@ -151,6 +56,7 @@ enum class FrameStatus {
     OutsideReleaseWindow,
     InvalidInput,
     InsufficientSensors,
+    AirDataDisagreement,
     RouteRejected,
     ControlRejected,
     NoConsensus,
@@ -192,10 +98,11 @@ struct FlightOutput {
 
 struct Decision {
     FrameStatus status{FrameStatus::Inactive};
-    // A rejected frame reports input timing only. On acceptance, lane
-    // statuses also include estimate, control and isolation checks.
+    // A rejected frame still reports input and air-data checks. On
+    // acceptance the statuses also include control and isolation.
     std::array<LaneHealth, lane_count> lanes{LaneHealth::Unqualified, LaneHealth::Unqualified,
                                              LaneHealth::Unqualified};
+    AirReport air{};
     [[nodiscard]] bool accepted() const noexcept { return status == FrameStatus::Accepted; }
 };
 
@@ -239,6 +146,7 @@ class FlightController final
     [[nodiscard]] LaneHealth qualify(const SensorFrame& frame, unsigned lane) const noexcept;
 
     Aircraft aircraft_{};
+    AirDataMonitor air_monitor_{};
     F11Pilot pilot_{};
     Microseconds next_release_us_{};
     std::array<History, lane_count> history_{};

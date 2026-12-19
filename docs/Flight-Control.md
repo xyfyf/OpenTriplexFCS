@@ -40,7 +40,8 @@ flowchart TD
     W --> N[Three independent ESKF states]
     N --> S[Three timestamped estimates]
     S --> G[Validity and sequence gates]
-    G --> C
+    G --> D2[Air data and vertical force checks]
+    D2 --> C
     C --> B[Segment crossing agreement]
     B --> M[Supervised fixed-wing selections]
     M --> T[Course guidance and wind triangle]
@@ -79,13 +80,36 @@ flowchart TD
 |---|---|
 | 1 · [Acquire](../engineering/navigation/SensorAcquisition.cpp) | One context per suite. Synchronous SPI and I²C callbacks read ICM-42688-P, LIS3MDL, BMP280 and MS4525DO devices. Feed UBX NAV-PVT one byte at a time. A successful poll can contain missing measurements. Check each status. |
 | 2 · [Time alignment](../engineering/navigation/NavigationLane.cpp) | Align with a known position, velocity, attitude and local origin. Use `prime` for slower sensors before activation. Six IMU samples cover at most 25 ms of accepted delay. Pressure keeps its trigger epoch. GNSS local arrival can align to the nearest IMU within 2.5 ms. Other aids require an exact match. |
-| 3 · [Estimate](../engineering/navigation/eskf.cpp) | The default 24-error ESKF estimates horizontal wind. The 22-error build requires external wind. Provide density, wing support, actuator readback and vertical wind separately. Valid barometer, magnetic and GNSS updates expire after 100, 250 and 300 ms. |
+| 3 · [Estimate](../engineering/navigation/eskf.cpp) | The default 24-error ESKF estimates horizontal wind. The 22-error build requires external wind. Supply density or static air temperature, plus wing support, actuator readback and vertical wind. Valid barometer, magnetic and GNSS updates expire after 100, 250 and 300 ms. |
 | 4 · [Admit](../engineering/control/FlightController.cpp) | Release times stay within ±1 ms of the original 5 ms schedule. Navigation, air data and readback may be at most 5, 25 and 10 ms old. The next navigation timestamp must advance. Report masks use bits 0, 1 and 2. |
 | 5 · [Commit](../engineering/navigation/FlightComputer.cpp) | `accepted()` authorizes exactly one command. On rejection, both the control and navigation snapshots stay unchanged. Diagnostics describe the attempted update. Discard the previous output. Bus I/O cannot be undone. Loss of a frame deadline or quorum requires a separate supervisor. |
 
 After an IMU gap over 10 ms, an isolated lane needs independent realignment. After a route gap over 200 frames, the pilot can rebuild a shadow cursor from the leg, phase and clock of two agreeing peers. The returning measurements must agree with both peers. Protection latches, a return or disagreement block this restart. No peer filter or control integrator is copied. Normal voting probation still applies. The estimator admits positions within ±5 km on each axis, a smaller domain than the route-only north limit.
 
 The [register-to-command check](../engineering/navigation/test_acquisition.cpp) uses fixed register bytes. [Navigation checks](../engineering/navigation/test_navigation_lane.cpp) compare the state and covariance of delayed and chronological measurements. [Computer checks](../engineering/navigation/test_computer.cpp) cover rejection, retry and an isolated IMU. None of these measure bus timing or establish a worst-case execution time.
+
+## Why a sensor lane was excluded
+
+Read [the frame definition](../engineering/control/FlightInputs.hpp) and [the admission checks](../engineering/control/AirDataMonitor.cpp). Inspect `Decision::air` or `ComputerReport::control.air` even on rejection. The checks apply to the three C++ entry points. A caller of the underlying `f11_pilot_step` C interface still owns upstream sensor qualification.
+
+| Field | Interpretation |
+|---|---|
+| `timed_lanes` | Passed timestamps, qualification and frame checks. |
+| `credible_lanes` | Passed local input, pressure identity and physical residual checks. |
+| `compared_lanes[i]` and `pair_issues[i][j]` | First check bit j in row i. A zero issue mask only has meaning for a compared pair. |
+| `usable_lanes` | Permitted to calculate a candidate. Isolated lanes still face a probation period. |
+| `FlightOutput::voting_mask` | Only available after acceptance. Identifies the actual supporting command voters. |
+
+All comparisons use the same pair for speed, density, dynamic pressure, horizontal and vertical wind, and wing support. If A agrees with B and B with C but A differs from C, three live lanes have no unique pair. `AmbiguousPair` refuses the frame. An already isolated observer cannot remove a healthy pair. See [fixed comparisons](../engineering/control/test_air_data.cpp).
+
+The sensor path projects bias-corrected IMU specific force onto local up and compares it with the sum of the measured rotor and aerodynamic loads divided by weight. Specific force at level rest points up at one g. At zero sensor skew, a discrepancy over 0.55 g is rejected immediately. A discrepancy over 0.18 g requires four same-sign distinct readbacks. The thresholds increase by 5 g/s times the timestamp difference. For external estimates, `force_checked == false` means the check was unavailable. Wind estimated with the same pressure sensor can mask an airspeed bias. Shared attitude, installation or calibration errors can pass the checks. These residuals cannot identify the failed device.
+
+### From pressure to airspeed
+
+`poll_with_temperature` uses BMP280 static pressure, an externally measured static air temperature and MS4525DO impact pressure. [AirDataComputer](../engineering/navigation/AirDataComputer.cpp) applies a calibrated offset, die-temperature drift and scale, then uses dry-air density and the subsonic isentropic pressure relation. The pressure supplied to the estimator is dynamic pressure. Read `AcquisitionStatus::air` for the calibrated input, axial speed, equivalent speed and Mach number. Neither chip temperature substitutes for outside air temperature. The original `poll` path accepts supplied density and treats the adjusted pressure as dynamic pressure directly.
+
+At the pitot timestamp, static pressure and temperature may be up to 75 ms and 475 ms old. This leaves 25 ms for retaining pressure observations. [Analytic checks](../engineering/navigation/test_air_computer.cpp) cover a known Mach number and timestamp wrap. The model assumes aligned, unobstructed probes and does not correct for moisture, installation effects or rotor wash.
+
 
 ## How a frame reaches the output
 

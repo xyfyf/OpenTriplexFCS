@@ -40,7 +40,8 @@ flowchart TD
     W --> N[Three independent ESKF states]
     N --> S[Three timestamped estimates]
     S --> G[Validity and sequence gates]
-    G --> C
+    G --> D2[Air data and vertical force checks]
+    D2 --> C
     C --> B[Segment crossing agreement]
     B --> M[Supervised fixed-wing selections]
     M --> T[Course guidance and wind triangle]
@@ -79,13 +80,36 @@ flowchart TD
 |---|---|
 | 1 · [采集](../engineering/navigation/SensorAcquisition.cpp) | 每套设备独立维护上下文。通过同步 SPI 和 I²C 回调读取 ICM-42688-P、LIS3MDL、BMP280 和 MS4525DO。按字节输入 UBX NAV-PVT。一次轮询完成时仍可能缺测，需逐项看状态。 |
 | 2 · [对时](../engineering/navigation/NavigationLane.cpp) | 用已知位置、速度、姿态和当地原点对准。启动前可用 `prime` 等待慢速传感器。窗口保存六个 IMU 样本，最多接收迟到 25 ms 的观测。气压保留触发时间。GNSS 本地接收时刻可就近匹配到相差不超过 2.5 ms 的 IMU 样本，其余观测须准确匹配。 |
-| 3 · [估计](../engineering/navigation/eskf.cpp) | 默认 24 维误差状态滤波器估计水平风。22 维构建需要外部风估计。密度、机翼承载比例、执行器读回及垂直风需另行提供。已接受的气压、磁场和 GNSS 观测有效期分别为 100、250 和 300 ms。 |
+| 3 · [估计](../engineering/navigation/eskf.cpp) | 默认 24 维误差状态滤波器估计水平风。22 维构建需要外部风估计。需另行提供密度或外界静温，以及机翼承载比例、执行器读回和垂直风。已接受的气压、磁场和 GNSS 观测有效期分别为 100、250 和 300 ms。 |
 | 4 · [准入](../engineering/control/FlightController.cpp) | 每 5 ms 一帧，相对初始时基允许 ±1 ms 偏差。导航、空速和执行器读回最多分别延迟 5、25、10 ms。导航时间戳必须前进。掩码从低位起对应 0、1、2 号通道。 |
 | 5 · [提交](../engineering/navigation/FlightComputer.cpp) | 仅在 `accepted()` 为真时读取本帧指令。拒绝后保留上一帧控制与导航状态。诊断值描述本次尝试。禁止重发旧输出。总线读写无法回滚。错过截止期或失去多数时，需要独立监控处置。 |
 
 IMU 中断超过 10 ms 后，被隔离通道需独立重新对准。航线中断超过 200 帧时，控制器可依据两条健康通道一致的航段、阶段和计时重建候选进度。重入通道的测量须与两路均相容。保护锁存、返转或意见分歧会阻止重建。禁止复制其他通道的滤波器或控制积分器，恢复后仍须经过表决观察期。估计器各轴位置范围是 ±5 km，比仅使用航线控制器的北向范围小。
 
 [寄存器到指令测试](../engineering/navigation/test_acquisition.cpp)使用固定寄存器字节。[导航测试](../engineering/navigation/test_navigation_lane.cpp)对比延迟与按时观测的状态和协方差。[整机软件入口测试](../engineering/navigation/test_computer.cpp)覆盖拒绝、重试和单路 IMU 中断。这些检查没有测量物理总线时序和最坏执行时间。
+
+## 怎样查明某一路传感器为何被排除
+
+先读[输入帧定义](../engineering/control/FlightInputs.hpp)和[大气数据准入逻辑](../engineering/control/AirDataMonitor.cpp)。即使本帧被拒绝，也能读取 `Decision::air` 或 `ComputerReport::control.air`。这项检查在三个 C++ 入口中生效。直接调用底层 C 接口 `f11_pilot_step` 时，调用方仍须负责传感器准入。
+
+| 字段 | 含义 |
+|---|---|
+| `timed_lanes` | 已通过时标、资格和帧号检查。 |
+| `credible_lanes` | 各自通过量程、同一时刻读数不变和物理残差检查。 |
+| `compared_lanes[i]` 和 `pair_issues[i][j]` | 先检查第 i 行的第 j 位。仅当两路确实比较过，零原因掩码才表示相符。 |
+| `usable_lanes` | 可以计算候选指令。被隔离的通道仍需经过重入观察期。 |
+| `FlightOutput::voting_mask` | 仅在本帧被接受后读取，表示实际支持获选指令的通道。 |
+
+同一对通道必须同时满足空速、密度、动压、水平风、垂直风和机翼承载的容差。当三路都有表决资格时，若 A 与 B 相符、B 与 C 相符，但 A 与 C 不符，就找不到唯一一对，`AmbiguousPair` 会拒绝该帧。已被隔离的旁路不能否决健康两路。可对照[固定输入用例](../engineering/control/test_air_data.cpp)。
+
+传感器入口把扣除偏置的 IMU 比力投影到当地向上方向，与实测旋翼及气动承载之和除以重量的结果比较。水平静止时，向上比力为 1 g。时标同步时，差值超过 0.55 g 立即拒绝，超过 0.18 g 须有四份不同时间的同向越限读回。两项门限都按 5 g/s 乘时间差增加。使用外部估计时，`force_checked == false` 表示缺少这项检查。用同一压差传感器估风可能掩盖空速偏差。共同的姿态、安装或标定误差也可能通过检查。残差无法直接定位失效器件。
+
+### 从压差得到空速
+
+`poll_with_temperature` 使用 BMP280 静压、外部测得的气流静温与 MS4525DO 冲压差。[AirDataComputer](../engineering/navigation/AirDataComputer.cpp)修正零点、芯片温漂和比例后，按干空气密度与亚声速等熵关系计算动压，供估计器使用。`AcquisitionStatus::air` 包含校准后的压差与换算得到的动压、轴向速度、当量空速和马赫数。两个芯片的温度都不能当作外界静温。原有 `poll` 接口仍可接收外部密度，直接把校准后的压差作为动压。
+
+以空速管采样时刻为准，静压和外界静温的年龄上限分别为 75 ms 和 475 ms，为压差在下游保留 25 ms 留出时间。[解析检查](../engineering/navigation/test_air_computer.cpp)覆盖已知马赫数和计时器回绕。模型假设探头对准来流且未堵塞，尚未修正湿度、安装误差或旋翼下洗。
+
 
 ## 一帧指令什么时候能发出去
 

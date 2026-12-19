@@ -35,6 +35,10 @@ void startup()
     const auto report = computer.update(next, output);
     assert(report.accepted() && output.frame == 1 && output.voting_mask == 7);
     assert(report.ready_mask == 7 && output.mode == OT_ACCELERATE);
+    for (const auto& lane : report.control.air.lanes) {
+        assert(lane.force_checked && std::abs(lane.imu_support_g - 1.) < .01);
+        assert(std::abs(lane.force_residual_g) < .01);
+    }
     assert(computer.estimate(0)->accepted[EKF_GNSS] == 2);
     assert(computer.update(next, output).control.status == FrameStatus::OutOfSequence);
     computer.reset();

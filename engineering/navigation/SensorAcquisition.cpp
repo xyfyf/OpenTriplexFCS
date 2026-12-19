@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SensorAcquisition.hpp"
+#include "FlightController.hpp"
 #include <array>
 #include <limits>
 
@@ -26,6 +27,7 @@ SResult SensorAcquisition::initialize(const SensorBus& bus,
                                       const SensorConfiguration& config) noexcept
 {
     if (initialized_ || !bus.spi || !bus.i2c || !bus.sleep_us || !cal_valid(&config.calibration) ||
+        !config.probe.valid() ||
         (config.barometer_address != 0x76 && config.barometer_address != 0x77) ||
         (config.magnetometer_address != 0x1c && config.magnetometer_address != 0x1e))
         return S_CONFIG;
@@ -71,6 +73,21 @@ SResult SensorAcquisition::receive_gnss(std::uint8_t byte, std::uint32_t receive
 bool SensorAcquisition::poll(std::uint32_t now, double density, Measurements& output,
                              AcquisitionStatus& status) noexcept
 {
+    return acquire(now, density, nullptr, output, status);
+}
+
+bool SensorAcquisition::poll_with_temperature(std::uint32_t now,
+                                              const OutsideAirTemperature& ambient,
+                                              Measurements& output,
+                                              AcquisitionStatus& status) noexcept
+{
+    return acquire(now, 0., &ambient, output, status);
+}
+
+bool SensorAcquisition::acquire(std::uint32_t now, double density,
+                                const OutsideAirTemperature *ambient, Measurements& output,
+                                AcquisitionStatus& status) noexcept
+{
     if (!ready() || (started_ && (now == last_us_ || now - last_us_ >= half_range)))
         return false;
     Measurements fresh{};
@@ -110,14 +127,30 @@ bool SensorAcquisition::poll(std::uint32_t now, double density, Measurements& ou
     if (!barometer_.busy && check.barometer != S_CONFIG)
         check.conversion_start = bmp_trigger(&barometer_, &bus_, now);
 
+    if (fresh.barometer)
+        static_pressure_ = fresh.barometer;
+    if (check.barometer == S_CONFIG || check.conversion_start == S_CONFIG)
+        static_pressure_.reset();
+
     Pressure differential{};
     check.pitot = dp_read(&bus_, now, &differential);
     if (check.pitot == S_OK) {
-        if (density >= .7 && density <= 1.5)
-            fresh.pitot = PitotReading{differential, density};
+        if (!ambient)
+            check.air = AirDataComputer::from_density(differential, density, config_.probe);
+        else if (static_pressure_)
+            check.air = AirDataComputer::from_static(differential, *static_pressure_, *ambient,
+                                                     config_.probe);
         else
-            check.pitot = S_BAD;
+            check.air.status = PitotStatus::WaitingForStatic;
+        if (check.air.accepted())
+            fresh.pitot = check.air.reading;
+        else
+            check.pitot = check.air.status == PitotStatus::WaitingForStatic ? S_WAIT : S_BAD;
     }
+    // Retire stale sources even if the probe bus itself is unavailable.
+    if (static_pressure_ && now - static_pressure_->us > AirDataComputer::static_lifetime_us -
+                                                             FlightController::max_air_age_us)
+        static_pressure_.reset();
 
     check.gnss = gnss_status_;
     check.missed_gnss = missed_gnss_;
