@@ -19,6 +19,7 @@ set(flight_sources
     engineering/control/track.cpp
     engineering/control/YawReference.cpp
     engineering/control/TrackCapture.cpp
+    engineering/control/RollBudget.cpp
     engineering/control/CorridorProtection.cpp
     engineering/control/ProtectionVote.cpp
     engineering/control/TurnPreview.cpp
@@ -42,6 +43,10 @@ set(flight_sources
     engineering/control/ReloadEvidence.cpp
     engineering/control/AccelerationProfile.cpp
     engineering/control/WindTriangle.cpp
+    engineering/control/TurnWind.cpp
+    engineering/control/SpeedChange.cpp
+    engineering/control/TurnSchedule.cpp
+    engineering/control/TurnDirector.cpp
     engineering/control/WindDirector.cpp
     engineering/control/FixedWingModes.cpp
     engineering/control/ReferenceProfile.cpp

@@ -42,6 +42,8 @@ ctest --test-dir "$b" -L controller --output-on-failure
 
 **To read the control laws, start with [five fixed-input examples](engineering/control/client/transition.cpp).** Why would the controller pause braking when measured wing and rotor support add up to the aircraft's weight? The [tilt and fixed-wing guide](docs/Transition.md) starts with that frame and covers departure, turns in wind, airspeed protection and the return to hover.
 
+**How much room does a turn need?** In the [fly-by example](engineering/control/client/turn.cpp), the route turns from north to east. Slowing from 60 to 57 m/s takes 263.25 m. The controller reserves 391.20 m for the manoeuvre, including response, discrete updates and roll-in. Change two wind components to see why checking the entry and exit alone can miss excess airspeed halfway around the bend.
+
 ## Optional aircraft simulation
 
 The reference aircraft has six tilting propulsors, a wing and four control surfaces. Watch it climb from hover, transfer lift to the wing, cruise, convert back, descend and hold a low hover. The simulation ends before touchdown.

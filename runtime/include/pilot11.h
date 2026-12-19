@@ -74,6 +74,7 @@ typedef struct {
     F11ApproachReference approach;
     F11TangentReference tangent;
     F11YawHistory yaw;
+    unsigned last_selected; /* owner of the last published automatic speed reference */
 } F11Pilot;
 typedef struct {
     uint32_t frame;

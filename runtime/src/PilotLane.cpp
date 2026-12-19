@@ -3,6 +3,7 @@
 #include "PilotCycle.hpp"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "Reload.hpp"
+#include "TurnDirector.hpp"
 #include <string.h>
 #include "tilt_internal.h"
 
@@ -132,6 +133,7 @@ bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, OtSetp
                    wing::ApproachCrossing crossing, LaunchConstraint launch, bool peer_pause)
 {
     const auto& rotor = frame.rotor;
+    wing::inherit_issued_speed(*s, n->director);
     const bool repeated = frame.reused_feedback & (1u << lane);
     if (!n->route.started) {
         double rpy[3];
@@ -234,24 +236,6 @@ bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, OtSetp
     target->request.repeated_feedback = repeated;
     return true;
 }
-// Include the bank and air-vector projection of this lane. Never copy a
-// speed floor from another channel or substitute the selected ground speed.
-static double selection_floor(const F11Sense& measurement, double turn_mps2)
-{
-    double rpy[3];
-    euler11(measurement.nav.q, rpy);
-    const double north = measurement.nav.v[0] - measurement.wind[0];
-    const double east = measurement.nav.v[1] - measurement.wind[1];
-    const double down = measurement.nav.v[2] - measurement.wind[2];
-    const double speed = rm11_hypot(rm11_hypot(north, east), down);
-    const double projection = bound(measurement.speed / fmax(5., speed), .70, 1.);
-    // Use the worse of current bank and planned orbit load, once.
-    const double bank_projection =
-        fmin(fmax(.75, rm11_cos(rpy[0])), F11_G / rm11_hypot(F11_G, turn_mps2));
-    const double lift = .5 * measurement.density * wing::area * wing::cl_limit * bank_projection;
-    return wing::speed_margin * sqrt(measurement.mass * F11_G / lift) / projection;
-}
-
 bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned lane, F11PilotLane& next,
            Candidate& candidate)
 {
@@ -265,10 +249,12 @@ bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned lane, F11
                            !wing.returning &&
                            (target.phase == OT_ENROUTE || target.phase == OT_LOITER);
     const double turn = governing && target.phase == OT_LOITER ? wing::planned_turn_limit : 0.;
-    const bool ready = !target.launch.flags && wing.mode == OT_WING && !wing.returning &&
-                       !wing.protection && !wing.energy_guard.held && !wing.flow.held &&
-                       !wing.poor && wing.blend >= .90 && wing.lateral_blend >= .90 &&
-                       wing.heading_blend >= .90 && measurement.wing_fraction >= .80;
+    const bool ready = !target.launch.flags && wing::cruise_authority(wing, measurement);
+    double attitude[3];
+    euler11(measurement.nav.q, attitude);
+    const double level = ready || governing ? wing::level_tas_floor(measurement) : 0.;
+    const double projection =
+        fmin(fmax(.75, rm11_cos(attitude[0])), F11_G / rm11_hypot(F11_G, turn));
     const OtModeInput data{
         .selection = input.selection,
         .ground = {measurement.nav.p[0], measurement.nav.p[1], measurement.nav.v[0],
@@ -278,11 +264,13 @@ bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned lane, F11
         .distance_to_gate = target.remaining -
                             (last ? fmax(pilot.plan.braking_distance, target.approach.gate_m) : 0.),
         .established = ready ? 1u : 0u,
-        .min_tas_mps = ready || governing ? selection_floor(measurement, turn) : 0.,
+        .min_tas_mps = level / sqrt(projection),
         .wind_speed_margin_mps = governing ? pilot.plan.wind_speed_margin_mps : 0.,
         .corridor_held = wing.corridor.held,
+        .bank_rad = attitude[0],
     };
-    return ot_select_modes(&next.director, &data, &candidate.target, &candidate.guidance);
+    return wing::route_modes(pilot.plan, next.director, data, level, candidate.target,
+                             candidate.guidance);
 }
 bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candidate *candidate,
              M11Offer *offer, const F11ThrustLimits& limits)

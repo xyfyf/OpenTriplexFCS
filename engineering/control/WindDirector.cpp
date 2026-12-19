@@ -61,8 +61,11 @@ void shape(OtModeState& state, double goal, OtSetpoint& target, OtWindReport& re
         state.speed_mps = target.speed;
         state.acceleration_mps2 = 0.;
     }
-    capture(state.speed_mps, state.acceleration_mps2, goal, 0., acceleration_limit, jerk_limit, 40.,
-            75.);
+    if (report.status == OT_WIND_BLOCKED)
+        release_acceleration(state.speed_mps, state.acceleration_mps2);
+    else
+        capture(state.speed_mps, state.acceleration_mps2, goal, 0., acceleration_limit, jerk_limit,
+                40., 75.);
     state.speed_mps = std::clamp(state.speed_mps, 40., 75.);
     state.wind_active = state.speed_mps != target.speed || state.acceleration_mps2 != 0.;
     state.axes = state.wind_active ? unsigned(OT_SPEED_AXIS) : 0u;

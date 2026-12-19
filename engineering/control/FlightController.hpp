@@ -23,7 +23,7 @@ struct FlightPlan {
     Entry entry{Entry::Hover};
     RotorProcedure rotor{};
     OtApproachLimits approach{};    // optional final straight, zero disables
-    double wind_speed_margin_mps{}; // automatic excursion on level straights and terminal orbits
+    double wind_speed_margin_mps{}; // automatic excursion on level legs, fly-by turns and orbits
     OtLaunchLimits launch{};        // measured acceleration and wing takeover from hover
     OtCorridorLimits corridor{};    // optional boundary relative to the compiled line or arc
 
@@ -114,6 +114,7 @@ struct FlightOutput {
     OtApproachReport approach{};
     OtTangentReport tangent{};
     OtWindReport wind{};
+    OtTurnReport turn{};
     // Distinguish which limits were imposed and which the solver reached.
     unsigned capped_stations{}, binding_stations{};
     double thrust_bound_n{};
@@ -154,6 +155,11 @@ class FlightController final
     // On rejection both committed state and output stay unchanged. A stale
     // output is never authorized for publication by a rejected decision.
     [[nodiscard]] Decision update(const SensorFrame& frame, FlightOutput& output) noexcept;
+    // Review a proposed turn against this controller's *pre-update*
+    // history. The caller still has to check the navigation, vote and
+    // actuator publication. This does not advance any state.
+    [[nodiscard]] bool confirms_turn(const SensorFrame& frame,
+                                     const FlightOutput& output) const noexcept;
     [[nodiscard]] FrameStatus check_epoch(FrameNumber frame,
                                           Microseconds release_us) const noexcept;
     [[nodiscard]] FrameNumber expected_frame() const noexcept { return pilot_.next; }

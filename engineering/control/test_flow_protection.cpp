@@ -171,6 +171,18 @@ void publication()
     result = good;
     result.wing.flags |= OT_FLOW_LIMIT;
     assert(!f11_publication_ok(&measure, &flight, &result));
+    constexpr double incidence = .225;
+    measure.nav.q[0] = std::cos(.5 * incidence);
+    measure.nav.q[2] = std::sin(.5 * incidence);
+    measure.speed = 60. * std::cos(incidence);
+    state = {.pitch_ref = incidence};
+    assert(f11_fly(&state, &measure, &target, &flight, &result));
+    assert(f11_publication_ok(&measure, &flight, &result));
+    assert(std::abs(result.wing.flow.pitch_ceiling_rad - .185) < 1.e-9);
+    // Mutate the limit and its consumer together. Only the independent
+    // check against the measured pitch can detect this substitution.
+    result.wing.pitch_upper = result.wing.flow.pitch_ceiling_rad = .21;
+    assert(!f11_publication_ok(&measure, &flight, &result));
 }
 } // namespace
 

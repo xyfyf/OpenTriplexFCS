@@ -132,7 +132,9 @@ bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     load.vertical_mps2 = g + fmax(0., y.vertical_accel);
     const double square =
         (load.available_mps2 - load.vertical_mps2) * (load.available_mps2 + load.vertical_mps2);
-    y.lateral_limit = fmin(x.track.lateral_budget, sqrt(fmax(0., square))) * y.flow.bank_fraction;
+    const double bank_limit = load.vertical_mps2 * tan(.24);
+    const double available = fmin(bank_limit, sqrt(fmax(0., square)));
+    y.lateral_limit = fmin(x.track.lateral_budget, available) * y.flow.bank_fraction;
     if (y.lateral_blend > 0. && fabs(y.track.lateral) > y.lateral_limit) {
         y.track.lateral = copysign(y.lateral_limit, y.track.lateral);
         y.flags |= OT_BANK_LIMIT;
@@ -159,7 +161,8 @@ bool load_consistent(const OtWingCommand& y)
            ok(m.available_mps2, 0., 80.) && ok(m.climb_limit_mps2, 0., 2.) &&
            ok(m.vertical_mps2, g, g + 2.) && bounded(m.requested_turn_mps2, 5.) &&
            ok(m.tas_floor_mps, 0., max_tas_target - 1.) && bounded(m.tas_rate_feed_mps2, 3.) &&
-           ok(y.lateral_limit, 0., 5.) && bounded(y.roll_rate_ff, .12 * y.lateral_blend) &&
+           ok(y.lateral_limit, 0., fmin(5., m.vertical_mps2 * tan(.24))) &&
+           bounded(y.roll_rate_ff, .12 * y.lateral_blend) &&
            (y.blend == 0. || y.vertical_accel <= m.climb_limit_mps2) &&
            (y.lateral_blend == 0. || fabs(y.track.lateral) <= y.lateral_limit);
 }

@@ -183,7 +183,7 @@ bool FlightComputer::verified_return(const SensorFrame& frame,
         return false;
 
     const auto& sample = frame.lanes[lane];
-    if (!review_yaw(old.pilot_.yaw, staged.control.yaw, out) ||
+    if (!old.confirms_turn(frame, out) || !review_yaw(old.pilot_.yaw, staged.control.yaw, out) ||
         !review_stop(old.pilot_.plan, staged.route, sample, out))
         return false;
     // The previous accepted input bank is independent of the director's

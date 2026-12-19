@@ -720,6 +720,16 @@ static void current_wing_authority()
     assert(out.target.phase == OT_ENROUTE && (out.target.launch.flags & OT_LAUNCH_ACQUIRED));
     assert(out.votes == 3u && !pilot.launch.active);
 
+    // 本帧分配否决 / Clean prior residuals do not prove that the fresh
+    // roll demand can be delivered within this frame's actuator limits.
+    before_takeover(7u);
+    for (auto& m : in.lane)
+        m.nav.omega[0] = 1.;
+    accept();
+    assert(out.action.limited && out.target.phase == OT_DEPART);
+    assert(!out.target.launch.stable_samples && (out.target.launch.flags & OT_LAUNCH_GUARD));
+    assert(!(out.target.launch.flags & OT_LAUNCH_ACQUIRED));
+
     before_takeover(7u);
     for (auto& lane : in.lane) {
         lane.wind[0] = 20.;
@@ -839,6 +849,123 @@ static void displaced_reentry()
     reject(F11_PILOT_CONSENSUS);
 }
 
+static void held_ceiling(unsigned lane, double ceiling)
+{
+    pilot.lane[lane].control.wing.energy_guard = {.active = 1u, .held = 1u, .ceiling_mps = ceiling};
+}
+
+static void protected_supporters()
+{
+    // 三路位置完全一致 / Vary lane order without changing the aircraft.
+    // At 0.15 m below target all lanes request about 0.099 m/s of climb.
+    // An isolated guard decision must neither veto nor loosen the pair.
+    for (unsigned third = 0; third < 3u; ++third) {
+        for (unsigned offset : {1u, 2u}) {
+            const unsigned strict = (third + offset) % 3u;
+            const unsigned other = (third + 3u - offset) % 3u;
+            for (bool unanimous : {false, true}) {
+                before_takeover(7u);
+                accept();
+                for (auto& m : in.lane)
+                    m.nav.p[2] += .15;
+                held_ceiling(strict, .01);
+                held_ceiling(other, .05);
+                if (unanimous)
+                    held_ceiling(third, .03);
+                accept();
+                const unsigned isolated = unanimous ? 0u : 1u << third;
+                assert(out.computed == 7u && out.votes == (7u ^ isolated));
+                assert(out.quarantine == isolated && out.selected == strict);
+                assert(out.action.wing.energy_guard.limiting);
+                assert(out.action.wing.climb_demand == .01);
+                assert(out.action.wing.energy_guard.history.ceiling_mps == .01);
+            }
+        }
+    }
+}
+
+static void protected_reentry()
+{
+    // 第 20 次重获 / The final matching sample may change the group.
+    // It must not silently restore medoid-only selection.
+    before_takeover(7u);
+    accept();
+    pilot.quarantine = 4u;
+    pilot.lane[2].healthy = 19u;
+    for (auto& m : in.lane)
+        m.nav.p[2] += .15;
+    held_ceiling(0, .05);
+    held_ceiling(1, .03);
+    held_ceiling(2, .01);
+    accept();
+    assert(out.votes == 7u && !out.quarantine && out.selected == 2u);
+    assert(out.action.wing.climb_demand == .01);
+}
+
+static void protected_overlap()
+{
+    // A and C agree only with the middle lane. A hard limit cannot
+    // be met by replacing that common witness with either endpoint.
+    before_takeover(7u);
+    accept();
+    for (auto& m : in.lane)
+        m.nav.p[2] += .15;
+    in.lane[0].nav.p[0] -= .24;
+    in.lane[2].nav.p[0] += .24;
+    held_ceiling(0, .01);
+    held_ceiling(1, .03);
+    held_ceiling(2, .05);
+    reject(F11_PILOT_CONSENSUS);
+    held_ceiling(1, .01);
+    accept();
+    assert(out.selected == 1u && !out.quarantine && out.votes != 7u);
+    assert(out.action.wing.climb_demand == .01);
+}
+
+static void crossing_guards(unsigned valid, unsigned climb, unsigned turn, double side)
+{
+    before_takeover(valid);
+    pilot.plan.corridor = {.half_width_m = 5., .response_s = 1.5};
+    accept();
+    // Both estimates are near the edge and moving back at 0.9 m/s.
+    // The additional 8 cm of error demands a stronger inward correction.
+    for (unsigned i = 0; i < 3; ++i) {
+        in.lane[i].nav.p[2] += .15;
+        in.lane[i].nav.p[1] += side * (i == climb ? 4.40 : 4.48);
+        in.lane[i].nav.v[1] = -.90 * side;
+        held_ceiling(i, i == turn ? .05 : .01);
+    }
+}
+
+static void joint_protection()
+{
+    // 保速与航迹边界 / A and B need different axes protected. Only C
+    // has a complete solution. Repeat on either side of the flight path.
+    for (double side : {-1., 1.})
+        for (unsigned joint = 0; joint < 3u; ++joint) {
+            const unsigned climb = (joint + 1u) % 3u;
+            const unsigned turn = (joint + 2u) % 3u;
+            crossing_guards(7u ^ (1u << joint), climb, turn, side);
+            reject(F11_PILOT_CONSENSUS);
+            crossing_guards(7u, climb, turn, side);
+            accept();
+            assert(out.selected == joint && out.votes == 7u && !out.quarantine);
+            const auto& wing = out.action.wing;
+            assert(wing.climb_demand == .01 && wing.energy_guard.limiting);
+            assert(wing.corridor.corrected && wing.corridor.error_m * side > 4.47);
+            assert(wing.corridor.boundary_side == (side > 0. ? 1 : -1));
+            assert(wing.corridor.command_mps2 * side < 0.);
+
+            // Remove the joint solution. The two matching lanes now
+            // agree with each other and both reject the third proposal.
+            crossing_guards(7u, climb, turn, side);
+            in.lane[joint].nav.p[1] = in.lane[climb].nav.p[1];
+            accept();
+            assert(out.quarantine == (1u << turn) && out.votes == (7u ^ (1u << turn)));
+            assert(out.action.wing.climb_demand == .01);
+        }
+}
+
 static void guard_ballot()
 {
     for (unsigned stricter = 0u; stricter < 2u; ++stricter) {
@@ -874,10 +1001,34 @@ static void guard_ballot()
     a.corridor.active = b.corridor.active = 1u;
     b.corridor.history.held = 1u;
     b.corridor.corrected = 1;
+    b.corridor.boundary_side = 1;
     b.corridor.command_mps2 = b.corridor.boundary_mps2 = -.1;
     // Neither complete offer dominates. Never take climb from one
     // lane and bank from the other.
     assert(wing::compare_protection(a, b, true) == Preference::Conflict);
+
+    // A nominal command already inside the boundary does not need
+    // correction. A peer still has to respect that same one-sided limit.
+    for (int side : {-1, 1}) {
+        OtWingCommand tight{}, loose{};
+        tight.corridor.active = loose.corridor.active = 1u;
+        tight.corridor.history.held = loose.corridor.history.held = 1u;
+        tight.corridor.boundary_side = side;
+        tight.corridor.original_mps2 = tight.corridor.command_mps2 = -side * .20;
+        tight.corridor.boundary_mps2 = -side * .10;
+        loose.corridor.original_mps2 = loose.corridor.command_mps2 = -side * .05;
+        loose.corridor.boundary_mps2 = loose.corridor.original_mps2;
+        assert(wing::compare_protection(tight, loose, true) == Preference::First);
+        assert(wing::compare_protection(loose, tight, true) == Preference::Second);
+        tight.corridor.original_mps2 = tight.corridor.command_mps2 = tight.corridor.boundary_mps2;
+        assert(wing::compare_protection(tight, loose, true) == Preference::First);
+        assert(wing::compare_protection(loose, tight, true) == Preference::Second);
+        // Equal nominal and boundary can also mean that no bound applies.
+        tight.corridor.boundary_side = 0;
+        assert(wing::compare_protection(tight, loose, true) == Preference::Either);
+        tight.corridor.boundary_side = 2;
+        assert(wing::compare_protection(tight, loose, true) == Preference::Conflict);
+    }
 }
 
 static void protected_bank_after_blend()
@@ -923,6 +1074,10 @@ int main(void)
     displaced_departure();
     displaced_protection();
     displaced_reentry();
+    protected_supporters();
+    protected_reentry();
+    protected_overlap();
+    joint_protection();
     capped_lift_ballot();
     cruise_wind();
     terminal_pair();

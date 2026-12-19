@@ -51,7 +51,10 @@ bool step_reference(OtLaunchState& state, double plan_speed, double lead_target,
         return false;
     state.speed_mps = std::min(plan_speed, state.speed_mps);
     state.acceleration_mps2 = next;
-    if (state.acceleration_mps2 < 1.e-10 && plan_speed - state.speed_mps < 1.e-10) {
+    // Even a sub-nanometre residual cannot buy more than one frame
+    // of jerk. Keep the last tiny acceleration if release needs a tick.
+    if (a <= jerk * seconds && state.acceleration_mps2 < 1.e-10 &&
+        plan_speed - state.speed_mps < 1.e-10) {
         state.acceleration_mps2 = 0.;
         state.speed_mps = plan_speed;
     }

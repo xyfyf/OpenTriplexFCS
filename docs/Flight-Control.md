@@ -19,6 +19,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/flight_client"
 "$b/client/wind_client"
 "$b/client/transition_client"
+"$b/client/turn_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -31,6 +32,7 @@ find_package(OpenTriplex CONFIG REQUIRED)
 target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(wind_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(transition_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(turn_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -92,6 +94,8 @@ flowchart TD
 
 ### Follow one frame through the source
 
+For a single algorithm, open [turn.cpp](../engineering/control/client/turn.cpp) and follow three values. The input station is `650 m` from the tangent. [TurnSchedule.cpp](../engineering/control/TurnSchedule.cpp) computes a goal of `57 m/s`. [TurnDirector.cpp](../engineering/control/TurnDirector.cpp) passes the current reference of `59.9999925 m/s` to the controller. The example also prints the remaining lateral margin.
+
 Start with `f11_pilot_step` in [pilot11.cpp](../runtime/src/pilot11.cpp). Follow a successful call first, then inspect the rejection paths. [PilotCycle.hpp](../runtime/src/PilotCycle.hpp) defines the temporary state shared by the three steps.
 
 | Step | Source | What to follow |
@@ -100,6 +104,8 @@ Start with `f11_pilot_step` in [pilot11.cpp](../runtime/src/pilot11.cpp). Follow
 | 2. Coordinate crossings | [PilotGates.cpp](../runtime/src/PilotGates.cpp) | `compute` settles the crossing before recomputing dissenting lanes from the last commit. Heading, distance and thrust still come from the original measurements. |
 | 3. Select a whole command | [PilotVote.cpp](../runtime/src/PilotVote.cpp) | `vote` checks isolation and protections. When only one pair agrees on geometry, departure, return and final voting use that same pair. |
 | 4. Review and commit | [GuidanceReview.cpp](../engineering/navigation/GuidanceReview.cpp) | With `FlightComputer`, check the heading step, remaining distance and stopping demand against the winning sensor lane before switching banks. |
+
+For managed turns, distinguish `turn.goal_mps` from `turn.speed_mps`. A feasible goal must satisfy every supporting lane’s speed interval. The issued speed continues from the last published speed and acceleration. The [voting example](../engineering/control/test_turn_vote.cpp) shows how nearly identical references can hide different goals. The [release checks](../engineering/control/test_turn_release.cpp) use `confirms_turn` on the controller before advancing its state. This verifies the turn against the winning lane and its observations. Other publication checks still apply.
 
 **A concrete crossing.** Two lanes measure stations 1999.88 m and 2000.18 m at a 2000 m tangent. Their midpoint of 2000.03 m selects the next leg. Each lane retains its own progress of −0.12 m or +0.18 m. See `measured_fix_crossing` in [test_pilot.cpp](../engineering/control/test_pilot.cpp).
 

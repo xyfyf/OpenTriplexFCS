@@ -77,7 +77,7 @@ void update_latch(OtFlowHistory& history, OtFlowProtection& flow)
     flow.history = history;
 }
 
-void margins(const OtWingInput& x, OtFlowProtection& flow)
+void margins(double pitch, OtFlowProtection& flow)
 {
     const double high = ramp(flow.max_alpha_rad, upper.onset, upper.limit);
     const double low = ramp(-flow.min_alpha_rad, lower.onset, lower.limit);
@@ -89,8 +89,8 @@ void margins(const OtWingInput& x, OtFlowProtection& flow)
 
     // Shift pitch relative to the measured angle. These are trim goals.
     // The shared attitude reference still enforces its own slew bound.
-    const double unload = clamp(x.pitch + upper.onset - flow.max_alpha_rad, -.10, .21);
-    const double recover = clamp(x.pitch - lower.onset - flow.min_alpha_rad, -.18, .10);
+    const double unload = clamp(pitch + upper.onset - flow.max_alpha_rad, -.10, .21);
+    const double recover = clamp(pitch - lower.onset - flow.min_alpha_rad, -.18, .10);
     flow.pitch_ceiling_rad = clamp(mix(.21, unload, high), -.10, .21);
     flow.pitch_floor_rad = clamp(mix(-.18, recover, low), -.18, .10);
 }
@@ -121,7 +121,7 @@ void protect_flow(OtWing& state, const OtWingInput& input, OtWingCommand& comman
     }
     forecast(state.flow, input, fresh, flow);
     update_latch(state.flow, flow);
-    margins(input, flow);
+    margins(input.pitch, flow);
     if (flow.bank_fraction < 1.)
         command.flags |= OT_FLOW_CAUTION;
     if (flow.history.held)
@@ -152,6 +152,18 @@ bool valid_flow_report(const OtFlowProtection& f)
     const double side = ramp(f.max_abs_beta_rad, slip.onset, slip.limit);
     return flags == f.limiting && f.climb_fraction == 1. - high &&
            f.bank_fraction == 1. - fmax(fmax(high, low), side);
+}
+
+bool flow_pitch_matches(const OtFlowProtection& flow, double pitch)
+{
+    if (!bounded(pitch, .70))
+        return false;
+    if (!flow.history.active)
+        return flow.pitch_floor_rad == -.18 && flow.pitch_ceiling_rad == .21;
+    auto expected = flow;
+    margins(pitch, expected);
+    return flow.pitch_ceiling_rad == expected.pitch_ceiling_rad &&
+           flow.pitch_floor_rad == expected.pitch_floor_rad;
 }
 
 bool flow_consistent(const OtWingCommand& command)

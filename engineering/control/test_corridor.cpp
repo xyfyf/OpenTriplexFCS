@@ -76,7 +76,11 @@ void selected_heading()
         assert(first.track.error == 0. && c.error_m == x.track.east && c.across_mps == x.track.ve);
         assert(c.original_mps2 * side > 0. && c.command_mps2 == -side * first.lateral_limit);
         assert(first.track.yaw_rate * side < 0. && first.roll_rate_ff == 0.);
-        assert(std::abs(c.margin_m - (4. - 1.5 * 3.5 - 3.5 * 3.5 / 2.8)) < 1.e-9);
+        const double projection = 60. / std::hypot(60., 3.5);
+        const double establish = std::atan2(1.4, F11_G) / .30;
+        const double travel = (1.5 + establish) * 3.5 + 3.5 * 3.5 / (2.8 * projection);
+        assert(std::abs(c.margin_m - (4. - travel)) < 1.e-9);
+        assert(std::abs(c.roll_m - establish * 3.5) < 1.e-9 && c.reverse_s == 0.);
         auto corrupt = c;
         corrupt.stopping_m -= .1;
         assert(!wing::valid_corridor_report(corrupt, first.lateral_limit, c.command_mps2));
@@ -124,12 +128,74 @@ void arc_geometry()
         const auto& c = y.corridor;
         assert(c.history.held && c.reasons);
         assert(std::abs(c.turn_mps2 - side * 3600. / 3020.) < 1.e-9);
-        assert(std::abs(c.available_mps2 - (1.4 - 3600. / 3020.)) < 1.e-9);
+        const double projected = 1.4 * 60. / std::hypot(60., 3.);
+        assert(std::abs(c.available_mps2 - (projected - 3600. / 3020.)) < 1.e-9);
         assert(y.track.lateral == side * 1.4 && !c.corrected); // LNAV already stronger
         assert(y.flags & OT_BANK_LIMIT);
         // No contribution from a following tangent or a preview window.
         assert(c.curvature_per_m == 1. / orbit.radius && y.roll_rate_ff == 0.);
     }
+}
+
+void bank_reversal()
+{
+    for (double sign : {-1., 1.}) {
+        // The aircraft is moving slightly towards the centre, but its
+        // bank will reverse that drift before the recovery is established.
+        auto x = line();
+        x.bank = sign * .15;
+        x.track.east = sign * 30.;
+        x.track.ve = -sign * .1;
+        x.track.wind_e = sign * 8.;
+        x.request.path = {.kind = OT_TANGENT, .east = x.track.east, .course = sign * .14};
+        auto state = wing_flight();
+        const auto cmd = run(state, x);
+        const auto& report = cmd.corridor;
+        assert(report.edge_sign == sign && report.bank_rad == x.bank);
+        assert(report.drift_mps > 0. && report.margin_m < 0. && report.corrected);
+        assert(std::abs(report.reverse_s - .5) < 1.e-12);
+        assert(report.command_mps2 == -sign * cmd.lateral_limit);
+        assert(report.wind_across_mps == sign * 8. && report.wind_along_mps == 0.);
+        for (auto field :
+             {&OtCorridorReport::bank_rad, &OtCorridorReport::reverse_s,
+              &OtCorridorReport::edge_sign, &OtCorridorReport::roll_m,
+              &OtCorridorReport::wind_projection, &OtCorridorReport::wind_across_mps}) {
+            auto corrupt = report;
+            corrupt.*field += .001;
+            assert(!wing::valid_corridor_report(corrupt, cmd.lateral_limit, cmd.track.lateral));
+        }
+    }
+}
+
+void centreline_symmetry()
+{
+    for (double offset : {0., 1.e-8, -1.e-8}) {
+        double sum = 0.;
+        for (double side : {-1., 1.}) {
+            const auto x = line();
+            OtCorridorHistory h{.held = 1};
+            OtWingCommand y{.mode = OT_WING, .lateral_blend = 1.};
+            y.lateral_limit = 1.4;
+            y.load.vertical_mps2 = F11_G;
+            y.track.along = 60.;
+            y.track.error = side * offset;
+            y.track.across = side;
+            y.track.lateral = side * 1.4;
+            assert(wing::protect_corridor(h, x, y));
+            assert(y.track.lateral * side < 0.);
+            sum += y.track.lateral;
+        }
+        assert(std::abs(sum) < 1.e-12);
+    }
+
+    auto x = line();
+    x.track.lateral_budget = 5.;
+    x.track.ve = 2.;
+    x.track.east = 31.;
+    auto state = wing_flight();
+    const auto y = run(state, x);
+    assert(y.lateral_limit <= y.load.vertical_mps2 * std::tan(.24));
+    assert(std::abs(y.track.bank) <= .24 + 1.e-12);
 }
 
 void selection_lock()
@@ -231,7 +297,9 @@ void protection_during_climb()
     x.climb_sp = 2.;
     const auto climbing = run(state, x);
     assert(climbing.lateral_limit < level.lateral_limit);
-    assert(climbing.corridor.available_mps2 == climbing.lateral_limit);
+    assert(climbing.corridor.available_mps2 ==
+           climbing.lateral_limit * climbing.corridor.wind_projection);
+    assert(climbing.corridor.vertical_mps2 == climbing.load.vertical_mps2);
     assert(climbing.corridor.margin_m < level.corridor.margin_m);
     assert(climbing.flags & OT_CORRIDOR_RESTRICTED);
 }
@@ -241,6 +309,8 @@ int main()
 {
     selected_heading();
     arc_geometry();
+    bank_reversal();
+    centreline_symmetry();
     selection_lock();
     near_zero_drift();
     invalid_reference();

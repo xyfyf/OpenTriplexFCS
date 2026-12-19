@@ -171,6 +171,12 @@ typedef struct {
     double course_rad, error_m, along_mps, across_mps, curvature_per_m;
     double turn_mps2, available_mps2, stopping_m, margin_m, max_closing_mps;
     double original_mps2, boundary_mps2, command_mps2;
+    /* Raw bank and local air projection used for this observation.
+     * Positive edge_sign means the right boundary is threatened. */
+    double bank_rad, vertical_mps2, wind_along_mps, wind_across_mps;
+    double edge_sign, reverse_s, establish_s, outward_mps2, drift_mps;
+    double delay_m, roll_m, wind_projection;
+    int boundary_side; /* +1 upper bound, -1 lower bound, 0 no active bound */
 } OtCorridorReport;
 
 typedef struct {

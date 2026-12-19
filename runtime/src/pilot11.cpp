@@ -36,21 +36,26 @@ unsigned f11_pilot_init(F11Pilot *state, const OtRoute *route, const F11Actuator
 static bool valid_yaw_history(const F11Pilot& pilot)
 {
     const auto& yaw = pilot.yaw;
-    if (yaw.active > 1u || (yaw.active && yaw.frame + 1u != pilot.next) ||
+    if (pilot.last_selected >= 3u || yaw.active > 1u ||
+        (yaw.active && yaw.frame + 1u != pilot.next) ||
         !valid(yaw.yaw_rad, -2. * F11_HALF_PI, 2. * F11_HALF_PI) ||
         !valid(yaw.heading_blend, 0., 1.))
         return false;
-    bool history = false;
-    for (const auto& lane : pilot.lane) {
-        const auto& local = lane.control.yaw;
-        if (!local.active)
-            continue;
-        history = true;
-        if (yaw.active && local.active == 1u && local.frame == yaw.frame &&
-            local.yaw_rad == yaw.yaw_rad && local.heading_blend == yaw.heading_blend)
-            return true;
+    if (!yaw.active) {
+        for (const auto& lane : pilot.lane)
+            if (lane.control.yaw.active)
+                return false;
+        return !pilot.last_selected && !yaw.frame && yaw.yaw_rad == 0. && yaw.heading_blend == 0.;
     }
-    return !history && !yaw.active && !yaw.frame && yaw.yaw_rad == 0. && yaw.heading_blend == 0.;
+    const auto& selected = pilot.lane[pilot.last_selected];
+    const auto& local = selected.control.yaw;
+    const auto& director = selected.director;
+    return local.active == 1u && local.frame == yaw.frame && local.yaw_rad == yaw.yaw_rad &&
+           local.heading_blend == yaw.heading_blend && director.frame == yaw.frame &&
+           !(pilot.quarantine & (1u << pilot.last_selected)) &&
+           (!director.wind_active ||
+            (director.wind_active == 1u && director.axes == OT_SPEED_AXIS &&
+             valid(director.speed_mps, 40., 75.) && valid(director.acceleration_mps2, -1.2, 1.2)));
 }
 
 unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput *out)
@@ -103,6 +108,7 @@ void Cycle::commit(F11Pilot& state, F11PilotOutput& output) const
     memcpy(state.lane, next, sizeof next);
     state.previous = chosen->action.command;
     state.yaw = next[ballot.selected].control.yaw;
+    state.last_selected = ballot.selected;
     const auto& departure = chosen->target.launch;
     state.hold_acceleration_mps2 = 0.;
     if (state.plan.launch.max_lead_mps > 0. && input.rotor.stage == F11_DEPARTURE_HOLD)

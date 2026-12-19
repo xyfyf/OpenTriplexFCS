@@ -7,8 +7,9 @@
 #include "WindDirector.hpp"
 #include "WindTriangle.hpp"
 #include "CorridorProtection.hpp"
-#include "TrackCapture.hpp"
+#include "RollBudget.hpp"
 #include "PathRetiming.hpp"
+#include "SpeedChange.hpp"
 
 namespace wing
 {
@@ -65,16 +66,21 @@ bool valid_state(const OtModeState& s)
         return false;
     if ((s.axes & OT_VERTICAL_AXIS) && !stoppable_height(s.height_m, s.climb_mps))
         return false;
-    if ((s.axes & OT_SPEED_AXIS) &&
-        (!ok(s.speed_mps, 38., 77.) || !bounded(s.acceleration_mps2, horizontal_limit)))
-        return false;
+    if (s.axes & OT_SPEED_AXIS) {
+        const double low = s.wind_active ? 40. : 38.;
+        const double high = s.wind_active ? 75. : 77.;
+        const double release = opentriplex::released_speed(s.speed_mps, s.acceleration_mps2);
+        if (!ok(s.speed_mps, low, high) || !bounded(s.acceleration_mps2, horizontal_limit) ||
+            !ok(release, low - 1.e-9, high + 1.e-9))
+            return false;
+    }
     return true;
 }
 
 bool valid_inputs(const OtModeInput& x, const OtSetpoint& route)
 {
     const auto& t = x.ground;
-    return x.established <= 1u && x.corridor_held <= 1u &&
+    return x.established <= 1u && x.corridor_held <= 1u && bounded(x.bank_rad, .70) &&
            valid_corridor_limits(route.request.corridor) && ok(x.min_tas_mps, 0., 150.) &&
            ok(x.wind_speed_margin_mps, 0., 12.) && route.request.wind_blocked <= 1u &&
            ok(x.distance_to_gate, -320000., 320000.) && bounded(x.wind_down, 30.) &&
@@ -188,6 +194,13 @@ void course_reference(OtModeState& state, unsigned selected, const OtTrack& nomi
 {
     const bool engaged = (selected & OT_LATERAL) != 0u;
     result.course_rad = nominal.bearing;
+    // Drop an outward moving tangent immediately after a corridor veto.
+    // Bank and yaw still have their own slew limits. Keep shaping height
+    // and speed independently of this lateral decision.
+    if (!engaged && (state.path_lock == OT_CORRIDOR_LOCK || (result.flags & OT_PATH_GUARD))) {
+        state.course_rad = nominal.bearing;
+        return;
+    }
     if (!(state.axes & OT_LATERAL)) {
         state.course_rad = nominal.bearing;
         if (!engaged)
@@ -266,6 +279,35 @@ unsigned wind_goal(const OtSelection& choice, const OtModeInput& input, const Ot
     return OT_WIND_UNREACHABLE;
 }
 
+// A cancelled, expired or inhibited selection can still be flying a
+// moving tangent while it rejoins. Check that tangent on the original
+// route even when admission has already rejected the new selection.
+unsigned corridor_guard(const OtModeInput& x, const OtSetpoint& route, const OtTrack& nominal)
+{
+    const auto& guard = route.request.corridor;
+    const double width = guard.half_width_m > 0. ? fmin(40., .8 * guard.half_width_m) : 40.;
+    const auto roll =
+        opentriplex::roll_observation(nominal.course, x.bank_rad, g + fmax(0., route.climb_accel),
+                                      x.ground.wind_n, x.ground.wind_e);
+    const auto budget = opentriplex::assess_roll_budget(
+        {.error_m = nominal.error,
+         .along_mps = nominal.along,
+         .across_mps = nominal.across,
+         .curvature_per_m = nominal.curvature,
+         .lateral_limit_mps2 = fmin(x.ground.lateral_budget, lateral_budget),
+         .half_width_m = width,
+         .response_s = fmax(1.5, guard.response_s)},
+        roll);
+    const auto& capture = budget.capture;
+    if (!x.corridor_held && !capture.restricted() && capture.margin_m > 0. &&
+        fabs(route.cross_track) < width)
+        return 0u;
+    unsigned reasons = OT_PATH_GUARD;
+    if (budget.wind_projection == 0. && capture.has(opentriplex::CaptureLimit::NoAuthority))
+        reasons |= OT_WIND_UNREACHABLE;
+    return reasons;
+}
+
 unsigned shape_references(OtModeState& state, unsigned axes, const OtModeInput& input,
                           const OtTrack& nominal, OtSetpoint& route, OtModeReport& result)
 {
@@ -273,6 +315,18 @@ unsigned shape_references(OtModeState& state, unsigned axes, const OtModeInput& 
     const auto previous = state;
     const bool geometric = !((axes | state.axes) & OT_VERTICAL_AXIS);
     height_reference(state, axes, selection, route, result);
+    const double initial_climb_accel = route.climb_accel;
+    if ((axes | state.axes) & OT_LATERAL) {
+        // Include the acceleration of this height selection or rejoin.
+        // A new lateral request is rejected as a unit. A stale tangent
+        // alone must not cancel a valid speed or altitude selection.
+        unsigned guard = corridor_guard(input, route, nominal);
+        if (state.path_lock == OT_CORRIDOR_LOCK)
+            guard |= OT_PATH_GUARD;
+        if (guard && (axes & OT_LATERAL))
+            return guard;
+        result.flags |= guard;
+    }
     WindSolution wind{};
     if (axes) {
         const auto reason = wind_goal(selection, input, route, nominal.bearing, geometric, wind);
@@ -313,6 +367,13 @@ unsigned shape_references(OtModeState& state, unsigned axes, const OtModeInput& 
         height_reference(state, axes, selection, route, result);
         if (!(result.rejoining & OT_VERTICAL_AXIS) && !retime(route))
             return OT_VERTICAL_PATH_LIMIT;
+        // Changing speed on a slope also changes the upward acceleration
+        // and hence the drift while the bank reverses. Recheck the final
+        // candidate against the mission line, never the moving tangent.
+        if (route.request.path.kind == OT_TANGENT && route.climb_accel != initial_climb_accel) {
+            if (const auto guard = corridor_guard(input, route, nominal))
+                return guard;
+        }
     }
     if (axes) {
         // An admissible destination can still require an inadmissible
@@ -369,27 +430,6 @@ unsigned admission(OtModeState& state, const OtModeInput& x, const OtSetpoint& r
         result.flags |= OT_SELECTION_INVALID;
         return 0;
     }
-    // Stop turning away before using the full route corridor. Latch until
-    // the operator releases the lateral selection to prevent chatter.
-    if (axes & OT_LATERAL) {
-        const auto& guard = route.request.corridor;
-        const double width = guard.half_width_m > 0. ? fmin(40., .8 * guard.half_width_m) : 40.;
-        const auto capture = opentriplex::assess_track_capture(
-            {.error_m = nominal.error,
-             .along_mps = nominal.along,
-             .across_mps = nominal.across,
-             .curvature_per_m = nominal.curvature,
-             .lateral_limit_mps2 = fmin(x.ground.lateral_budget, lateral_budget),
-             .half_width_m = width,
-             .response_s = fmax(1.5, guard.response_s)});
-        if (x.corridor_held || capture.restricted() || capture.margin_m <= 0. ||
-            fabs(route.cross_track) >= width)
-            state.path_lock = OT_CORRIDOR_LOCK;
-    }
-    if (state.path_lock == OT_CORRIDOR_LOCK) {
-        result.flags |= OT_PATH_GUARD;
-        return 0;
-    }
     return axes;
 }
 } // namespace
@@ -427,6 +467,26 @@ extern "C" bool ot_select_modes(OtModeState *state, const OtModeInput *input, Ot
             next.path_lock = OT_SELECTION_UNLOCKED;
         if (!wind_reference(next, x, nominal, route, result))
             return false;
+    } else if (!straight && (loiter || route.phase == OT_ENROUTE) &&
+               route.request.path.kind == OT_ORBIT && route.request.intent == OT_CRUISE &&
+               next.axes) {
+        // No managed speed authority on this arc. The last selected
+        // speed and height cannot jump to trim at a tangent. The route
+        // regains lateral ownership, with normal bank and heading limits.
+        if (!ok(route.speed, 40., 75.) || route.acceleration != 0. || route.climb != 0. ||
+            route.climb_accel != 0.)
+            return false;
+        result.flags |= OT_SELECTION_INTERRUPTED;
+        if (requested(x.selection))
+            result.flags |= OT_SELECTION_INHIBITED;
+        next.path_lock = requested(x.selection) ? OT_GATE_LOCK : OT_SELECTION_UNLOCKED;
+        next.wind_active = 0;
+        next.course_rad = nominal.bearing;
+        height_reference(next, 0u, x.selection, route, result);
+        speed_reference(next, 0u, {}, route, result);
+        next.axes = result.rejoining;
+        if (result.rejoining)
+            result.flags |= OT_REJOINING;
     } else if (!straight) {
         if (requested(x.selection))
             result.flags |= OT_SELECTION_INHIBITED;
@@ -451,17 +511,34 @@ extern "C" bool ot_select_modes(OtModeState *state, const OtModeInput *input, Ot
             next.height_m = route.altitude;
         if (!(next.axes & OT_SPEED_AXIS))
             next.speed_mps = route.speed;
-        const unsigned axes = admission(next, x, route, nominal, result);
-        const auto before_selection = next;
-        const unsigned restriction = shape_references(next, axes, x, nominal, route, result);
-        if (restriction) {
-            // Reject the selection as a unit. Resume from the last actual
-            // output, never from a tentative height or course update.
-            route = *target;
-            next = before_selection;
-            result = {.flags = restriction};
-            if (shape_references(next, 0, x, nominal, route, result))
+        unsigned axes = admission(next, x, route, nominal, result);
+        auto baseline = next;
+        unsigned reasons = result.flags;
+        // At most two distinct vetoes: a new selection and an unsafe
+        // lateral rejoin. Each is removed once. Always restart from the
+        // last publication so neither rate limit advances twice.
+        for (unsigned trial = 0; trial < 3u; ++trial) {
+            const unsigned veto = shape_references(next, axes, x, nominal, route, result);
+            if (!veto)
+                break;
+            if (trial == 2u)
                 return false;
+            if ((veto & OT_PATH_GUARD) && !(axes & OT_LATERAL)) {
+                // A veto on the rejoin alone keeps allowed independent
+                // axes and preserves a gate lock or an operator release.
+                if (reasons & OT_PATH_GUARD)
+                    return false;
+            } else {
+                if (!axes)
+                    return false;
+                if (veto & OT_PATH_GUARD)
+                    baseline.path_lock = OT_CORRIDOR_LOCK;
+                axes = 0u;
+            }
+            reasons |= veto;
+            route = *target;
+            next = baseline;
+            result = {.flags = reasons};
         }
         if (result.rejoining)
             result.flags |= OT_REJOINING;

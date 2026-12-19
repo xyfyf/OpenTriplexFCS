@@ -57,7 +57,7 @@ plan.waypoints[1] = {.north_m = 4500., .height_m = 12.};
 - 从位置保持进入前转时，沿航线向前偏 0.8 米会带来 −0.20 米/秒² 的回正指令。`OT_LAUNCH_CAPTURE` 将下一帧修正到 −0.197，退至零后才允许前向速度增加。主动返转和严重保护可以直接中止这个过程。此处限制的是参考值的变化，实际加加速度仍取决于机体响应。
 - [VerticalPath.cpp](../engineering/control/VerticalPath.cpp)以沿航线距离 `s` 定义五次高度曲线。改变速度时，[选速重算](../engineering/control/PathRetiming.cpp)同时检查整段限制，并按 `h′v` 和 `h″v² + h′a` 更新爬升率和垂直加速度。查看 `vertical_path.max_speed_mps`。高度或垂速选模接管后，原曲线不再独立下发垂直指令。
 - [EnergyProtection.cpp](../engineering/control/EnergyProtection.cpp)在推力受限、低于目标空速、功率不足且动能持续损失 30 帧后，降低正爬升上限，保留推进需求并抑制同方向积分。连续恢复 100 帧后才逐步放宽。查看 `wing.energy_guard`。
-- [CorridorProtection.cpp](../engineering/control/CorridorProtection.cpp)在选择航向后仍按原始直线或圆弧检查横向余量，按剩余横向控制能力修正指令。仅余两路时，[保护协商](../engineering/control/ProtectionVote.cpp)要求选中一套同时满足两路约束的完整指令。若保速和横向修正要求选中不同通道，本帧拒绝发布。
+- [CorridorProtection.cpp](../engineering/control/CorridorProtection.cpp)在选择航向后仍按原始直线或圆弧检查两侧余量。[保护协商](../engineering/control/ProtectionVote.cpp)从完整候选指令中筛选同时满足支持通道的爬升上限、横向边界和转弯速度区间的方案。找不到一致方案或有两组互相矛盾的选择时拒绝发布。
 
 ### 返转、停止和允许下降是三个判断
 
@@ -91,9 +91,28 @@ const CruiseReview review = review_cruise(aircraft, route, air);
 打开 [wind_client](../engineering/control/client/wind.cpp) 就能读懂一次决策。计划地速 60 米/秒、授权调整 ±6 米/秒、逆风 20 米/秒，真空速上限 77 米/秒，则可行地速区间为 54 至 57 米/秒。目标选 57。首个 5 毫秒周期结束时，参考地速是 59.9999925 米/秒，加速度为 −0.003 米/秒²。参考值移动期间，能量控制和实测速度保护继续生效。
 
 - [WindTriangle.cpp](../engineering/control/WindTriangle.cpp)把风投影到要求的地面航迹方向。水平对空速度为 `(地速 − 顺风分量, −横风分量)`，向上的对空速度为 `爬升率 + 向下风速`。同时求满足前向分量至少 5 米/秒、偏流角不超过 0.34 弧度、真空速和授权地速上下限的区间。风向量指向空气流动方向。求解器返回最接近计划的可行速度，或明确报告无解。
-- 把 `FlightPlan::wind_speed_margin_mps` 设为大于 0 且不超过 12 的值，即可启用 [WindDirector.cpp](../engineering/control/WindDirector.cpp)。默认值为零。各通道独立计算维持升力所需的最低空速。自动调速用于固定翼接管后的等高直线和末端盘旋，盘旋还需满足 `V²/R ≤ 1.25 米/秒²`。直线在转弯或减速前，按授权最高速度至少预留 16 秒的距离回到计划速度。人工选速沿用已有速度历史。参考加速度和加加速度上限分别为 1.2 米/秒² 和 0.6 米/秒³。
+- 把 `FlightPlan::wind_speed_margin_mps` 设为大于 0 且不超过 12 的值，可授权固定翼接管后在等高航段自动调速。默认值为零。各通道独立计算最低空速。[WindDirector.cpp](../engineering/control/WindDirector.cpp)处理普通直线和末端盘旋，盘旋满足 `V²/R ≤ 1.25 米/秒²`。普通直线在下一门限前按授权最高速度预留至少 16 秒的回归距离。进入有限圆弧的预瞄范围时由下述算法接管。参考加速度和加加速度上限分别为 1.2 米/秒² 和 0.6 米/秒³。
 - 对比 `FlightOutput::wind.goal_mps` 与 `target_ground_speed_mps`，目标值需要结合有效区间解读。授权范围内无解时，`OT_WIND_BLOCKED` 触发 `OT_WIND_LIMIT`，持续不利的观测计入固定翼连续 20 帧返转判断。中间速度或航迹仍可能越限，不能仅凭最终目标可行就解除保护。可直接看[几何算例](../engineering/control/test_wind_triangle.cpp)、[选模交接](../engineering/control/test_wind_director.cpp)和[三路表决](../engineering/control/test_pilot.cpp)。
 
+
+## 怎样决定入弯速度
+
+[turn_client](../engineering/control/client/turn.cpp) 从北向东右转 90°，半径 3,600 米，计划地速 60 米/秒，授权调整 ±8 米/秒。运行示例时只需编译两个库和调用程序。下表每行都可以单独核对。
+
+| 看哪个值 | 读哪个实现 | 本例怎么算 |
+|---|---|---|
+| `turn.goal_mps` | [TurnWind.cpp](../engineering/control/TurnWind.cpp) | 向西吹 20 米/秒，出口正逆风，77 米/秒的真空速上限将地速压到 57。换成北、东风速分量各 −14 米/秒，两个端点都能飞 60，但转到 45° 时上限为 57.201。 |
+| `turn.reference_motion_m` | [SpeedChange.cpp](../engineering/control/SpeedChange.cpp) | 从 60 减到 57，用 2 秒增大制动、0.5 秒保持、2 秒释放。解析行程为 263.25 米。若进入时已经在加速，先算释放这部分加速度需要的余量。 |
+| `turn.required_m` | [TurnSchedule.cpp](../engineering/control/TurnSchedule.cpp) | 同时检查已发布参考和实测沿程地速，取较大的需求。加上 0.5 秒响应、四个控制周期和 90 米滚转预瞄，预留 `60 × (4.5 + 0.5 + 0.020) + 90 = 391.20 m`。 |
+| `turn.speed_mps` | [TurnDirector.cpp](../engineering/control/TurnDirector.cpp) | 切点还在 650 米外，首帧给出 59.9999925 米/秒。若切点处仍在手选速度或高度回归过程中，沿用上一帧速度、加速度和爬升率。横向回到原航线，滚转和偏航继续限速。 |
+
+短直线连接的多个转弯共同求解一个地速区间。两个反向弯之间只有 50 米直线时，第一弯的滚转预瞄会延续到第二弯内 40 米。两侧曲率梯度可能叠加，此时按两倍单弯上界计算。见[连弯算例](../engineering/control/test_turn_schedule.cpp)。出弯还要留出恢复计划速度的距离，不能占用末端制动段。
+
+当 `turn.flags` 非零时，读取 `FlightOutput::turn`。没有公共速度、入弯或出弯距离不足、加速度释放会超出授权速度范围，都会触发 `OT_WIND_LIMIT`。只有速度变化权限暂时丢失时，按加加速度限制退掉原加速度。保持或恢复控制权须继续满足机翼和分配保护。示例假定风在圆弧内均匀，速度轨迹、响应和滚转速率均未经实机辨识。
+
+### 为什么横向距离也会不够
+
+直线半宽 40 米，已向右偏 30 米，沿程速度 60 米/秒，仍向右漂 4 米/秒。若响应耗时 0.5 秒、横向能力为 1 米/秒²，只算等待和制动会刚好用完剩余的 10 米。[RollBudget.cpp](../engineering/control/RollBudget.cpp) 还考虑实测坡度角、相对气流投影和反向滚转。假定从水平以 0.30 弧度/秒建立左坡度，另需 0.339 秒，最终余量为 **−1.373 米**。看[双侧边界算例](../engineering/control/test_roll_budget.cpp)，可以比较初始向左和向右倾斜时的区别。这个局部估计将曲率、沿程速度和气流方向暂时视为常量。
 
 ## 顺着一帧看交接判据
 

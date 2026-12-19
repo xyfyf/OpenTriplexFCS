@@ -5,6 +5,8 @@
 #include "CorridorProtection.hpp"
 #include "PathRetiming.hpp"
 #include "Reload.hpp"
+#include "TurnDirector.hpp"
+#include "WindDirector.hpp"
 #include <cmath>
 
 namespace opentriplex
@@ -164,6 +166,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
         .approach = result.target.approach,
         .tangent = result.target.tangent,
         .wind = result.guidance.wind,
+        .turn = result.guidance.turn,
         .thrust_bound_n = transfer.rotor.thrust_bound_n,
         .launch = result.target.launch,
         .target_acceleration_mps2 = result.target.acceleration,
@@ -340,6 +343,49 @@ bool FlightController::confirms_reload(const SensorFrame& frame, const FlightOut
     return observe_reload(estimate(sample, aircraft_), pilot_.previous, control, limits, roll,
                           repeated, observation) &&
            same_reload_observation(out.wing.reload, observation);
+}
+
+bool FlightController::confirms_turn(const SensorFrame& frame,
+                                     const FlightOutput& out) const noexcept
+{
+    const auto& plan = pilot_.plan;
+    if (check_epoch(frame.number, frame.release_us) != FrameStatus::Accepted ||
+        out.frame != frame.number || out.selected_lane >= lane_count || out.voting_mask > 7u ||
+        out.isolated_mask > 7u || !(out.voting_mask & (1u << out.selected_lane)) ||
+        !(out.voting_mask & (out.voting_mask - 1u)) || (out.voting_mask & out.isolated_mask) ||
+        qualify(frame, out.selected_lane) != LaneHealth::Available || plan.count > OT_MAX_LEGS ||
+        out.leg >= plan.count)
+        return false;
+    const auto& lane = pilot_.lane[out.selected_lane];
+    const auto& leg = plan.leg[out.leg];
+    auto prior = lane.director;
+    wing::inherit_issued_speed(pilot_, prior);
+    const bool monitored = plan.wind_speed_margin_mps > 0. && out.route_phase == OT_ENROUTE &&
+                           !out.launch.flags && leg.initial_h == leg.final_h &&
+                           lane.control.wing.mode == OT_WING && !lane.control.wing.returning;
+    if (!monitored)
+        return same_turn_report(out.turn, {});
+    const auto& sample = frame.lanes[out.selected_lane];
+    const auto& q = sample.navigation.attitude;
+    const double bank = std::atan2(2. * (q.w * q.x + q.y * q.z), 1. - 2. * (q.x * q.x + q.y * q.y));
+    const auto expected = wing::review_turn(plan, prior, estimate(sample, aircraft_),
+                                            lane.control.wing, out.leg, bank);
+    if (!expected || !same_turn_report(out.turn, expected->turn))
+        return false;
+    if (!out.turn.flags)
+        return true;
+    const auto& wind = sample.air.wind_mps;
+    return out.wind.status == OT_WIND_OFF &&
+           wing::valid_wind_report(out.wind, wind.north, wind.east, wind.down, out.target_climb_mps,
+                                   out.target_ground_speed_mps, out.protection_flags) &&
+           !out.selected_axes && out.rejoining_axes == expected->rejoining &&
+           out.target_height_m == expected->height_m &&
+           out.target_course_rad == expected->course_rad &&
+           out.target_ground_speed_mps == out.turn.speed_mps &&
+           out.target_acceleration_mps2 == out.turn.acceleration_mps2 &&
+           out.target_climb_mps == expected->climb_mps &&
+           out.target_climb_accel_mps2 == expected->climb_accel_mps2 &&
+           (!turn_blocked(out.turn) || (out.protection_flags & OT_WIND_LIMIT));
 }
 
 FrameStatus FlightController::check_epoch(FrameNumber frame, Microseconds release_us) const noexcept

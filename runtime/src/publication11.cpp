@@ -9,6 +9,7 @@
 #include "ThrustBounds.hpp"
 #include "EnergyProtection.hpp"
 #include "CorridorProtection.hpp"
+#include "RollBudget.hpp"
 #include "ProtectionVote.hpp"
 #include "wing_internal.h"
 #endif
@@ -176,8 +177,11 @@ static bool matches_flow(const F11Sense& sample, const OtWingCommand& wing)
     rotate11(sample.nav.q, relative, true, air);
     const double alpha = rm11_atan2(air[2], fmax(1., air[0]));
     const double beta = rm11_atan2(air[1], fmax(1., rm11_hypot(air[0], air[2])));
-    return flow.history.active && flow.history.alpha_rad == alpha &&
-           flow.history.beta_rad == beta && wing.lateral_limit <= 1.4 * flow.bank_fraction &&
+    double attitude[3];
+    euler11(sample.nav.q, attitude);
+    return flow.history.active && ::wing::flow_pitch_matches(flow, attitude[1]) &&
+           flow.history.alpha_rad == alpha && flow.history.beta_rad == beta &&
+           wing.lateral_limit <= 1.4 * flow.bank_fraction &&
            (!flow.limiting || wing.roll_rate_ff == 0.) &&
            wing.pitch_upper <= flow.pitch_ceiling_rad;
 }
@@ -201,7 +205,15 @@ static bool matches_corridor(const F11Sense& sample, const OtFlightRequest& requ
                                 .ve = sample.nav.v[1],
                                 .lateral_budget = 1.4};
     OtTrack observed{};
-    return report.active && ot_track(&request.corridor_path, &data, &observed) &&
+    double attitude[3];
+    euler11(sample.nav.q, attitude);
+    if (!report.active || !ot_track(&request.corridor_path, &data, &observed))
+        return false;
+    const auto roll = opentriplex::roll_observation(
+        observed.course, attitude[0], wing.load.vertical_mps2, sample.wind[0], sample.wind[1]);
+    return report.bank_rad == roll.bank_rad && report.vertical_mps2 == roll.vertical_mps2 &&
+           report.wind_along_mps == roll.wind_along_mps &&
+           report.wind_across_mps == roll.wind_across_mps &&
            report.limits.half_width_m == request.corridor.half_width_m &&
            report.limits.response_s == request.corridor.response_s &&
            report.error_m == observed.error && report.course_rad == observed.course &&

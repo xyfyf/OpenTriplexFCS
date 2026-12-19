@@ -64,6 +64,7 @@ bool follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *position, Ot
 
 bool valid_flow(const OtFlowHistory& history);
 bool valid_flow_report(const OtFlowProtection& report);
+bool flow_pitch_matches(const OtFlowProtection& report, double measured_pitch);
 bool flow_consistent(const OtWingCommand& command);
 void protect_flow(OtWing& state, const OtWingInput& input, OtWingCommand& command, bool fresh);
 void measure_airspeed(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh);
@@ -78,6 +79,8 @@ bool preview_turn(const OtPlan& plan, OtCursor& cursor, double progress, OtTurnP
 bool valid_preview(const OtFlightRequest& request);
 bool capture(double& value, double& rate, double target, double target_rate, double peak,
              double limit, double lower, double upper);
+// Shed the published acceleration without starting an opposite ramp.
+void release_acceleration(double& speed, double& acceleration) noexcept;
 bool guided_track(const OtPath& path, const OtTrackSample& sample, const OtTurnPreview& turn,
                   OtTrack& result);
 } // namespace wing

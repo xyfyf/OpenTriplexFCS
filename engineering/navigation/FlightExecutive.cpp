@@ -213,9 +213,13 @@ bool FlightExecutive::valid_proposal() const noexcept
         return false;
     if (launch) {
         const unsigned expected = launch & OT_LAUNCH_ACQUIRED ? OT_ENROUTE : OT_DEPART;
+        const auto& residual = out.residual_torque_nm;
+        const bool allocated = std::abs(out.residual_thrust_n) <= 150. &&
+                               std::abs(residual.forward) <= 150. &&
+                               std::abs(residual.right) <= 150. && std::abs(residual.down) <= 50.;
         if ((out.launch.stable_samples &&
-             !wing_ready(out.mode, out.protection_flags, out.energy_weight, out.bank_weight,
-                         out.heading_weight)) ||
+             (!allocated || !wing_ready(out.mode, out.protection_flags, out.energy_weight,
+                                        out.bank_weight, out.heading_weight))) ||
             out.leg || out.selected_axes || out.rejoining_axes ||
             (aborting ? (!out.diverted || !out.returning || out.route_phase < OT_BRAKE)
                       : out.route_phase != expected) ||

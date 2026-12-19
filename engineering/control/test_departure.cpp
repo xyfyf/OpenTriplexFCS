@@ -35,7 +35,7 @@ struct Frame {
             assert(state.speed_mps == 0. && state.acceleration_mps2 == 0.);
         } else
             assert(report.acceleration_mps2 == state.acceleration_mps2);
-        assert(std::abs(report.jerk_mps3) <= .6000001);
+        assert(std::abs(report.jerk_mps3) <= .6 + 1.e-10);
     }
 
     void advance(unsigned elapsed = 1u)
@@ -379,6 +379,19 @@ void smooth_speed_capture()
     f.advance();
     assert(f.report.reference_mps == 60. && f.report.acceleration_mps2 == 0.);
     assert(std::abs(f.report.jerk_mps3 + .24) < 1.e-10);
+
+    // Just more than one tick of release. Rounding the small residual
+    // directly to zero would require 0.60000001 m/s^3.
+    Frame extra;
+    extra.accept();
+    extra.point.along_mps = 60.;
+    extra.state.acceleration_mps2 = .00300000005;
+    extra.state.speed_mps = 60. - .00300000005 * .00300000005 / 1.2;
+    extra.advance();
+    assert(extra.report.acceleration_mps2 > 0.);
+    assert(std::abs(extra.report.jerk_mps3 + .6) < 1.e-10);
+    extra.advance();
+    assert(extra.report.reference_mps == 60. && extra.report.acceleration_mps2 == 0.);
 }
 } // namespace
 

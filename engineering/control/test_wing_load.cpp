@@ -102,7 +102,10 @@ void shared_lift()
     close(level.load.available_mps2, available);
     close(level.load.climb_limit_mps2, .6);
     close(level.load.vertical_mps2, g);
-    close(level.lateral_limit, std::sqrt(available * available - g * g));
+    // Full lift permits more bank than the 0.24 rad reference stop.
+    assert(std::sqrt(available * available - g * g) > g * std::tan(.24));
+    close(level.lateral_limit, g * std::tan(.24));
+    close(level.track.bank, .24);
     close(level.track.lateral, level.lateral_limit);
     close(level.track.yaw_rate, level.track.lateral / speed);
     assert(level.flags & OT_BANK_LIMIT);

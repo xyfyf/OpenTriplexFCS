@@ -45,6 +45,33 @@ typedef struct {
     double bearing_rad, goal_heading_rad, acceleration_mps2;
 } OtWindReport;
 
+/* One target for all tangents in a group of close, level fly-by turns.
+ * A zero flags field means that ordinary speed guidance still owns it. */
+enum OtTurnFlag {
+    OT_TURN_ACTIVE = 1u,
+    OT_TURN_INSIDE = 2u,
+    OT_TURN_GROUP = 4u,
+    OT_TURN_REVERSAL = 8u,
+    OT_TURN_NO_SPEED = 16u,
+    OT_TURN_ENTRY_SHORT = 32u,
+    OT_TURN_EXIT_SHORT = 64u,
+    OT_TURN_NO_AUTHORITY = 128u,
+    OT_TURN_ADJUSTING = 256u,
+    OT_TURN_MEASURED = 512u,
+    OT_TURN_ENVELOPE = 1024u,
+    OT_TURN_ROLLOUT = 2048u, /* a previous arc still contributes to roll feed-forward */
+    OT_TURN_REJOIN = 4096u   /* acquire turn speed from an existing selection */
+};
+typedef struct {
+    unsigned flags, constraints, first_leg, last_leg, turns;
+    double distance_to_entry_m, preview_m, exit_room_m;
+    double min_ground_mps, max_ground_mps, goal_mps;
+    double speed_mps, acceleration_mps2, measured_along_mps;
+    double reference_motion_m, measured_motion_m;
+    double required_m, margin_m, exit_required_m;
+    double max_lateral_mps2, max_roll_rate_rad_s;
+} OtTurnReport;
+
 typedef struct {
     uint32_t issued_frame;
     unsigned lateral, vertical, speed_mode;
@@ -64,6 +91,7 @@ typedef struct {
     double min_tas_mps;
     double wind_speed_margin_mps; /* zero selects manual/plan modes only */
     unsigned corridor_held;       /* previous accepted protection on the original path */
+    double bank_rad;              /* measured right bank, retained during LNAV selection */
 } OtModeInput;
 
 typedef struct {
@@ -80,6 +108,7 @@ typedef struct {
     unsigned selected, rejoining, flags;
     double course_rad, ground_speed_mps, height_m, climb_mps;
     OtWindReport wind;
+    OtTurnReport turn;
 } OtModeReport;
 
 #ifdef __cplusplus

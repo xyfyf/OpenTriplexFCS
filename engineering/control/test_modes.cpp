@@ -141,6 +141,246 @@ void gate_reentry()
     assert(f.report.selected == OT_SPEED_AXIS);
 }
 
+void corridor_overrides_rejoin()
+{
+    for (double side : {-1., 1.}) {
+        Fixture f;
+        f.input.selection = {.lateral = OT_TRACK_SELECT, .angle_rad = side * .20};
+        f.input.ground.east = f.plan.cross_track = side * 39.;
+        f.input.ground.ve = side * 1.5;
+        f.state = {.axes = OT_LATERAL | OT_SPEED_AXIS,
+                   .course_rad = side * .20,
+                   .speed_mps = 61.,
+                   .acceleration_mps2 = -.10};
+        f.update();
+        assert((f.report.flags & OT_PATH_GUARD) && f.report.rejoining == OT_SPEED_AXIS);
+        assert(f.target.request.path.kind == OT_LINE && f.target.speed > 60.9);
+        OtTrack command{};
+        assert(ot_track(&f.target.request.path, &f.input.ground, &command));
+        assert(command.lateral * side < 0.);
+
+        Fixture climb;
+        climb.input.selection = f.input.selection;
+        climb.input.ground.east = climb.plan.cross_track = side * 20.6;
+        climb.input.bank_rad = side * .15;
+        climb.plan.request.corridor = {35., 1.5};
+        climb.plan.climb_accel = .5;
+        climb.update();
+        assert((climb.report.flags & OT_PATH_GUARD) && !climb.report.selected);
+    }
+}
+
+Fixture approaching_edge(double side)
+{
+    Fixture f;
+    f.plan.request.frame = 100u;
+    f.input.selection = {.issued_frame = 100u, .lateral = OT_TRACK_SELECT, .angle_rad = side * .2};
+    f.input.ground.east = f.plan.cross_track = side * 39.;
+    f.input.ground.ve = side * 1.5;
+    f.state = {.frame = 100u,
+               .axes = OT_LATERAL | OT_VERTICAL_AXIS | OT_SPEED_AXIS,
+               .course_rad = side * .2,
+               .height_m = 22.,
+               .climb_mps = .30,
+               .speed_mps = 61.,
+               .acceleration_mps2 = -.10};
+    return f;
+}
+
+void check_handoff(const Fixture& f, double side, bool retained = false)
+{
+    // A corridor intervention drops the stale lateral tangent. The
+    // other two references advance exactly once from the last output.
+    constexpr unsigned remaining = OT_VERTICAL_AXIS | OT_SPEED_AXIS;
+    assert(f.report.flags & OT_PATH_GUARD);
+    assert(f.report.selected == (retained ? remaining : 0u));
+    assert(f.report.rejoining == (retained ? 0u : remaining));
+    assert(bool(f.report.flags & OT_REJOINING) == !retained);
+    assert(f.state.axes == remaining && f.target.request.path.kind == OT_LINE);
+    assert(f.state.course_rad == f.report.course_rad && f.report.course_rad * side < 0.);
+    OtTrack command{};
+    assert(ot_track(&f.target.request.path, &f.input.ground, &command));
+    assert(command.lateral * side < 0.);
+    const double direction = retained ? 1. : -1.;
+    const double climb = .30 + direction * .5 * dt;
+    const double acceleration = -.10 + direction * .6 * dt;
+    assert(std::abs(f.target.climb - climb) < 1.e-12);
+    assert(std::abs(f.target.climb_accel - direction * .5) < 1.e-12);
+    assert(std::abs(f.target.altitude - (22. + .5 * dt * (.30 + climb))) < 1.e-12);
+    assert(std::abs(f.target.acceleration - acceleration) < 1.e-12);
+    assert(std::abs(f.target.speed - (61. + .5 * dt * (-.10 + acceleration))) < 1.e-12);
+    assert(f.state.height_m == f.target.altitude && f.state.climb_mps == f.target.climb);
+    assert(f.state.speed_mps == f.target.speed &&
+           f.state.acceleration_mps2 == f.target.acceleration);
+}
+
+void rejected_tangents()
+{
+    for (double side : {-1., 1.}) {
+        auto released = approaching_edge(side);
+        released.input.selection = {};
+        released.update();
+        check_handoff(released, side);
+        assert(released.state.path_lock == OT_SELECTION_UNLOCKED);
+
+        auto expired = approaching_edge(side);
+        expired.input.selection.issued_frame -= OT_SELECTION_MAX_AGE;
+        expired.update(false);
+        check_handoff(expired, side);
+        assert(expired.report.flags & OT_SELECTION_EXPIRED);
+
+        auto inhibited = approaching_edge(side);
+        inhibited.input.established = 0u;
+        inhibited.update();
+        check_handoff(inhibited, side);
+        assert(inhibited.report.flags & OT_SELECTION_INHIBITED);
+
+        auto invalid = approaching_edge(side);
+        invalid.input.selection.angle_rad = std::numeric_limits<double>::quiet_NaN();
+        invalid.update();
+        check_handoff(invalid, side);
+        assert(invalid.report.flags & OT_SELECTION_INVALID);
+
+        auto gate = approaching_edge(side);
+        gate.input.distance_to_gate = 200.;
+        gate.update();
+        check_handoff(gate, side);
+        assert((gate.report.flags & OT_GATE_APPROACH) && gate.state.path_lock == OT_GATE_LOCK);
+        gate.input.distance_to_gate = 4000.;
+        gate.input.ground.east = gate.input.ground.ve = gate.plan.cross_track = 0.;
+        gate.update();
+        assert(!gate.report.selected && (gate.report.flags & OT_GATE_APPROACH));
+        gate.input.selection = {};
+        gate.update();
+        assert(gate.state.path_lock == OT_SELECTION_UNLOCKED);
+
+        // Explicit LNAV with two independently valid selections keeps
+        // those axes. A separate TAS rejection must retain both reasons.
+        auto lnav = approaching_edge(side);
+        lnav.input.selection = {.lateral = OT_LNAV,
+                                .vertical = OT_ALTITUDE_SELECT,
+                                .speed_mode = OT_GROUND_SPEED,
+                                .height_m = 30.,
+                                .speed_mps = 64.};
+        auto low = lnav;
+        auto high = lnav;
+        auto wind = lnav;
+        lnav.update();
+        check_handoff(lnav, side, true);
+        assert(lnav.state.path_lock == OT_SELECTION_UNLOCKED);
+        low.input.min_tas_mps = 55.;
+        low.input.selection.speed_mps = 45.;
+        low.update();
+        check_handoff(low, side);
+        assert(low.report.flags & OT_SELECTION_LOW_AIRSPEED);
+        high.input.ground.wind_n = -10.;
+        high.input.selection.speed_mps = 70.;
+        high.update();
+        check_handoff(high, side);
+        assert(high.report.flags & OT_SELECTION_HIGH_AIRSPEED);
+        wind.input.ground.wind_e = side * 30.;
+        wind.update();
+        check_handoff(wind, side);
+        assert(wind.report.flags & OT_WIND_UNREACHABLE);
+
+        // A rejected speed on a geometric climb must retain its
+        // vertical-path reason and re-time the original slope just once.
+        auto slope = approaching_edge(side);
+        slope.state.axes = OT_LATERAL | OT_SPEED_AXIS;
+        slope.input.selection = {.speed_mode = OT_GROUND_SPEED, .speed_mps = 65.};
+        slope.plan.profile = {20., 40., 0., 1200.};
+        slope.plan.progress = 600.;
+        slope.plan.altitude = 30.;
+        slope.plan.climb = 1.875;
+        slope.update();
+        assert((slope.report.flags & OT_PATH_GUARD) &&
+               (slope.report.flags & OT_VERTICAL_PATH_LIMIT));
+        assert(!slope.report.selected && slope.report.rejoining == OT_SPEED_AXIS);
+        assert(slope.target.request.path.kind == OT_LINE);
+        assert(std::abs(slope.target.acceleration + .103) < 1.e-12);
+        assert(std::abs(slope.target.climb - slope.target.speed / 32.) < 1.e-12);
+        assert(std::abs(slope.target.climb_accel - slope.target.acceleration / 32.) < 1.e-12);
+    }
+}
+
+void rejoin_authority()
+{
+    for (double side : {-1., 1.}) {
+        auto climb = approaching_edge(side);
+        climb.input.ground.east = climb.plan.cross_track = side * 20.6;
+        climb.input.ground.ve = 0.;
+        climb.input.bank_rad = side * .15;
+        climb.plan.request.corridor = {35., 1.5};
+        climb.plan.request.corridor_path = climb.plan.request.path;
+        climb.input.selection.vertical = OT_ALTITUDE_SELECT;
+        climb.input.selection.height_m = 30.;
+        // The route alone has room. This frame's selected upward
+        // acceleration would use it, so the whole request is rejected.
+        climb.update();
+        check_handoff(climb, side);
+        assert(climb.state.path_lock == OT_CORRIDOR_LOCK);
+
+        auto safe = approaching_edge(side);
+        safe.input.selection = {};
+        safe.input.ground.east = safe.input.ground.ve = safe.plan.cross_track = 0.;
+        auto held = safe;
+        safe.update();
+        assert(safe.target.request.path.kind == OT_TANGENT);
+        assert((safe.report.rejoining & OT_LATERAL) && !(safe.report.flags & OT_PATH_GUARD));
+        assert(std::abs(safe.report.course_rad - side * .2) <= dt / 60.);
+        held.input.corridor_held = 1u;
+        held.update();
+        assert(held.target.request.path.kind == OT_LINE && (held.report.flags & OT_PATH_GUARD));
+        assert(!(held.report.rejoining & OT_LATERAL) &&
+               held.state.path_lock == OT_SELECTION_UNLOCKED);
+    }
+}
+
+void retimed_capture()
+{
+    // At 20.83 m the original level-acceleration budget has 1.7 cm
+    // left. Retiming this slope with the last speed ramp consumes it.
+    for (const double side : {-1., 1.}) {
+        auto base = approaching_edge(side);
+        base.input.ground.east = base.plan.cross_track = side * 20.83;
+        base.input.ground.ve = 0.;
+        base.input.bank_rad = side * .15;
+        base.plan.request.corridor = {35., 1.5};
+        base.plan.request.corridor_path = base.plan.request.path;
+        base.plan.profile = {20., 40., 0., 1200.};
+        base.plan.progress = 600.;
+        base.plan.altitude = 30.;
+        base.plan.climb = 1.875;
+        base.state.axes = OT_LATERAL | OT_SPEED_AXIS;
+        base.state.speed_mps = 60.;
+        base.state.acceleration_mps2 = 1.;
+
+        auto safe = base;
+        safe.state.acceleration_mps2 = 0.;
+        safe.update();
+        assert(safe.report.selected == OT_LATERAL && !(safe.report.flags & OT_PATH_GUARD));
+
+        for (const auto& request : {OtSelection{}, base.input.selection,
+                                    OtSelection{.speed_mode = OT_GROUND_SPEED, .speed_mps = 62.},
+                                    OtSelection{.speed_mode = OT_GROUND_SPEED, .speed_mps = 65.}}) {
+            auto f = base;
+            f.input.selection = request;
+            f.update();
+            assert((f.report.flags & OT_PATH_GUARD) && f.target.request.path.kind == OT_LINE);
+            assert(f.state.axes == OT_SPEED_AXIS);
+            assert((f.state.path_lock == OT_CORRIDOR_LOCK) == (request.lateral == OT_TRACK_SELECT));
+            assert(bool(f.report.flags & OT_VERTICAL_PATH_LIMIT) == (request.speed_mps == 65.));
+            const bool retained = request.speed_mps == 62.;
+            assert(bool(f.report.selected & OT_SPEED_AXIS) == retained);
+            assert(bool(f.report.rejoining & OT_SPEED_AXIS) == !retained);
+            const double acceleration = retained ? 1.003 : .997;
+            assert(std::abs(f.target.acceleration - acceleration) < 1.e-12);
+            assert(std::abs(f.target.speed - (60. + .5 * dt * (1. + acceleration))) < 1.e-12);
+            assert(std::abs(f.target.climb_accel - acceleration / 32.) < 1.e-12);
+        }
+    }
+}
+
 void wind_triangle()
 {
     Fixture heading;
@@ -392,6 +632,29 @@ void airspeed_restrictions()
     assert(turning.target.request.path.kind == OT_LINE);
 }
 
+void arc_rejoin_without_speed_authority()
+{
+    for (const double direction : {-1., 1.}) {
+        Fixture f;
+        f.plan.request.path = {.kind = OT_ORBIT, .east = 3000., .radius = 3000.};
+        f.state = {.axes = 7u,
+                   .course_rad = .1,
+                   .height_m = 20. + direction,
+                   .climb_mps = direction,
+                   .speed_mps = 60. + direction * 2.,
+                   .acceleration_mps2 = direction * .5};
+        f.input.selection = {.speed_mode = OT_GROUND_SPEED, .speed_mps = 64.};
+        f.update();
+        assert(!f.report.selected && (f.report.flags & OT_SELECTION_INTERRUPTED));
+        assert(f.report.rejoining == (OT_SPEED_AXIS | OT_VERTICAL_AXIS));
+        assert(f.state.path_lock == OT_GATE_LOCK && f.target.request.path.kind == OT_ORBIT);
+        assert(std::abs(f.target.acceleration - direction * .497) < 1.e-12);
+        assert(std::abs(f.target.speed - (60. + direction * (2. + dt * .4985))) < 1.e-12);
+        assert(std::abs(f.target.climb - direction * .9975) < 1.e-12);
+        assert(std::abs(f.target.altitude - (20. + direction * (1. + dt * .99875))) < 1.e-12);
+    }
+}
+
 void lock_through_arc()
 {
     Fixture f;
@@ -488,6 +751,10 @@ void through_controller()
 int main()
 {
     admission();
+    corridor_overrides_rejoin();
+    rejected_tangents();
+    rejoin_authority();
+    retimed_capture();
     changing_speed_on_slope();
     gate_reentry();
     wind_triangle();
@@ -497,6 +764,7 @@ int main()
     moving_handoff();
     wrapping();
     airspeed_restrictions();
+    arc_rejoin_without_speed_authority();
     lock_through_arc();
     through_controller();
 }

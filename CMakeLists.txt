@@ -94,6 +94,9 @@ if(OPENTRIPLEX_RATE_PID)
             engineering/control/RotorSupport.hpp engineering/control/RotorDirector.hpp
             engineering/control/FinalApproach.hpp engineering/control/WindTriangle.hpp
             engineering/control/Departure.hpp engineering/control/TrackCapture.hpp
+            engineering/control/RollBudget.hpp engineering/control/TurnWind.hpp
+            engineering/control/SpeedChange.hpp
+            engineering/control/TurnSchedule.hpp
             engineering/control/EnergyProtection.hpp engineering/control/CorridorProtection.hpp
             engineering/control/VerticalPath.hpp
             engineering/control/Reload.hpp
@@ -112,7 +115,8 @@ if(OPENTRIPLEX_RATE_PID)
                               modes power_budget cruise_review air_data turn_preview rotor_director
                               flow_protection final_approach wind_triangle wind_director power_allocation
                               track_capture energy_protection departure corridor vertical_path reload
-                              yaw_reference tangent_brake)
+                              yaw_reference tangent_brake roll_budget turn_wind speed_change
+                              turn_schedule turn_director turn_release turn_vote reference_profile)
             set(test_name test_${name})
             if(name STREQUAL "rate")
                 set(test_name test_rate_pid)

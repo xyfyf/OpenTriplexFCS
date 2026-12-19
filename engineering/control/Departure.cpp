@@ -215,7 +215,7 @@ bool valid_launch_report(const OtLaunchReport& r) noexcept
         !between(r.reference_mps, 0., 75.) || r.lead_mps != r.reference_mps - r.along_mps ||
         ((r.flags & OT_LAUNCH_CAPTURE) ? !valid_capture(r)
                                        : !between(r.acceleration_mps2, 0., departure::peak)) ||
-        std::abs(r.jerk_mps3) > departure::jerk + 1.e-7 || !std::isfinite(r.jerk_mps3) ||
+        std::abs(r.jerk_mps3) > departure::jerk + 1.e-10 || !std::isfinite(r.jerk_mps3) ||
         !between(r.height_loss_m, -100., 100.) || !between(r.climb_mps, -30., 30.) ||
         !between(r.combined_fraction, -4., 5.) || !between(r.tilt_lag_rad, 0., F11_HALF_PI) ||
         !between(r.tilt_spread_rad, 0., F11_HALF_PI) ||

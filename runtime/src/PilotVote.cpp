@@ -8,7 +8,19 @@
 
 namespace opentriplex::pilot
 {
-static bool same_task(const Candidate *a, const Candidate *b, bool two_remaining = false)
+static wing::TurnReference speed_reference(const Candidate& lane)
+{
+    return {lane.target, lane.guidance};
+}
+
+static bool supported_by(const Candidate& proposal, const Candidate& supporter)
+{
+    return wing::respects_guards(proposal.action.wing, supporter.action.wing) &&
+           wing::respects_turn(speed_reference(proposal), speed_reference(supporter));
+}
+
+static bool same_task(const OtPlan& plan, const Candidate *a, const Candidate *b,
+                      bool two_remaining = false)
 {
     const unsigned approach = OT_APPROACH_ACTIVE | OT_APPROACH_RESTRICTED | OT_APPROACH_PAUSED;
     const unsigned tangent = OT_TANGENT_ACTIVE | OT_TANGENT_RESTRICTED | OT_TANGENT_PAUSED;
@@ -20,44 +32,114 @@ static bool same_task(const Candidate *a, const Candidate *b, bool two_remaining
            !((a->target.launch.flags ^ b->target.launch.flags) & launch) &&
            a->target.request.wind_blocked == b->target.request.wind_blocked &&
            same_segment(&a->target, &b->target) && a->guidance.selected == b->guidance.selected &&
-           (two_remaining ? f11_same_transfer(&a->action, &b->action)
-                          : f11_same_authority(&a->action, &b->action, false)) &&
+           f11_same_transfer(&a->action, &b->action) &&
+           wing::compatible_turns(plan, speed_reference(*a), speed_reference(*b), two_remaining) &&
+           wing::compatible_guards(a->action.wing, b->action.wing, two_remaining) &&
            fabs(a->target.altitude - b->target.altitude) <= .35 &&
            fabs(a->target.climb - b->target.climb) <= .20 &&
            fabs(a->target.speed - b->target.speed) <= .20;
 }
-static bool compatible(const Candidate c[3], const M11Offer p[3], unsigned a, unsigned b)
+
+// 一对支持者 / Use the same final check for a degraded pair and for
+// the sole pair left after checking all three complete proposals.
+static bool select_pair(const Candidate c[3], M11Ballot& ballot)
 {
-    M11Ballot ballot;
-    return same_task(c + a, c + b) && f11_same_authority(&c[a].action, &c[b].action, true) &&
-           m11_pick(p, (1u << a) | (1u << b), &ballot);
+    const unsigned first = ballot.votes & 1u ? 0u : 1u;
+    const unsigned second = ballot.votes & 4u ? 2u : 1u;
+    const bool first_allowed = supported_by(c[first], c[second]);
+    const bool second_allowed = supported_by(c[second], c[first]);
+    if (!first_allowed && !second_allowed)
+        return false;
+    if (first_allowed != second_allowed) {
+        ballot.selected = first_allowed ? first : second;
+        return true;
+    }
+    const auto preference =
+        wing::compare_protection(c[first].action.wing, c[second].action.wing, true);
+    if (preference == wing::Preference::Conflict)
+        return false;
+    if (preference != wing::Preference::Either)
+        ballot.selected = preference == wing::Preference::First ? first : second;
+    return true;
 }
 
-static bool choose(const Candidate c[3], const M11Offer p[3], unsigned live, M11Ballot *b)
+// 三路保护交集 / The medoid remains the first choice. If it violates
+// any supporter's hard limit, only another complete and independently
+// allocated command can replace it. No axis is spliced or reallocated.
+static bool select_group(const Candidate c[3], M11Ballot& ballot)
+{
+    if (ballot.pairs == 1u)
+        return select_pair(c, ballot);
+    const auto admissible = [&](unsigned lane) {
+        for (unsigned i = 0; i < 3; ++i)
+            if (!supported_by(c[lane], c[i]))
+                return false;
+        return true;
+    };
+    if (admissible(ballot.selected))
+        return true;
+    // With overlapping pairs the common vertex is the only proposal
+    // that agrees with both neighbours in physical command space.
+    if (ballot.pairs != 3u)
+        return false;
+    for (unsigned i = 0; i < 3; ++i)
+        if (i != ballot.selected && admissible(i)) {
+            ballot.selected = i;
+            return true;
+        }
+    return false;
+}
+
+// 重入要求整组有解。Three different winners of the three pair votes
+// can form a cycle. A returning lane must not interrupt a working pair
+// on its twentieth sample just because each pair separately has a winner.
+static bool reentry_group(const OtPlan& plan, const Candidate c[3], const M11Offer p[3])
+{
+    M11Ballot trial{};
+    if (!m11_pick(p, 7u, &trial) || trial.pairs != 3u)
+        return false;
+    for (unsigned i = 0; i < 3u; ++i) {
+        const unsigned j = (i + 1u) % 3u;
+        if (!same_task(plan, c + i, c + j) ||
+            !f11_same_authority(&c[i].action, &c[j].action, true) ||
+            !(supported_by(c[i], c[j]) || supported_by(c[j], c[i])))
+            return false;
+    }
+    return select_group(c, trial);
+}
+
+static bool choose(const OtPlan& plan, const Candidate c[3], const M11Offer p[3], unsigned live,
+                   M11Ballot *b)
 {
     if (!pair(live))
         return false;
     if (live != 7u) {
         const unsigned first = live & 1u ? 0u : 1u;
         const unsigned second = live & 4u ? 2u : 1u;
-        if (!same_task(c + first, c + second, true) || !m11_pick(p, live, b))
-            return false;
-        const auto preference =
-            wing::compare_protection(c[first].action.wing, c[second].action.wing, true);
-        if (preference == wing::Preference::Conflict)
-            return false;
-        if (preference != wing::Preference::Either)
-            b->selected = preference == wing::Preference::First ? first : second;
-        return true;
+        return same_task(plan, c + first, c + second, true) && m11_pick(p, live, b) &&
+               select_pair(c, *b);
     }
-    if (live == 7u && same_task(c, c + 1) && same_task(c, c + 2) && same_task(c + 1, c + 2))
-        return m11_pick(p, live, b);
+    if (same_task(plan, c, c + 1) && same_task(plan, c, c + 2) && same_task(plan, c + 1, c + 2)) {
+        if (!m11_pick(p, live, b))
+            return false;
+        if (select_group(c, *b))
+            return true;
+        if (b->pairs != 3u)
+            return false;
+        // The three measurements agree, but the constraints do not.
+        // Retain a unique pair only if neither of the two other pairs
+        // can supply a whole solution. Two groups remain ambiguous.
+    }
     unsigned found = 0;
     for (unsigned a = 0; a < 3; ++a)
         for (unsigned j = a + 1u; j < 3; ++j) {
             const unsigned mask = (1u << a) | (1u << j);
-            if ((live & mask) == mask && same_task(c + a, c + j) && m11_pick(p, mask, b))
+            M11Ballot pair_vote{};
+            if (same_task(plan, c + a, c + j) && m11_pick(p, mask, &pair_vote) &&
+                select_pair(c, pair_vote)) {
+                *b = pair_vote;
                 ++found;
+            }
         }
     // Two different candidate groups must not both claim the same frame.
     return found == 1u;
@@ -127,11 +209,8 @@ unsigned Cycle::vote()
             next[i] = baseline.lane[i];
             next[i].healthy = 0;
         } else if (quarantine & bit) {
-            unsigned a = (i + 1u) % 3u, b = (i + 2u) % 3u;
             bool matched = (geometry_mask & bit) && eligible == (7u ^ bit) &&
-                           compatible(candidates, proposed, a, b) &&
-                           compatible(candidates, proposed, i, a) &&
-                           compatible(candidates, proposed, i, b);
+                           reentry_group(baseline.plan, candidates, proposed);
             if (!matched)
                 next[i].healthy = 0;
             else if (next[i].healthy >= 19u) {
@@ -142,7 +221,7 @@ unsigned Cycle::vote()
                 ++next[i].healthy;
         }
     }
-    if (!choose(candidates, proposed, eligible, &ballot))
+    if (!choose(baseline.plan, candidates, proposed, eligible, &ballot))
         return F11_PILOT_CONSENSUS;
     if (input.rotor.evidence && !pair(ballot.votes & input.rotor.evidence))
         return F11_PILOT_CONSENSUS;

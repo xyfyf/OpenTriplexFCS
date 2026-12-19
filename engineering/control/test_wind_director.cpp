@@ -145,6 +145,35 @@ void circle()
     assert(!sample.target.request.wind_blocked && wind.status == OT_WIND_OFF);
 }
 
+void interrupted_acceleration()
+{
+    for (double sign : {-1., 1.}) {
+        Example sample;
+        sample.input.ground.wind_n = 20.; // empty interval at the lift floor
+        sample.state = {.axes = OT_SPEED_AXIS,
+                        .speed_mps = 60.,
+                        .acceleration_mps2 = sign * .0012,
+                        .wind_active = 1u};
+        sample.step();
+        assert(sample.report.wind.status == OT_WIND_BLOCKED);
+        const double released = 60. + sign * .0012 * .0012 / 1.2;
+        near(sample.target.speed, released);
+        assert(sample.target.acceleration == 0.);
+        sample.step();
+        near(sample.target.speed, released);
+        assert(sample.target.acceleration == 0.);
+
+        // Legal speed and acceleration separately, insufficient stopping
+        // room jointly. Reject before clipping the proposed speed.
+        sample.state.speed_mps = sign > 0. ? 74.999 : 40.001;
+        sample.state.acceleration_mps2 = sign * .5;
+        const auto before = sample.state;
+        ++sample.plan.request.frame;
+        assert(!ot_select_modes(&sample.state, &sample.input, &sample.plan, &sample.report));
+        assert(sample.state.frame == before.frame && sample.state.speed_mps == before.speed_mps);
+    }
+}
+
 void protection()
 {
     Example sample;
@@ -205,6 +234,7 @@ int main()
     straight();
     speed_ownership();
     circle();
+    interrupted_acceleration();
     protection();
     invalid();
 }
