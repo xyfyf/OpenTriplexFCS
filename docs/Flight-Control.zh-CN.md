@@ -22,6 +22,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/executive_client"
 "$b/client/link_client"
 "$b/client/inertial_client"
+"$b/client/power_client"
 ```
 
 ```cmake
@@ -32,6 +33,7 @@ target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(inertial_client PRIVATE OpenTriplex::Computer)
+target_link_libraries(power_client PRIVATE OpenTriplex::Computer)
 ```
 
 该目标导出 `OT_RATE_PID=1` 布局并链接数学库。所有编译单元必须使用同一 ABI。禁止直接序列化结构体填充字节或混用历史头文件。Windows 上两次配置均可加上 [Zig 构建选项](../runtime/CMAKE.md)。
@@ -61,6 +63,10 @@ flowchart TD
     E --> Q[Trim and quaternion attitude]
     L --> Q
     Q --> R[Body rate PID and feed-forward]
+    S1[Four supply zones and motor limits] --> P[Optional thrust ceilings]
+    Z --> P
+    P --> H
+    P --> A
     R --> A[Bounded thrust and surface allocation]
     A --> D[Independent effort reconstruction]
     D --> V[Vote on complete proposals]
@@ -185,6 +191,18 @@ if (suite.initialize(bus, config) == S_OK) {
 [供电计算](../engineering/control/test_power_budget.cpp)使用上一指令、投票通道读回、候选指令与外部给定的轴向空速上界估算功率上界。超过持续额定功率时，超出的千瓦数乘持续秒数，得到消耗的千焦数。低于持续额定功率时，只按配置比例恢复余额。预留量覆盖到下一帧的最晚发布时间。[研究模型](../runtime/src/supply11.cpp)无法推断电池电量、电机温度或供电丢失后的安全动作。[软件提交](../engineering/navigation/test_executive.cpp)不能证明设备收到指令、认证许可来源、代替后台看门狗或保证锁定后飞机安全。
 
 [局部投影](../engineering/navigation/LocalProjection.cpp)使用固定的纬度比例、跨越 ±180° 的经度差和平均海平面高度。GNSS 与航线使用相同的局部坐标。组合入口拒绝对准原点不一致、航段或盘旋极值超出 ±5 公里以及新制动线终点越界的情况。可对照[跨经线和盘旋用例](../engineering/navigation/test_projection.cpp)。这些限制仅覆盖局部几何范围，跟踪误差与障碍物需另行检查。
+
+### 一台电机降额，推力怎么重新分配
+
+从 [power_client](../engineering/control/client/power.cpp) 开始读。质量 2,400 千克的水平悬停算例中，每台初始推力 3,922.66 牛顿。把 0 号电机限制到 3,850 牛顿，分配器可以调整其余五台和四个舵面以跟踪总推力与力矩。对比 `capped_stations` 与 `binding_stations`，前者表示指令范围缩小的站位，后者表示最终确实碰到上限的站位。
+
+1. 设置 `ExecutiveConfig::require_power_preview = true`，调用 `prepare(frame, preview)`。供电预告须匹配启动代次和帧号，采样放行时年龄不得超过 1,000 微秒。缺失或过期时不产生候选。供电预告不能形成可用约束时锁定本次运行。未启用预告的兼容路径按运动学上限计算承载，发布时仍检查实际指令功率。
+2. [PowerAllocation.cpp](../engineering/control/PowerAllocation.cpp)对每台电机取上一指令和通过检查的读回较大值，并预留一次最大前倾步长。按发布窗口两端计算能支撑至下一截止时刻的短时功率。每台电机的两个绕组分接两个供电区。一区到达上限，只停止给接入该区的电机增加余量。功率曲线为凸函数，线性插值给出保守的推力上限。最后再把全部上限同时代入功率模型。
+3. [RotorSupport.cpp](../engineering/control/RotorSupport.cpp)依据这些推力上限计算允许前倾的范围。[分配器](../runtime/src/tilt_alloc11.cpp)在每台电机的上限和每帧 ±200 牛顿范围内逐路求解。约束冲突则拒绝指令。对能否保持承载判断不同的两路不能共同投票。表决后禁止再裁剪指令。
+4. 提供新的发布许可。如果预告包含单台推力上限，许可也必须提供。[发布监督器](../engineering/navigation/FlightExecutive.cpp)复核本帧指令和倾转计算所用的整套上限。`PowerEnvelopeChanged` 表示当前指令仍可供电，但允许倾转的余量已不成立。只有实际接受的指令更新能量余额。见[功率算例](../engineering/control/test_power_allocation.cpp)和[发布算例](../engineering/navigation/test_power_release.cpp)。
+
+这套约束会保守地拒绝某些联合调整推力和倾角后可能可行的情况。供电区失效或执行器卡死仍需独立的故障处置。这些结果来自数学模型，不能证明实际电机或电池性能。
+
 
 ### 怎样区分已送达和已测到动作
 

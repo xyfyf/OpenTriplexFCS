@@ -111,6 +111,8 @@ Activation FlightExecutive::start(const ExecutiveConfig& config, const Aircraft&
         return Activation::ControllerRejected;
 
     power_ = power;
+    require_preview_ = config.require_power_preview;
+    preview_.reset();
     committed_monitor_ = tentative_monitor_;
     previous_ = previous;
     last_epoch_ = config.epoch;
@@ -137,6 +139,7 @@ ReleaseStatus FlightExecutive::inhibit(ReleaseStatus cause) noexcept
         phase_ = ExecutivePhase::Inhibited;
         pending_ = {};
         candidate_ = {};
+        preview_.reset();
     }
     return fault_;
 }
@@ -144,6 +147,25 @@ ReleaseStatus FlightExecutive::inhibit(ReleaseStatus cause) noexcept
 bool FlightExecutive::valid_proposal() const noexcept
 {
     const auto& out = candidate_;
+    if ((require_preview_ && !preview_) ||
+        preview_.has_value() != estimates_.thrust_limits.has_value())
+        return false;
+    double total_n = 0.;
+    unsigned constrained = 0u;
+    const auto& limits = estimates_.thrust_limits;
+    for (unsigned i = 0; i < F11_STATIONS; ++i) {
+        const double free = std::min(7000., previous_.thrust_newtons[i] + F11_THRUST_STEP_N);
+        const double upper = limits ? limits->upper_n[i] : free;
+        if (!in_range(upper, 0., free) || out.command.thrust_newtons[i] > upper)
+            return false;
+        if (upper < free)
+            constrained |= 1u << i;
+        total_n += upper;
+    }
+    const unsigned binding = limits ? limits->binding_at(out.command) & constrained : 0u;
+    if (total_n != out.thrust_bound_n || out.capped_stations != constrained ||
+        out.binding_stations != binding)
+        return false;
     const unsigned mask = out.voting_mask;
     if (out.frame != computer_.expected_frame() || estimates_.number != out.frame ||
         (mask != 3u && mask != 5u && mask != 6u && mask != 7u) || out.selected_lane >= lane_count ||
@@ -153,7 +175,8 @@ bool FlightExecutive::valid_proposal() const noexcept
         if (!(mask & (1u << lane)))
             continue;
         const auto& sample = estimates_.lanes[lane];
-        if (!sample.qualified || sample.frame != out.frame)
+        if (!sample.qualified || sample.frame != out.frame ||
+            (preview_ && !(sample.air.axial_speed_mps <= preview_->supply.axial_speed_upper_mps)))
             return false;
     }
     if (!valid_vertical_guidance(out))
@@ -214,7 +237,8 @@ bool FlightExecutive::valid_proposal() const noexcept
     return out.command.follows(previous_, out.mode);
 }
 
-Preparation FlightExecutive::prepare(const MeasurementFrame& frame) noexcept
+Preparation FlightExecutive::prepare(const MeasurementFrame& frame,
+                                     const std::optional<PowerPreview>& preview) noexcept
 {
     Preparation report{};
     if (phase_ == ExecutivePhase::Pending)
@@ -228,6 +252,11 @@ Preparation FlightExecutive::prepare(const MeasurementFrame& frame) noexcept
         return {.status = ReleaseStatus::WrongFrame};
     if (epoch != FrameStatus::Accepted)
         return {.status = ReleaseStatus::OutsideSampleWindow};
+    if (require_preview_ && !preview)
+        return {.status = ReleaseStatus::MissingPreview};
+    if (preview && (preview->ticket != ReleaseTicket{last_epoch_, frame.number} ||
+                    frame.release_us - preview->sampled_us > maximum_preview_age_us))
+        return {.status = ReleaseStatus::InvalidPreview};
 
     // 1. Screen complete feedback vectors before looking at the commands.
     tentative_monitor_ = committed_monitor_;
@@ -237,9 +266,27 @@ Preparation FlightExecutive::prepare(const MeasurementFrame& frame) noexcept
                                                             : ReleaseStatus::NoTrackingAgreement);
         return report;
     }
-    // 2. Advance navigation and the controller in the inactive bank.
+    // 2. Bound all nominal lanes from the same qualified readback set.
+    // A preview permits no publication and cannot mutate the ledger.
+    std::optional<ThrustLimits> caps{};
+    preview_ = preview;
+    if (preview_) {
+        PowerReadbacks readings{.usable_lanes = report.tracking.usable_lanes};
+        for (unsigned i = 0; i < lane_count; ++i)
+            if (readings.usable_lanes & (1u << i))
+                readings.measured[i] = frame.lanes[i].feedback.measured;
+        const PowerWindow window{nominal_us_ + opens_us, nominal_us_ + closes_us,
+                                 nominal_us_ + period_us + closes_us};
+        report.plan = power_.plan(readings, preview_->supply, window);
+        if (!report.plan.feasible()) {
+            report.status = inhibit(ReleaseStatus::PowerPlanningRefused);
+            return report;
+        }
+        caps = report.plan.limits;
+    }
+    // Advance navigation and the controller once in the inactive bank.
     report.computer =
-        computer_.prepare(frame, report.tracking.usable_lanes, candidate_, estimates_);
+        computer_.prepare(frame, report.tracking.usable_lanes, candidate_, estimates_, caps);
     if (!report.computer.accepted()) {
         report.status = inhibit(ReleaseStatus::ControlRefused);
         return report;
@@ -317,11 +364,38 @@ ReleaseReport FlightExecutive::publish(const ReleasePermit& permit, Microseconds
     // 4. Stage electrical accounting and the measured command history.
     PowerBudget power = power_;
     ReleaseReport result{};
+    if (preview_ && preview_->supply.stations && !permit.supply.stations) {
+        result.power.status = PowerStatus::MissingStationLimits;
+        result.status = inhibit(ReleaseStatus::PowerRefused);
+        return result;
+    }
     result.power = power.admit(estimates_, candidate_, permit.supply, now,
                                nominal_us_ + period_us + closes_us);
     if (!result.power.allowed()) {
         result.status = inhibit(ReleaseStatus::PowerRefused);
         return result;
+    }
+    // A smaller supply may still cover this particular command but
+    // invalidate the lift reserve used to authorize the tilt. Recheck
+    // the entire preview box against the new permit on a disposable
+    // ledger. Never spend the energy of this hypothetical corner.
+    if (estimates_.thrust_limits || permit.supply.stations) {
+        FlightOutput corner = candidate_;
+        for (unsigned i = 0; i < F11_STATIONS; ++i) {
+            corner.command.thrust_newtons[i] =
+                estimates_.thrust_limits
+                    ? estimates_.thrust_limits->upper_n[i]
+                    : std::min(7000., previous_.thrust_newtons[i] + F11_THRUST_STEP_N);
+            corner.command.tilt_radians[i] =
+                std::min(F11_HALF_PI, previous_.tilt_radians[i] + .34 * F11_DT);
+        }
+        auto audit = power_;
+        result.envelope = audit.admit(estimates_, corner, permit.supply, now,
+                                      nominal_us_ + period_us + closes_us);
+        if (!result.envelope.allowed()) {
+            result.status = inhibit(ReleaseStatus::PowerEnvelopeChanged);
+            return result;
+        }
     }
     if (!tentative_monitor_.record(candidate_.command, now)) {
         result.status = inhibit(ReleaseStatus::MonitorRefused);
@@ -338,6 +412,7 @@ ReleaseReport FlightExecutive::publish(const ReleasePermit& permit, Microseconds
     nominal_us_ += period_us;
     phase_ = ExecutivePhase::Collecting;
     pending_ = {};
+    preview_.reset();
     output = accepted;
     result.status = ReleaseStatus::Published;
     return result;
@@ -352,6 +427,8 @@ void FlightExecutive::stop() noexcept
     candidate_ = {};
     estimates_ = {};
     pending_ = {};
+    preview_.reset();
+    require_preview_ = false;
     power_ = {};
     cruise_ = {};
     previous_ = {};

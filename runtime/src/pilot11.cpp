@@ -4,6 +4,7 @@
 #include "pilot11.h"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "vote11.h"
+#include "ThrustBounds.hpp"
 #include "wing_internal.h"
 #include "tilt_internal.h"
 #include <string.h>
@@ -264,15 +265,17 @@ static bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned la
     return ot_select_modes(&next.director, &data, &candidate.target, &candidate.guidance);
 }
 static bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candidate *candidate,
-                    M11Offer *offer)
+                    M11Offer *offer, const F11ThrustLimits& limits)
 {
     const OtSetpoint *t = &candidate->target;
     const F11Target ref = {.speed = t->speed,
                            .acceleration = t->acceleration,
                            .altitude = t->altitude,
                            .climb = t->climb};
-    const F11Flight flight = {
-        .request = t->request, .previous = s->previous, .climb_accel = t->climb_accel};
+    const F11Flight flight = {.request = t->request,
+                              .previous = s->previous,
+                              .climb_accel = t->climb_accel,
+                              .thrust_limits = limits};
     if (!f11_fly(&n->control, m, &ref, &flight, &candidate->action) ||
         candidate->action.wing.mode == OT_FALLBACK)
         return false;
@@ -453,7 +456,8 @@ unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput
 {
     if (!s || !sample || !out || s->active != 1u || s->quarantine > 7u || s->brake > 1u ||
         s->consecutive_limited > 40u || sample->valid > 7u || sample->brake > 1u ||
-        !f11_bounds(&s->previous) || !valid_rotor_reference(sample->rotor))
+        !f11_bounds(&s->previous) || !valid_rotor_reference(sample->rotor) ||
+        !opentriplex::valid_thrust_bounds(s->previous, sample->thrust_limits))
         return F11_PILOT_INPUT;
     if (sample->frame != s->next)
         return F11_PILOT_SEQUENCE;
@@ -510,7 +514,8 @@ unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput
                     f11_reacquire(&next[i].control, candidates[i].target.request.intent,
                                   sample->frame);
                 if (guide(*s, *sample, i, next[i], candidates[i]) &&
-                    propose(s, sample->lane + i, next + i, candidates + i, proposed + i))
+                    propose(s, sample->lane + i, next + i, candidates + i, proposed + i,
+                            sample->thrust_limits))
                     computed |= 1u << i;
             }
         if (!pair(computed))

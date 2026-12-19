@@ -5,8 +5,10 @@
 namespace opentriplex
 {
 // Measured vertical component and a one-command upper bound on common
-// tilt for level support. No power, thermal or moment credit is implied.
+// tilt for level support. Optional next-command limits reduce capacity
+// before tilt scheduling. They cannot establish actual thrust delivery.
 // Failed or differently tilted stations use the separate degraded law.
 [[nodiscard]] bool rotor_support(const F11Sense& sample, const F11Actuators& previous,
-                                 OtRotorSupport& result) noexcept;
+                                 OtRotorSupport& result,
+                                 const F11ThrustLimits& limits = {}) noexcept;
 } // namespace opentriplex

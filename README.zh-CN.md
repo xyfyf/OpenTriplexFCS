@@ -18,13 +18,14 @@
 
 ## 先读一帧飞控代码
 
-工程统一使用 C++20。根据手头的数据选择入口。三种入口都输出六路推力、六个倾转角和四个舵面偏角。
+工程统一使用 C++20。根据手头的数据选择入口。各示例都输出六路推力、六个倾转角和四个舵面偏角。
 
 | 已有数据 | 可运行示例 | 决策入口 |
 |---|---|---|
 | 三路导航估计、空速和执行器读回 | [单帧调用](engineering/control/client/main.cpp) | [FlightController](engineering/control/FlightController.cpp) |
 | 标定后的惯性、气压、磁场和 GNSS 测量，加独立读回 | [从测量到指令](engineering/control/client/computer.cpp) | [FlightComputer](engineering/navigation/FlightComputer.cpp) |
 | 上述测量、外部许可和四个供电区的可用功率 | [检查后发布](engineering/control/client/executive.cpp) | [FlightExecutive](engineering/navigation/FlightExecutive.cpp) |
+| 分区供电受限，某台电机只能提供较小的推力 | [重新分配推力](engineering/control/client/power.cpp) | [功率分配](engineering/control/PowerAllocation.cpp) |
 
 想继续追踪指令的去向，可以读[双路收发示例](engineering/control/client/link.cpp)。它将同一条已发布指令送入 A、B 两条内存路径，收集三路独立给定的读回，再交给下一帧检查。
 

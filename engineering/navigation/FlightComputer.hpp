@@ -60,8 +60,10 @@ class FlightComputer final
 
   private:
     friend class FlightExecutive;
-    [[nodiscard]] ComputerReport prepare(const MeasurementFrame& frame, unsigned eligible,
-                                         FlightOutput& candidate, SensorFrame& estimates) noexcept;
+    [[nodiscard]] ComputerReport
+    prepare(const MeasurementFrame& frame, unsigned eligible, FlightOutput& candidate,
+            SensorFrame& estimates,
+            const std::optional<ThrustLimits>& limits = std::nullopt) noexcept;
     void commit(const FlightOutput& candidate) noexcept;
     [[nodiscard]] FrameStatus check_epoch(FrameNumber frame, Microseconds release) const noexcept
     {

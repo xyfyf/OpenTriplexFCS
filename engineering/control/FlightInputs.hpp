@@ -46,6 +46,20 @@ struct Aircraft {
     BodyAxes center_of_gravity_m{};
 };
 
+using StationValues = std::array<double, F11_STATIONS>;
+
+// Command authority for one frame. A previous command above a newly
+// reduced ceiling still has to respect the ordinary downward slew.
+struct ThrustLimits {
+    StationValues upper_n{};
+    [[nodiscard]] static ThrustLimits uniform(double maximum_n) noexcept;
+    [[nodiscard]] bool valid() const noexcept;
+    [[nodiscard]] bool reachable_from(const Actuators& previous) const noexcept;
+    [[nodiscard]] unsigned exceeded_by(const Actuators& command) const noexcept;
+    [[nodiscard]] unsigned binding_at(const Actuators& command) const noexcept;
+    [[nodiscard]] F11ThrustLimits encode() const noexcept;
+};
+
 struct GroundClearance {
     Microseconds time_us{};
     double vertical_m{}; // positive above a locally level surface
@@ -128,6 +142,7 @@ struct SensorFrame {
     bool request_return{}; // latched on acceptance, not a landing command
     SelectedModes selection{};
     RotorCommand rotor{};
+    std::optional<ThrustLimits> thrust_limits{};
 };
 
 } // namespace opentriplex

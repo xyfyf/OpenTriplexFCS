@@ -56,7 +56,7 @@ static void accept(void)
     assert(f11_pilot_step(&pilot, &in, &out) == F11_PILOT_OK);
     assert(out.frame == in.frame && out.selected < 3u && (out.votes & (1u << out.selected)));
     assert(m11_commands_equal(&pilot.previous, &out.action.command));
-    F11Flight flight = {out.target.request, previous, out.target.climb_accel};
+    F11Flight flight = {out.target.request, previous, out.target.climb_accel, in.thrust_limits};
     assert(f11_publication_ok(&in.lane[out.selected], &flight, &out.action));
     for (unsigned i = 0; i < 6; ++i) {
         assert(fabs(previous.thrust[i] - pilot.previous.thrust[i]) < 200.000000001);
@@ -396,6 +396,28 @@ static void flow_vote()
     }
 }
 
+static void capped_lift_ballot()
+{
+    start(OT_FROM_HOVER, 0);
+    in.thrust_limits.active = 1u;
+    for (double& ceiling : in.thrust_limits.upper_n)
+        ceiling = 3910.;
+    // The single optimistic wing reading cannot erase a rotor support
+    // shortfall on two lanes reporting the same actuator command.
+    in.lane[0].wing_fraction = .01;
+    in.valid = 3u;
+    reject(F11_PILOT_CONSENSUS);
+    in.valid = 7u;
+    accept();
+    assert(out.votes == 6u && out.quarantine == 1u && !out.action.wing.rotor.can_support);
+    assert(out.action.wing.flags & OT_ROTOR_SHORTFALL);
+    assert(out.action.wing.rotor.thrust_bound_n == 23460.);
+    in.thrust_limits.upper_n[2] = 3000.;
+    reject(F11_PILOT_INPUT);
+    in.thrust_limits.active = 0;
+    reject(F11_PILOT_INPUT); // never silently discard six nonzero ceilings
+}
+
 static void cruise_wind()
 {
     start(OT_FROM_CRUISE, 0);
@@ -523,6 +545,7 @@ static void final_gate()
 
 int main(void)
 {
+    capped_lift_ballot();
     cruise_wind();
     terminal_pair();
     final_gate();

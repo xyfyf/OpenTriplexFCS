@@ -105,7 +105,7 @@ if(OPENTRIPLEX_RATE_PID)
     if(BUILD_TESTING)
         foreach(name IN ITEMS rate wing wing_load rotor_support route pilot attitude controller
                               modes power_budget cruise_review air_data turn_preview rotor_director
-                              flow_protection final_approach wind_triangle wind_director)
+                              flow_protection final_approach wind_triangle wind_director power_allocation)
             set(test_name test_${name})
             if(name STREQUAL "rate")
                 set(test_name test_rate_pid)

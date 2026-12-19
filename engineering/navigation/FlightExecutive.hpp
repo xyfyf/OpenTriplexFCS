@@ -43,7 +43,11 @@ enum class ReleaseStatus {
     Inhibited,
     Published,
     ClockReversed,
-    StaleData
+    StaleData,
+    MissingPreview,
+    InvalidPreview,
+    PowerPlanningRefused,
+    PowerEnvelopeChanged
 };
 
 // This identifier binds a permit to one prepared frame. It is not an
@@ -62,6 +66,15 @@ struct ExecutiveConfig {
     PowerConfiguration power{};
     // If supplied, require a consistent cruise solution before activation.
     std::optional<CruiseConditions> cruise{};
+    // If enabled, never fall back to an unconstrained solve after a
+    // missing or stale preview. Final power admission is unconditional.
+    bool require_power_preview{};
+};
+
+struct PowerPreview {
+    ReleaseTicket ticket{};
+    Microseconds sampled_us{};
+    PowerAvailability supply{};
 };
 
 struct ReleasePermit {
@@ -77,6 +90,7 @@ struct Preparation {
     ReleaseTicket ticket{};
     ComputerReport computer{};
     TrackingReport tracking{};
+    PowerPlan plan{};
     [[nodiscard]] bool ready() const noexcept { return status == ReleaseStatus::Prepared; }
 };
 
@@ -84,6 +98,9 @@ struct ReleaseReport {
     ReleaseStatus status{ReleaseStatus::Inactive};
     PowerReport power{};
     unsigned expired_lanes{};
+    // Separate from the actual demand ledger. This report describes
+    // the simultaneous upper corner used by the tilt scheduler.
+    PowerReport envelope{};
     [[nodiscard]] bool published() const noexcept { return status == ReleaseStatus::Published; }
 };
 
@@ -102,6 +119,7 @@ class FlightExecutive final
     static constexpr Microseconds opens_us = 3200;
     static constexpr Microseconds closes_us = 3500; // exclusive
     static constexpr Microseconds maximum_permit_age_us = 200;
+    static constexpr Microseconds maximum_preview_age_us = 1000;
     static constexpr Microseconds period_us = FlightController::period_us;
 
     FlightExecutive() = default;
@@ -117,7 +135,9 @@ class FlightExecutive final
 
     // prepare never returns actuator demands. publish is the sole commit
     // point and writes the caller's output only on Published.
-    [[nodiscard]] Preparation prepare(const MeasurementFrame& measurements) noexcept;
+    [[nodiscard]] Preparation
+    prepare(const MeasurementFrame& measurements,
+            const std::optional<PowerPreview>& preview = std::nullopt) noexcept;
     [[nodiscard]] ReleaseReport publish(const ReleasePermit& permit, Microseconds now_us,
                                         Publication& output) noexcept;
     [[nodiscard]] ReleaseStatus check_deadline(Microseconds now_us) noexcept;
@@ -143,6 +163,8 @@ class FlightExecutive final
     FlightOutput candidate_{};
     Actuators previous_{};
     ReleaseTicket pending_{};
+    std::optional<PowerPreview> preview_{};
+    bool require_preview_{};
     std::uint32_t last_epoch_{};
     Microseconds nominal_us_{}, last_clock_us_{};
     std::array<Microseconds, lane_count> remaining_age_us_{};

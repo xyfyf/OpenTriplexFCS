@@ -4,6 +4,7 @@
 #include "tilt_internal.h"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "RotorSupport.hpp"
+#include "ThrustBounds.hpp"
 #include "wing_internal.h"
 #endif
 
@@ -22,7 +23,7 @@ bool f11_bounds(const F11Actuators *a)
 
 #if defined(OT_RATE_PID) && OT_RATE_PID
 /* Up to 40 kN/s per healthy station and 2.8 rad/s per free surface.
- * A newly lost station or reduced power cap overrides the downward step. */
+ * The separate loss-of-station law has no authority in this nominal box. */
 static constexpr double thrust_step = F11_THRUST_STEP_N, surface_step = F11_SURFACE_STEP_RAD;
 void f11_reacquire(F11Law *s, unsigned intent, uint32_t frame)
 {
@@ -41,7 +42,8 @@ void f11_reacquire(F11Law *s, unsigned intent, uint32_t frame)
 bool f11_same_authority(const F11Action *a, const F11Action *b, bool reentry)
 {
     const OtWingCommand *x = &a->wing, *y = &b->wing;
-    if ((x->flags ^ y->flags) & (OT_NO_AUTHORITY | OT_RETURN_LATCH) ||
+    if ((x->flags ^ y->flags) & (OT_NO_AUTHORITY | OT_RETURN_LATCH | OT_ROTOR_SHORTFALL) ||
+        x->rotor.can_support != y->rotor.can_support ||
         x->flow.history.held != y->flow.history.held || x->flow.limiting != y->flow.limiting)
         return false;
     /* Adjacent schedulers can cross an evidence threshold on different
@@ -53,7 +55,8 @@ bool f11_same_authority(const F11Action *a, const F11Action *b, bool reentry)
 }
 bool f11_constrain(const F11Sense *m, const F11Flight *flight, F11Problem *p)
 {
-    if (!m || !flight || !p || !f11_bounds(&flight->previous))
+    if (!m || !flight || !p || !f11_bounds(&flight->previous) ||
+        !opentriplex::valid_thrust_bounds(flight->previous, flight->thrust_limits))
         return false;
     const F11Actuators *a = &flight->previous;
     for (unsigned j = 0; j < 6; ++j) {
@@ -61,7 +64,7 @@ bool f11_constrain(const F11Sense *m, const F11Flight *flight, F11Problem *p)
             continue;
         const double before = a->thrust[j];
         p->lo[j] = fmin(p->hi[j], fmax(p->lo[j], before - thrust_step));
-        p->hi[j] = fmin(p->hi[j], before + thrust_step);
+        p->hi[j] = fmin(p->hi[j], opentriplex::thrust_upper_bound(*a, flight->thrust_limits, j));
         if (p->lo[j] > p->hi[j])
             return false;
         p->preference[j] = bound(p->preference[j], p->lo[j], p->hi[j]);
@@ -203,8 +206,10 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
 }
 bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Action *y)
 {
-    if (!m || !flight || !y || !credible_reference(*m, *flight, *y) ||
-        !f11_bounds(&flight->previous) || !f11_recheck(m, y))
+    if (!m || !flight || !y ||
+        !opentriplex::valid_thrust_bounds(flight->previous, flight->thrust_limits) ||
+        !credible_reference(*m, *flight, *y) || !f11_bounds(&flight->previous) ||
+        !f11_recheck(m, y))
         return false;
     const F11Actuators *last = &flight->previous, *a = &y->command;
     const double heading = flight->request.heading_limit;
@@ -226,13 +231,13 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
         degraded != !!(y->wing.flags & OT_NO_AUTHORITY))
         return false;
     if (degraded)
-        return !y->slew_mask && y->wing.blend == 0.;
+        return !flight->thrust_limits.active && !y->slew_mask && y->wing.blend == 0.;
     // The scheduler cannot loosen its own ceiling after the vote. Rebuild
     // the support estimate from the original sample and publication.
     OtRotorSupport expected{};
     const auto& reported = y->wing.rotor;
-    if (!opentriplex::rotor_support(*m, *last, expected) || reported.active != 1u ||
-        reported.can_support != expected.can_support ||
+    if (!opentriplex::rotor_support(*m, *last, expected, flight->thrust_limits) ||
+        reported.active != 1u || reported.can_support != expected.can_support ||
         reported.tilt_ceiling != expected.tilt_ceiling ||
         reported.measured_fraction != expected.measured_fraction ||
         reported.combined_fraction != expected.combined_fraction ||
@@ -253,6 +258,8 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
     for (unsigned i = 0; i < 6; ++i) {
         const double change = a->thrust[i] - last->thrust[i];
         const double cap = f11_cap_at(m->layout, m->supply_lost, i, m->winding);
+        if (flight->thrust_limits.active && a->thrust[i] > flight->thrust_limits.upper_n[i])
+            return false;
         if (change > thrust_step + 1.e-9)
             return false;
         if (change < -thrust_step - 1.e-9 && a->thrust[i] != cap && !(m->unavailable & (1u << i)))

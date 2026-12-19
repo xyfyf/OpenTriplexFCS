@@ -25,6 +25,7 @@ The project uses C++20. Choose the example that matches your input. Each returns
 | Three navigation estimates, air data and measured actuator states | [One frame](engineering/control/client/main.cpp) | [FlightController](engineering/control/FlightController.cpp) |
 | Calibrated inertial, pressure, magnetic and GNSS measurements plus independent feedback | [Sensor to command](engineering/control/client/computer.cpp) | [FlightComputer](engineering/navigation/FlightComputer.cpp) |
 | Calibrated measurements, actuator readback, an external permit and four available power limits | [Supervised publication](engineering/control/client/executive.cpp) | [FlightExecutive](engineering/navigation/FlightExecutive.cpp) |
+| Supply limits and a reduced thrust rating on one motor | [Redistribute thrust](engineering/control/client/power.cpp) | [Power allocation](engineering/control/PowerAllocation.cpp) |
 
 Follow the published vector in the [two-path example](engineering/control/client/link.cpp). It sends the same command over in-memory paths A and B and collects three separately supplied readbacks for the next frame.
 

@@ -45,6 +45,16 @@ bool stop_fits_chart(const F11Pilot& pilot, unsigned voters) noexcept
         const auto& state = pilot.lane[i].route;
         if (!(voters & (1u << i)) || state.phase < OT_BRAKE || state.clock)
             continue;
+        if (state.approach.active) {
+            // The distance-controlled stop retains the planned endpoint.
+            // Only a tangent return has a new anchor and stopping line.
+            if (state.leg + 1u != pilot.plan.count || state.diverted)
+                return false;
+            const auto& leg = pilot.plan.leg[state.leg];
+            if (!LocalProjection::contains({leg.end_n, leg.end_e, -state.height}))
+                return false;
+            continue;
+        }
         OtBrake brake{};
         if (!ot_brake(state.entry_speed, state.entry_accel, 0., &brake))
             return false;
@@ -112,7 +122,8 @@ ComputerReport FlightComputer::update(const MeasurementFrame& frame, FlightOutpu
 }
 
 ComputerReport FlightComputer::prepare(const MeasurementFrame& frame, unsigned eligible,
-                                       FlightOutput& candidate, SensorFrame& estimates) noexcept
+                                       FlightOutput& candidate, SensorFrame& estimates,
+                                       const std::optional<ThrustLimits>& limits) noexcept
 {
     ComputerReport report{};
     report.control.status = check_epoch(frame.number, frame.release_us);
@@ -125,7 +136,8 @@ ComputerReport FlightComputer::prepare(const MeasurementFrame& frame, unsigned e
                  .release_us = frame.release_us,
                  .request_return = frame.request_return,
                  .selection = frame.selection,
-                 .rotor = frame.rotor};
+                 .rotor = frame.rotor,
+                 .thrust_limits = limits};
     const unsigned staging = 1u - committed_;
     for (unsigned i = 0; i < lane_count; ++i) {
         auto& lane = banks_[staging][i];

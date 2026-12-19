@@ -111,7 +111,7 @@ static bool managed_reference(F11Law *s, const F11Sense *m, const AirframeEstima
     x.thrust_deficit = s->residual[0];
     x.pitch_deficit = s->residual[2];
     if (!x.degraded && flight->request.intent != OT_INHIBIT &&
-        !opentriplex::rotor_support(*m, flight->previous, x.rotor))
+        !opentriplex::rotor_support(*m, flight->previous, x.rotor, flight->thrust_limits))
         return false;
     if (!ot_wing_step(&s->wing, &x, &y->wing))
         return false;

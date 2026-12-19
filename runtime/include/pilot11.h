@@ -32,6 +32,7 @@ typedef struct {
     F11Sense lane[3];
     OtSelection selection;
     F11RotorReference rotor;
+    F11ThrustLimits thrust_limits;
 } F11PilotInput;
 typedef struct {
     F11Law control;

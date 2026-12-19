@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "PowerBudget.hpp"
+#include "PowerModel.hpp"
 #include <algorithm>
 #include <cmath>
 
 namespace opentriplex
 {
-namespace
+namespace power_model
 {
-constexpr unsigned all_zones = (1u << zone_count) - 1u;
-constexpr Microseconds longest_interval = 2u * FlightController::period_us;
 
 bool within(double value, double lower, double upper) noexcept
 {
@@ -23,6 +22,22 @@ bool valid(const ZoneRating& zone) noexcept
            within(zone.peak_kw, zone.continuous_kw, 1.e6) && within(zone.capacity_kj, 0., 1.e9) &&
            within(zone.initial_credit_kj, 0., zone.capacity_kj) &&
            within(zone.recharge_fraction, 0., 1.);
+}
+
+PowerStatus check_supply(const PowerAvailability& supply, unsigned& unavailable) noexcept
+{
+    if (supply.powered_mask > all_zones || !within(supply.axial_speed_upper_mps, 0., 120.))
+        return PowerStatus::InvalidAvailability;
+    if (supply.powered_mask != all_zones) {
+        unavailable = all_zones ^ supply.powered_mask;
+        return PowerStatus::UnpoweredZone;
+    }
+    for (double available : supply.available_kw)
+        if (!within(available, 0., 1.e6))
+            return PowerStatus::InvalidAvailability;
+    if (supply.stations && !supply.stations->valid())
+        return PowerStatus::InvalidStationLimits;
+    return PowerStatus::Allowed;
 }
 
 void extend_bound(Actuators& bound, const Actuators& sample) noexcept
@@ -78,7 +93,9 @@ PowerStatus readback_bound(const SensorFrame& estimates, const FlightOutput& pro
     return support >= 2u ? PowerStatus::Allowed : PowerStatus::InvalidCommand;
 }
 
-} // namespace
+} // namespace power_model
+
+using namespace power_model;
 
 bool PowerBudget::start(const PowerConfiguration& limits, const Actuators& previous,
                         Microseconds initial_us) noexcept
@@ -109,16 +126,18 @@ PowerReport PowerBudget::admit(const SensorFrame& estimates, const FlightOutput&
     if ((released_ && !elapsed) || elapsed > longest_interval || !horizon ||
         horizon > longest_interval || now_us - estimates.release_us >= FlightController::period_us)
         return {.status = PowerStatus::InvalidTime};
-    if (supply.powered_mask > all_zones || !within(supply.axial_speed_upper_mps, 0., 120.))
-        return {.status = PowerStatus::InvalidAvailability};
-    if (supply.powered_mask != all_zones)
-        return {.status = PowerStatus::UnpoweredZone,
-                .limited_zones = all_zones ^ supply.powered_mask};
-    for (double available : supply.available_kw)
-        if (!within(available, 0., 1.e6))
-            return {.status = PowerStatus::InvalidAvailability};
+    report.status = check_supply(supply, report.limited_zones);
+    if (!report.allowed())
+        return report;
     if (!proposal.command.within_limits())
         return {.status = PowerStatus::InvalidCommand};
+    if (supply.stations) {
+        report.limited_stations = supply.stations->exceeded_by(proposal.command);
+        if (report.limited_stations) {
+            report.status = PowerStatus::StationLimit;
+            return report;
+        }
+    }
 
     Actuators upper = previous_;
     const auto check = readback_bound(estimates, proposal, supply.axial_speed_upper_mps, upper);

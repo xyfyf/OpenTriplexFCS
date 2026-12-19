@@ -16,12 +16,19 @@ typedef struct {
     double thrust[6], tilt[6], surface[4];
 } F11Actuators;
 #if defined(OT_RATE_PID) && OT_RATE_PID
+/* One shared, read-only constraint on the six command variables. Zeroed
+ * selects the original movement box. A cap never overrides the slew rate. */
+typedef struct {
+    unsigned active;
+    double upper_n[F11_STATIONS];
+} F11ThrustLimits;
 /* The preceding accepted publication, not the lagged position readback,
  * defines the local movement box for the next allocation. */
 typedef struct {
     OtFlightRequest request;
     F11Actuators previous;
     double climb_accel;
+    F11ThrustLimits thrust_limits;
 } F11Flight;
 #endif
 typedef struct {

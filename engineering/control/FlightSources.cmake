@@ -19,6 +19,8 @@ set(flight_sources
     engineering/control/FlightController.cpp
     engineering/control/AirDataMonitor.cpp
     engineering/control/PowerBudget.cpp
+    engineering/control/PowerAllocation.cpp
+    engineering/control/ThrustLimits.cpp
     engineering/control/CruiseReview.cpp
     engineering/control/plan.cpp
     engineering/control/route.cpp

@@ -25,7 +25,8 @@ install(FILES
     DESTINATION include/opentriplex COMPONENT Flight)
 if(BUILD_TESTING)
     foreach(name IN ITEMS acquisition air_computer environment navigation_lane computer
-                          actuator_monitor actuator_link executive projection inertial_sampler)
+                          actuator_monitor actuator_link executive projection inertial_sampler
+                          power_release)
         add_executable(test_${name} engineering/navigation/test_${name}.cpp)
         target_link_libraries(test_${name} PRIVATE opentriplex_computer)
         add_test(NAME test_${name} COMMAND test_${name})

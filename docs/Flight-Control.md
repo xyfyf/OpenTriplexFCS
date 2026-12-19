@@ -22,6 +22,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/executive_client"
 "$b/client/link_client"
 "$b/client/inertial_client"
+"$b/client/power_client"
 ```
 
 ```cmake
@@ -32,6 +33,7 @@ target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(inertial_client PRIVATE OpenTriplex::Computer)
+target_link_libraries(power_client PRIVATE OpenTriplex::Computer)
 ```
 
 The target exports the `OT_RATE_PID=1` layout and links the math library. Keep all translation units on the same ABI. Do not serialize struct padding or mix historical and current headers. For Windows builds add the [Zig flags](../runtime/CMAKE.md) to both configure commands.
@@ -61,6 +63,10 @@ flowchart TD
     E --> Q[Trim and quaternion attitude]
     L --> Q
     Q --> R[Body rate PID and feed-forward]
+    S1[Four supply zones and motor limits] --> P[Optional thrust ceilings]
+    Z --> P
+    P --> H
+    P --> A
     R --> A[Bounded thrust and surface allocation]
     A --> D[Independent effort reconstruction]
     D --> V[Vote on complete proposals]
@@ -185,6 +191,18 @@ For a nominal sample at 5,000 µs the permitted publication interval is **[8,200
 [Power accounting](../engineering/control/test_power_budget.cpp) bounds the load using the previous vector, voting readbacks, the proposal and a supplied upper bound on axial speed. Above the continuous rating, excess kW times elapsed seconds consumes kJ. Below it, only the configured fraction of unused power restores credit. The check covers the next frame's deadline. The [synthetic model](../runtime/src/supply11.cpp) cannot infer battery state, motor temperature or a safe response to a failed supply. The [software transaction](../engineering/navigation/test_executive.cpp) cannot acknowledge device delivery, authenticate a permit, run a watchdog in the background or guarantee a safe aircraft state after an inhibit.
 
 The [local projection](../engineering/navigation/LocalProjection.cpp) uses a fixed latitude scale, wrapped longitude and mean sea level heights. GNSS and the route use the same local axes. The computer rejects mismatched alignment origins, legs or orbit extrema outside ±5 km and a new braking line ending outside that chart. See the [dateline and orbit cases](../engineering/navigation/test_projection.cpp). These are local geometric limits. Tracking errors and obstacles require separate checks.
+
+### How a reduced motor rating reaches the allocator
+
+Try [power_client](../engineering/control/client/power.cpp). At 2,400 kg the level-hover example starts at 3,922.66 N per motor. It caps station 0 at 3,850 N. The allocator can change the other five demands and all four surfaces to track total thrust and moments. Compare `capped_stations` with `binding_stations`. The first mask records a smaller command range. The second marks the upper limits actually reached.
+
+1. Set `ExecutiveConfig::require_power_preview = true` and call `prepare(frame, preview)`. Match the boot epoch and frame number. The preview must be no more than 1,000 µs old at acquisition release. A missing or stale preview gives no candidate. A credible supply with no admissible planning box inhibits the instance. The legacy path without a preview uses kinematic bounds and still checks actual power at publication.
+2. [PowerAllocation.cpp](../engineering/control/PowerAllocation.cpp) uses the greater of the previous command and qualified feedback per motor and allows a full positive tilt step. Both ends of the release window constrain short-term energy credit through the next deadline. Winding pairs share their two zones. When a zone fills, only motors on that zone stop gaining headroom. Convexity of the synthetic power curve makes linear interpolation conservative. The simultaneous upper corner is evaluated again.
+3. [RotorSupport.cpp](../engineering/control/RotorSupport.cpp) checks the resulting vertical capacity before tilt. The [allocator](../runtime/src/tilt_alloc11.cpp) solves for each lane within those ceilings and ±200 N per motor. Conflicting limits reject the command. Lanes disagreeing on vertical support cannot share a vote. A command is never clipped after voting.
+4. Supply a fresh permit. If the preview included station limits, the permit must include them too. The [executive](../engineering/navigation/FlightExecutive.cpp) rechecks the real demand and the whole box used to schedule tilt. `PowerEnvelopeChanged` means the command itself fit, but its assumed authority did not. Only the actual accepted vector advances the ledger. See [power fixtures](../engineering/control/test_power_allocation.cpp) and [publication fixtures](../engineering/navigation/test_power_release.cpp).
+
+The box can reject a condition that a coupled thrust and tilt solver could accommodate. A failed supply zone or a jammed station still requires separate failure management. These data describe a mathematical model and supply no evidence of physical motor or battery performance.
+
 
 ### How delivery and feedback differ
 

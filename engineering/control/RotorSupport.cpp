@@ -2,6 +2,7 @@
 // 旋翼垂直分力 / Project every measured thrust vector onto local up.
 // A commanded common angle can differ from every measured nacelle.
 #include "RotorSupport.hpp"
+#include "ThrustBounds.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -51,8 +52,8 @@ double support_ceiling(const VerticalProjection& axis, double required, double c
 }
 } // namespace
 
-bool rotor_support(const F11Sense& sample, const F11Actuators& previous,
-                   OtRotorSupport& result) noexcept
+bool rotor_support(const F11Sense& sample, const F11Actuators& previous, OtRotorSupport& result,
+                   const F11ThrustLimits& limits) noexcept
 {
     if (!(sample.mass >= 1600. && sample.mass <= 3000.) ||
         !(sample.wing_fraction >= -1. && sample.wing_fraction <= 2.) ||
@@ -61,7 +62,7 @@ bool rotor_support(const F11Sense& sample, const F11Actuators& previous,
         sample.inhibit_unloading || sample.locked_surface || sample.layout > 1u)
         return false;
     VerticalProjection axis{};
-    if (!body_projection(sample.nav, axis))
+    if (!body_projection(sample.nav, axis) || !valid_thrust_bounds(previous, limits))
         return false;
     double upward = 0., capacity = 0.;
     for (unsigned i = 0; i < F11_STATIONS; ++i) {
@@ -70,8 +71,7 @@ bool rotor_support(const F11Sense& sample, const F11Actuators& previous,
         upward += sample.feedback.thrust[i] * axis.fraction(sample.feedback.tilt[i]);
         // The previous publication, never the lagged measurement,
         // defines the mathematical upper bound on the next request.
-        const double maximum = f11_cap(sample.layout, 0u, i);
-        capacity += std::min(maximum, previous.thrust[i] + F11_THRUST_STEP_N);
+        capacity += thrust_upper_bound(previous, limits, i);
     }
     const double weight = sample.mass * F11_G;
     const double required = std::max(0., 1. - sample.wing_fraction) * weight;

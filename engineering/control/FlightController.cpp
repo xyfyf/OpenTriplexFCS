@@ -156,6 +156,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
             },
         .approach = result.target.approach,
         .wind = result.guidance.wind,
+        .thrust_bound_n = transfer.rotor.thrust_bound_n,
     };
 }
 } // namespace
@@ -326,6 +327,16 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
     F11PilotInput input{};
     input.frame = frame.number;
     input.brake = frame.request_return;
+    unsigned capped = 0;
+    if (frame.thrust_limits) {
+        if (!frame.thrust_limits->reachable_from(unpack(pilot_.previous)))
+            return {.status = FrameStatus::InvalidInput};
+        input.thrust_limits = frame.thrust_limits->encode();
+        for (unsigned i = 0; i < F11_STATIONS; ++i)
+            if (input.thrust_limits.upper_n[i] <
+                std::fmin(7000., pilot_.previous.thrust[i] + F11_THRUST_STEP_N))
+                capped |= 1u << i;
+    }
     const auto& requested = frame.selection;
     input.selection = {
         .issued_frame = requested.issued_frame,
@@ -409,6 +420,11 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
     rotor_ = rotor;
     output = publication(result);
     output.rotor = decision.rotor;
+    if (frame.thrust_limits) {
+        const auto& limits = *frame.thrust_limits;
+        output.capped_stations = capped;
+        output.binding_stations = limits.binding_at(output.command) & capped;
+    }
     next_release_us_ += period_us;
     return decision;
 }
