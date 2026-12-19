@@ -105,6 +105,7 @@ if(OPENTRIPLEX_RATE_PID)
             engineering/control/TiltReach.hpp engineering/control/ForceWindow.hpp
             engineering/control/ForceFeedback.hpp
             engineering/control/SurfaceReserve.hpp engineering/control/MomentReserve.hpp
+            engineering/control/AxisReserve.hpp
             engineering/control/SupportBalance.hpp
             engineering/control/EnergyProtection.hpp engineering/control/CorridorProtection.hpp
             engineering/control/VerticalPath.hpp
@@ -128,7 +129,8 @@ if(OPENTRIPLEX_RATE_PID)
                               turn_schedule turn_director turn_release turn_vote reference_profile
                               propulsion_axes directional_authority tilt_reach vector_collective
                               vector_support vector_transfer vector_release
-                              moment_reserve surface_reserve support_balance balance_release
+                              moment_reserve surface_reserve axis_reserve moment_transfer moment_vote
+                              support_balance balance_release
                               command_feedback force_window force_feedback
                               slip_damper power_envelope air_path_power climb_power)
             set(test_name test_${name})

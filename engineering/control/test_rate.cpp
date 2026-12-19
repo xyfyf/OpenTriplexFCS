@@ -22,19 +22,29 @@ static void reject(OtRate *s, const double cmd[3], const double w[3], const doub
     assert(out[0] == 31. && out[1] == 32. && out[2] == 33.);
 }
 
+static void reject_limited(OtRate *s, const double loss[3], unsigned negative, unsigned positive)
+{
+    OtRate before;
+    memcpy(&before, s, sizeof before);
+    assert(!ot_rate_feedback_limited(s, loss, negative, positive));
+    assert(!memcmp(&before, s, sizeof before));
+}
+
 static void reject_feedback(OtRate *s, const double loss[3])
 {
     OtRate before;
     memcpy(&before, s, sizeof before);
     assert(!ot_rate_feedback(s, loss));
     assert(!memcmp(&before, s, sizeof before));
+    reject_limited(s, loss, 2u, 5u);
 }
 
 static void failures(void)
 {
     OtRate s = {};
     double out[3];
-    assert(!ot_rate_feedback(&s, zero));
+    reject_feedback(&s, zero);
+    assert(!ot_rate_feedback_limited(NULL, zero, 7u, 7u));
     assert(!ot_rate_step(&s, 3, zero, zero, kp, out));
     assert(!ot_rate_step(NULL, OT_HOVER_RATE, zero, zero, kp, out));
     assert(!ot_rate_step(&s, OT_HOVER_RATE, zero, zero, kp, NULL));
@@ -288,6 +298,87 @@ static void mixed_feedback(void)
         assert(s.prior_i[i] == 0. && s.integral[i] * reverse[i] > 0.);
 }
 
+/* Exercise all 64 combinations on the same two fixed samples. Roll and
+ * yaw request positive trim, pitch negative. Replacing a decision must
+ * always start from the original prior and free candidates. */
+static void directional_feedback(unsigned mode)
+{
+    OtRate s = {};
+    const double command[] = {.04, -.03, .012};
+    double out[3];
+    assert(ot_rate_step(&s, mode, command, zero, kp, out));
+    assert(ot_rate_step(&s, mode, command, zero, kp, out));
+    const OtRate sample = s;
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(sample.prior_i[i] * command[i] > 0.);
+        assert((sample.free_i[i] - sample.prior_i[i]) * command[i] > 0.);
+    }
+    for (unsigned negative = 0u; negative < 8u; ++negative) {
+        for (unsigned positive = 0u; positive < 8u; ++positive) {
+            assert(ot_rate_feedback_limited(&s, zero, negative, positive));
+            const unsigned expected = (negative & 2u) | (positive & 5u);
+            assert(s.blocked == expected);
+            for (unsigned i = 0; i < 3; ++i) {
+                assert(s.shortfall[i] == 0.);
+                assert(s.prior_i[i] == sample.prior_i[i] && s.free_i[i] == sample.free_i[i]);
+                const bool held = (expected & (1u << i)) != 0u;
+                assert(s.integral[i] == (held ? sample.prior_i[i] : sample.free_i[i]));
+            }
+        }
+    }
+
+    /* Pitch lacks negative moment. Roll has a negative residual too,
+     * but the independent reserve guard can block its positive update. */
+    const double loss[] = {-.2, -.3, -.1};
+    assert(ot_rate_feedback_limited(&s, loss, 0u, 1u) && s.blocked == 3u);
+    assert(!memcmp(s.shortfall, loss, sizeof loss));
+    assert(ot_rate_feedback_limited(&s, loss, 1u, 2u) && s.blocked == 2u);
+    assert(!memcmp(s.shortfall, loss, sizeof loss));
+    reject_limited(&s, zero, 8u, 0u);
+    reject_limited(&s, zero, 7u, 8u);
+    reject_limited(&s, zero, ~0u, 7u);
+    reject_limited(&s, zero, 0u, 1u << 15);
+    OtRate bad = s;
+    bad.free_i[2] = NAN;
+    reject_limited(&bad, zero, 7u, 7u);
+
+    /* Legacy feedback replaces both the shortfall and the masks. */
+    assert(ot_rate_feedback(&s, zero) && !s.blocked);
+    assert(!memcmp(s.integral, sample.free_i, sizeof s.integral));
+    assert(ot_rate_feedback_limited(&s, zero, 0u, 0u) && !s.blocked);
+    assert(!memcmp(s.integral, sample.free_i, sizeof s.integral));
+}
+
+static void directional_unwind(double sign)
+{
+    OtRate s = {};
+    s.primed = 1u;
+    const unsigned negative = sign < 0. ? 7u : 0u;
+    const unsigned positive = sign > 0. ? 7u : 0u;
+    const double opposite[] = {-.1 * sign, -.2 * sign, -.3 * sign};
+    // 同方向更新，三种不同情况。退回一部分、越零、继续加深。
+    s.prior_i[0] = -.001 * sign;
+    s.free_i[0] = -.0005 * sign;
+    s.prior_i[1] = -.0001 * sign;
+    s.free_i[1] = .0001 * sign;
+    s.prior_i[2] = .001 * sign;
+    s.free_i[2] = .0011 * sign;
+    assert(ot_rate_feedback_limited(&s, opposite, negative, positive));
+    assert(!memcmp(s.shortfall, opposite, sizeof opposite));
+    assert(s.blocked == 6u && s.integral[0] == s.free_i[0]);
+    assert(s.integral[1] == 0. && s.integral[2] == s.prior_i[2]);
+    assert(ot_rate_feedback_limited(&s, zero, 7u, 7u));
+    assert(s.blocked == 6u && s.integral[0] == s.free_i[0]);
+    assert(s.integral[1] == 0. && s.integral[2] == s.prior_i[2]);
+    assert(ot_rate_feedback_limited(&s, opposite, positive, negative));
+    assert(!s.blocked && !memcmp(s.integral, s.free_i, sizeof s.integral));
+
+    /* An exact return to zero is allowed and must not flag clipping. */
+    s.free_i[1] = 0.;
+    assert(ot_rate_feedback_limited(&s, zero, 7u, 7u));
+    assert(s.blocked == 4u && s.integral[1] == 0.);
+}
+
 /* Closed-form impulse response for the gyro and derivative low-pass
  * filters in series. Equal poles need the repeated-root expression. */
 static double impulse(unsigned lag, double gyro, double accel)
@@ -384,10 +475,13 @@ int main(void)
     derivative();
     for (unsigned mode = OT_HOVER_RATE; mode <= OT_CONVERSION_RATE; ++mode) {
         input_limits(mode);
+        directional_feedback(mode);
         interrupted(mode);
         held_out_gyro(mode);
     }
     mixed_feedback();
+    directional_unwind(1.);
+    directional_unwind(-1.);
     for (unsigned i = 0; i < 3; ++i) {
         saturation(i, 1.);
         saturation(i, -1.);

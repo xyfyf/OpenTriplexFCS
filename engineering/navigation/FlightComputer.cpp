@@ -185,7 +185,8 @@ bool FlightComputer::verified_return(const SensorFrame& frame,
 
     const auto& sample = frame.lanes[lane];
     if (!old.confirms_turn(frame, out) || !old.confirms_vector(frame, out) ||
-        !old.confirms_slip(frame, out) || !old.confirms_climb(frame, out) ||
+        !old.confirms_moments(frame, out) || !old.confirms_slip(frame, out) ||
+        !old.confirms_climb(frame, out) ||
         !controls_[1u - committed_].confirms_feedback(frame, out) ||
         !review_yaw(old.pilot_.yaw, staged.control.yaw, out) ||
         !review_stop(old.pilot_.plan, staged.route, sample, out))
@@ -222,7 +223,9 @@ bool FlightComputer::verified_return(const SensorFrame& frame,
         ((r.flags & (OT_RELOAD_PAIRED | OT_RELOAD_PEER)) && !(out.realigned_mask & (1u << lane))))
         return false;
 
-    const bool limited = (out.protection_flags & OT_VECTOR_LIMIT) ||
+    const auto& moments = out.feedback.lane[lane].moments;
+    const bool limited = out.moment_hold || moments.negative_mask || moments.positive_mask ||
+                         (out.protection_flags & OT_VECTOR_LIMIT) ||
                          (out.thrust_vector.flags &&
                           out.wing.combined_support_fraction < out.thrust_vector.floor_fraction) ||
                          std::abs(out.residual_thrust_n) > 150. ||

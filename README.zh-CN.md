@@ -48,6 +48,8 @@ ctest --test-dir "$b" -L controller --output-on-failure
 
 **三路投出一套指令后，另外两路怎样更新 PID？** [单帧反馈示例](engineering/control/client/feedback.cpp)可以看到三个不同的滚转力矩残差。只有获选指令会送往输出，各路仍保留自己的测量和积分历史。[爬升示例](engineering/control/client/climb.cpp)则展示电机降额怎样影响固定翼爬升请求。
 
+**总推力够了，偏航还能纠正多少？** [三轴余量示例](engineering/control/client/moments.cpp)给出同一帧的两个方向。偏航力矩还能减小 53.14 N·m，或增大 84.46 N·m。把双向门槛从 40 提到 60 N·m，飞控就会暂缓交接。
+
 ## 按需运行机体仿真
 
 当前的主模型有六组可倾转推进器、机翼和四个舵面。运行一次标称任务，可以看到飞行器从悬停爬升，逐步把升力交给机翼，进入巡航，再回转、下降并保持低空悬停。仿真到此结束，尚未模拟接地。

@@ -29,6 +29,13 @@ inline bool valid_projected_support(double fraction)
 {
     return fraction == 0. || ok(fraction, .90, 1.);
 }
+inline bool valid_moment_floor(const OtMomentFloor& floor, double support)
+{
+    if (floor.roll_nm == 0. && floor.pitch_nm == 0. && floor.yaw_nm == 0.)
+        return true;
+    return ok(support, .90, 1.) && ok(floor.roll_nm, .01, 1.e5) && ok(floor.pitch_nm, .01, 1.e5) &&
+           ok(floor.yaw_nm, .01, 1.e5);
+}
 inline double ramp(double x, double low, double high)
 {
     const double a = clamp((x - low) / (high - low), 0., 1.);
@@ -75,7 +82,7 @@ void measure_airspeed(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fr
 void predict_lift(const OtWing& s, const OtWingInput& x, OtWingCommand& y);
 // Used only by the managed law when the proposed allocation limits transfer.
 // Neither condition is a substitute for a physical readback.
-enum class AllocationHold { None, Tilt, Support };
+enum class AllocationHold { None, Tilt, Support, Moments };
 // Optional capture for the vector controller. Scalar wing clients
 // continue to use the last accepted axial and pitch deficits.
 struct EnergyRetained {

@@ -36,7 +36,25 @@ typedef struct {
     F11Actuators previous;
     double climb_accel;
     F11ThrustLimits thrust_limits;
+    OtMomentFloor moment_floor;
+    unsigned defer_moments; /* pilot may request a conservative retry, never a release */
 } F11Flight;
+
+/* Single-axis alternatives in the current publication box. Each
+ * direction keeps the collective, other two moments and support floor.
+ * A missing witness grants no authority, even with zero residuals. */
+enum F11MomentStatus {
+    F11_MOMENT_OFF,
+    F11_MOMENT_SOLVED,
+    F11_MOMENT_LOW_SUPPORT,
+    F11_MOMENT_UNVERIFIED
+};
+typedef struct {
+    unsigned status;
+    unsigned negative_mask, positive_mask; /* short axes, bits 0..2 = roll/pitch/yaw */
+    double required_up_n, protected_up_n;
+    double negative_nm[3], positive_nm[3]; /* nonnegative magnitudes */
+} F11MomentReport;
 
 /* Projected forces are conditional on frozen attitude and thrust.
  * Only the measured fields use actual thrust readback. All forces are N.
@@ -138,6 +156,7 @@ typedef struct {
     OtWing wing;
     F11YawHistory yaw;
     F11ForceTrial force_trial;
+    unsigned moment_hold; /* this frame was recomputed without growing wing authority */
 #endif
 } F11Law;
 typedef struct {
@@ -150,6 +169,8 @@ typedef struct {
     double yaw_rate_rad_s; /* yaw feed-forward applied to attitude control */
     OtVectorReport thrust_vector;
     OtBalanceReport balance;
+    F11MomentReport moments;
+    unsigned moment_hold;
 #endif
 } F11Action;
 typedef struct {

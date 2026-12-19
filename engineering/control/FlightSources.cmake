@@ -73,6 +73,10 @@ set(flight_sources
     engineering/control/VectorDirector.cpp
     engineering/control/SurfacePolytope.cpp
     engineering/control/SurfaceReserve.cpp
+    engineering/control/AxisReserve.cpp
+    runtime/src/Effectiveness.cpp
+    runtime/src/MomentGuard.cpp
+    runtime/src/MomentVote.cpp
     engineering/control/MomentReserve.cpp
     engineering/control/SupportBalance.cpp
     engineering/control/BalanceDirector.cpp

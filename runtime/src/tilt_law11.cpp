@@ -2,12 +2,14 @@
  * Synthetic, local path-tracking transition. Only measured/estimated
  * variables and a reference enter this law. No fault-injection interface. */
 #include "tilt_internal.h"
+#include "Effectiveness.hpp"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "RotorSupport.hpp"
 #include "Reload.hpp"
 #include "YawReference.hpp"
 #include "VectorDirector.hpp"
 #include "BalanceDirector.hpp"
+#include "MomentGuard.hpp"
 #include "AirPathPower.hpp"
 #include "ClimbPower.hpp"
 #include "wing_internal.h"
@@ -681,15 +683,8 @@ static bool allocate(const F11Sense *m, const AirframeEstimate *e, const F11Effo
     p.target[0] = y->demand[0];
     for (unsigned j = 0; j < 3; j++)
         p.target[j + 1] = y->demand[j + 1] - bias[j];
-    for (unsigned j = 0; j < 6; j++) {
-        double angle = m->feedback.tilt[j], sn = rm11_sin(angle), cs = rm11_cos(angle);
-        double arm = station_y[j] - cg[1];
-        p.b[0][j] = 1.;
-        p.b[1][j] = -arm * cs - reaction[j] * sn;
-        p.b[2][j] = (station_x[j] - cg[0]) * cs - cg[2] * sn;
-        p.b[3][j] = -arm * sn + reaction[j] * cs;
-        p.hi[j] =
-            m->unavailable & (1u << j) ? 0. : f11_cap_at(m->layout, m->supply_lost, j, m->winding);
+    opentriplex::populate_effectors(*m, qs, p);
+    for (unsigned j = 0; j < F11_STATIONS; j++) {
         p.preference[j] = bound(y->force_goal / 6., 0., p.hi[j]);
 #if F11_TRACK_PUBLICATION
         /* Re-center the regularizer on sampled thrust under a loss of
@@ -698,17 +693,6 @@ static bool allocate(const F11Sense *m, const AirframeEstimate *e, const F11Effo
         if (m->supply_lost || m->unavailable)
             p.preference[j] = bound(m->feedback.thrust[j], 0., p.hi[j]);
 #endif
-    }
-    p.b[1][6] = .8 * qs;
-    p.b[1][7] = -.8 * qs;
-    p.b[2][8] = p.b[2][9] = .308 * qs;
-    p.b[3][8] = .6 * qs;
-    p.b[3][9] = -.6 * qs;
-    for (unsigned j = 0; j < 4; j++) {
-        p.lo[6 + j] = -.6;
-        p.hi[6 + j] = .6;
-        if (m->locked_surface & (1u << j))
-            p.lo[6 + j] = p.hi[6 + j] = m->feedback.surface[j];
     }
     if (m->retain) {
         double lo, hi;
@@ -804,8 +788,10 @@ bool managed_candidate(const F11Law& before, const F11Sense& sample, const Airfr
     if (!longitudinal(next, sample, local, air, flight.climb_accel, result, &flight, preference) ||
         !attitude(next, sample, local, air, &flight, result) ||
         !allocate(&sample, &air, nullptr, &flight, &result, preference) ||
-        !opentriplex::schedule_allocated_tilt(sample, flight, result))
+        !opentriplex::schedule_allocated_tilt(sample, flight, result) ||
+        !opentriplex::evaluate_moments(sample, flight, result))
         return false;
+    result.moment_hold = next.moment_hold = hold == wing::AllocationHold::Moments;
     next.tilt_ref = result.tilt_ref;
     return true;
 }
@@ -815,14 +801,18 @@ bool managed_control(const F11Law& before, const F11Sense& sample, const Airfram
                      F11Action& result)
 {
     using Hold = wing::AllocationHold;
-    if (!managed_candidate(before, sample, air, reference, flight, Hold::None, next, result))
+    const auto initial = flight.defer_moments ? Hold::Moments : Hold::None;
+    if (flight.defer_moments > 1u || (flight.defer_moments && flight.moment_floor.roll_nm == 0.) ||
+        !managed_candidate(before, sample, air, reference, flight, initial, next, result))
         return false;
 
     const bool outbound =
         flight.request.intent == OT_OUTBOUND || flight.request.intent == OT_CRUISE;
     const auto& old = before.wing;
     const auto& candidate = next.wing;
-    if (outbound && !candidate.returning && opentriplex::vector_limited(result.thrust_vector)) {
+    if (!flight.defer_moments && outbound && !candidate.returning &&
+        !opentriplex::moment_short(result.moments) &&
+        opentriplex::vector_limited(result.thrust_vector)) {
         // A partial tilt with enough remaining support interrupts the
         // acquisition dwell. A true deficit also counts towards return.
         const bool shortfall = result.thrust_vector.flags & OT_VECTOR_SHORT;
@@ -841,6 +831,20 @@ bool managed_control(const F11Law& before, const F11Sense& sample, const Airfram
                 (candidate.mode != OT_WING && candidate.stable))
                 return false;
         }
+    }
+    // The first allocation or the support-only retry can run out of
+    // steering before it runs out of lift. Never retry a returning lane
+    // in the outbound mode. All retries start at the same committed state.
+    if (!flight.defer_moments && outbound && !candidate.returning &&
+        opentriplex::moment_short(result.moments)) {
+        if (!managed_candidate(before, sample, air, reference, flight, Hold::Moments, next, result))
+            return false;
+    }
+    if (result.moment_hold) {
+        if (opentriplex::advances_transfer(old, result.wing, flight.previous.tilt[0],
+                                           result.command.tilt[0]) ||
+            (candidate.mode != OT_WING && candidate.stable))
+            return false;
     }
     opentriplex::confirm_rotor_release(old, next.wing, result);
     return f11_publication_ok(&sample, &flight, &result);
@@ -901,7 +905,8 @@ static bool control(F11Law *state, const F11Sense *m, const F11Target *target, d
         double shortfall[3];
         for (unsigned i = 0; i < 3; ++i)
             shortfall[i] = result.residual[i + 1] / inertia[i];
-        if (!ot_rate_feedback(&next.rate, shortfall))
+        if (!ot_rate_feedback_limited(&next.rate, shortfall, result.moments.negative_mask,
+                                      result.moments.positive_mask))
             return false;
     }
 #endif

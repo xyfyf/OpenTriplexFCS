@@ -2,6 +2,7 @@
 // Measured load sharing on the way back from wing-borne flight.
 // All thresholds refer to the local six-tilt research model.
 #include "Reload.hpp"
+#include "MomentGuard.hpp"
 #include "wing_internal.h"
 #include <algorithm>
 #include <cmath>
@@ -201,7 +202,9 @@ void confirm_rotor_release(const OtWing& previous, OtWing& next, F11Action& acti
     auto& report = wing.reload;
     const bool low_readback = action.thrust_vector.flags &&
                               wing.rotor.combined_fraction < action.thrust_vector.floor_fraction;
-    if ((!action.limited && !(wing.flags & OT_VECTOR_LIMIT) && !low_readback) || !report.samples)
+    if ((!action.limited && !moment_blocked(action) && !(wing.flags & OT_VECTOR_LIMIT) &&
+         !low_readback) ||
+        !report.samples)
         return;
     // Only zero-wing-authority vertical hold can accumulate samples.
     // A provisional release has exactly the same continuous control and

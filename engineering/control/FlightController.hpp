@@ -27,6 +27,7 @@ struct FlightPlan {
     OtLaunchLimits launch{};        // measured acceleration and wing takeover from hover
     OtCorridorLimits corridor{};    // optional boundary relative to the compiled line or arc
     double min_projected_support{}; // zero or .90..1 times weight, nominal vector model
+    OtMomentFloor moment_floor{};   // N m on both sides of each axis, zeroed disables
 
     // Convert units and field names once for both review and activation.
     // ot_plan validates lengths, turn radii, bounds and height profiles.
@@ -122,7 +123,8 @@ struct FlightOutput {
     OtTurnReport turn{};
     OtVectorReport thrust_vector{};
     OtBalanceReport balance{};
-    F11IssuedFeedback feedback{}; // demand and issued residual, by voting lane
+    F11IssuedFeedback feedback{}; // demand, issued residual and reserves by tracking lane
+    bool moment_hold{};           // selected proposal re-evaluated without further transfer
     // Distinguish which limits were imposed and which the solver reached.
     unsigned capped_stations{}, binding_stations{};
     double thrust_bound_n{};
@@ -170,6 +172,8 @@ class FlightController final
                                      const FlightOutput& output) const noexcept;
     [[nodiscard]] bool confirms_vector(const SensorFrame& frame,
                                        const FlightOutput& output) const noexcept;
+    [[nodiscard]] bool confirms_moments(const SensorFrame& frame,
+                                        const FlightOutput& output) const noexcept;
     [[nodiscard]] bool confirms_slip(const SensorFrame& frame,
                                      const FlightOutput& output) const noexcept;
     [[nodiscard]] bool confirms_climb(const SensorFrame& frame,

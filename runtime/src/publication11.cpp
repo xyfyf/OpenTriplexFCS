@@ -15,6 +15,7 @@
 #include "ProtectionVote.hpp"
 #include "VectorDirector.hpp"
 #include "BalanceDirector.hpp"
+#include "MomentGuard.hpp"
 #include "wing_internal.h"
 #endif
 
@@ -283,7 +284,8 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
             !valid(sample.nav.v[i], -100., 100.) || !valid(sample.wind[i], -30., 30.))
             return false;
     const auto& wing = action.wing;
-    const bool limited = action.limited || (wing.flags & OT_VECTOR_LIMIT) ||
+    const bool limited = action.limited || opentriplex::moment_blocked(action) ||
+                         (wing.flags & OT_VECTOR_LIMIT) ||
                          (action.thrust_vector.flags &&
                           wing.rotor.combined_fraction < action.thrust_vector.floor_fraction);
     if ((limited && wing.reload.samples) ||
@@ -350,6 +352,7 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
         !credible_reference(*m, *flight, *y) || !f11_bounds(&flight->previous) ||
         !wing::valid_projected_support(flight->request.min_projected_support) ||
         !opentriplex::review_allocated_tilt(*m, *flight, *y) ||
+        !opentriplex::review_moments(*m, *flight, *y) ||
         !opentriplex::review_balance(*m, flight->previous, flight->thrust_limits, y->command,
                                      y->thrust_vector, y->balance) ||
         !f11_recheck(m, y))

@@ -214,7 +214,11 @@ bool FlightExecutive::valid_proposal() const noexcept
     if (launch) {
         const unsigned expected = launch & OT_LAUNCH_ACQUIRED ? OT_ENROUTE : OT_DEPART;
         const auto& residual = out.residual_torque_nm;
-        const bool allocated = std::abs(out.residual_thrust_n) <= 150. &&
+        if (out.selected_lane >= lane_count)
+            return false;
+        const auto& moments = out.feedback.lane[out.selected_lane].moments;
+        const bool allocated = !out.moment_hold && !moments.negative_mask &&
+                               !moments.positive_mask && std::abs(out.residual_thrust_n) <= 150. &&
                                std::abs(residual.forward) <= 150. &&
                                std::abs(residual.right) <= 150. && std::abs(residual.down) <= 50.;
         if ((out.launch.stable_samples &&

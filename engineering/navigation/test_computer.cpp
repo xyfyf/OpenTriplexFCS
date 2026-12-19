@@ -116,6 +116,33 @@ void computed_support()
     assert(computer.expected_frame() == 2u);
 }
 
+void steering_margin_from_measurements()
+{
+    static FlightComputer computer;
+    Alignments initial{};
+    initial.fill(alignment());
+    assert(computer.align(initial));
+    auto route = plan();
+    route.min_projected_support = .95;
+    route.moment_floor = {100., 100., 80.};
+    assert(computer.start(aircraft, route, hover(), 0, step) == StartStatus::Ready);
+    FlightOutput output{};
+    assert(computer.update(frame(0, step), output).accepted());
+    assert(output.moment_hold && output.voting_mask == 7u && !output.returning);
+    for (const auto& lane : output.feedback.lane) {
+        const auto& r = lane.moments;
+        assert(!lane.limited && r.status == F11_MOMENT_SOLVED);
+        assert(r.negative_mask == 4u && r.positive_mask == 4u);
+        assert(r.protected_up_n > r.required_up_n && r.negative_nm[2] > 60.);
+    }
+    // Losing a sensor cannot turn a missing margin into takeover evidence.
+    auto next = frame(1, 2 * step);
+    next.lanes[0].sensors.imu.reset();
+    assert(computer.update(next, output).accepted());
+    assert(output.voting_mask == 6u && output.feedback.tracking_mask == 6u && output.moment_hold);
+    assert(output.feedback.lane[0].moments.status == F11_MOMENT_OFF);
+}
+
 void restart_isolated_lane()
 {
     static FlightComputer computer;
@@ -151,5 +178,6 @@ int main()
     startup();
     failed_vote();
     computed_support();
+    steering_margin_from_measurements();
     restart_isolated_lane();
 }

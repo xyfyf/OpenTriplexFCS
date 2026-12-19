@@ -274,12 +274,14 @@ bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned lane, F11
                              candidate.guidance);
 }
 bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candidate *candidate,
-             M11Offer *offer, const F11ThrustLimits& limits)
+             M11Offer *offer, const F11ThrustLimits& limits, bool defer_moments)
 {
     const OtSetpoint *t = &candidate->target;
     if (t->request.min_projected_support != s->plan.min_projected_support)
         return false;
     candidate->observation = m;
+    candidate->moment_context = {s->previous, limits, s->plan.min_projected_support,
+                                 s->plan.moment_floor};
     const F11Target ref = {.speed = t->speed,
                            .acceleration = t->acceleration,
                            .altitude = t->altitude,
@@ -287,7 +289,9 @@ bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candidate *c
     const F11Flight flight = {.request = t->request,
                               .previous = s->previous,
                               .climb_accel = t->climb_accel,
-                              .thrust_limits = limits};
+                              .thrust_limits = limits,
+                              .moment_floor = s->plan.moment_floor,
+                              .defer_moments = defer_moments};
     n->control.yaw = s->yaw;
     if (!f11_fly(&n->control, m, &ref, &flight, &candidate->action) ||
         candidate->action.wing.mode == OT_FALLBACK)

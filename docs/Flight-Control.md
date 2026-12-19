@@ -24,6 +24,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/balance_client"
 "$b/client/feedback_client"
 "$b/client/climb_client"
+"$b/client/moments_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -41,6 +42,7 @@ target_link_libraries(vector_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(balance_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(feedback_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(climb_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(moments_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -88,12 +90,15 @@ flowchart TD
     R --> A[Bounded thrust and surface allocation]
     A --> AB[Keep achieved moments while recovering support if possible]
     AB --> VS[Check each tilt path against allocated thrust]
-    VS -->|hold authority and retry once if needed| H
-    VS --> D[Independent effort reconstruction]
+    VS -->|retry with support protection| H
+    VS --> MA[Check each signed roll, pitch and yaw margin]
+    MA -->|retry without forward tilt or transfer growth| H
+    MA --> D[Independent effort reconstruction]
     D --> R2[Confirm wing and rotor handover]
     R2 --> V[Vote on complete proposals]
     V --> VT[Resolve the winning vector on each hot lane]
-    VT --> I2[Update rate and direction integrals once]
+    VT --> MR[Recheck signed margins at each lane geometry]
+    MR --> I2[Update rate and direction integrals once]
     I2 --> D1[Review supporter limits and commit]
     D1 -->|direct API| O[Command output]
     D1 -->|supervised API| K[Timing, permit and power checks]
@@ -132,13 +137,15 @@ For managed turns, distinguish `turn.goal_mps` from `turn.speed_mps`. A feasible
 
 **A concrete crossing.** Two lanes measure stations 1999.88 m and 2000.18 m at a 2000 m tangent. Their midpoint of 2000.03 m selects the next leg. Each lane retains its own progress of −0.12 m or +0.18 m. See `measured_fix_crossing` in [test_pilot.cpp](../engineering/control/test_pilot.cpp).
 
-### Read two results
+### Read the results from fixed inputs
+
+[moments.cpp](../engineering/control/client/moments.cpp) compares two yaw floors on the same observation. Read `out.moment_hold` for the transfer decision, `out.feedback.lane[i].moments` for the constrained directions and `blocked_rate_axes` for the integrals actually limited. Call `confirms_moments` on the pre-update controller to verify margins.
 
 [feedback.cpp](../engineering/control/client/feedback.cpp) calls `update` once. Lane 1 wins. The two other roll moments miss by +240 and −240 N·m. Read `residual[1]` in each `out.feedback.lane[i]`, then bit 0 of `blocked_rate_axes`. With all six nacelles vertical the total thrust error is nearly zero, yet the along-track deficit is 345.60 N. Only `OT_BLOCK_SPEED` is set in `force.blocked`.
 
 [climb.cpp](../engineering/control/client/climb.cpp) varies the per-motor ceiling at fixed attitude and airspeed. Compare `maximum_ground_climb_mps` and `permitted_mps`. A negative maximum indicates inadequate power for level flight. This component can withdraw positive climb. It cannot select a descent path.
 
-**Review order.** Use `confirms_turn`, `confirms_vector`, `confirms_slip` and `confirms_climb` on a controller that still has its previous state. Call `confirms_feedback` on the controller just updated successfully to check the complete command, vote and isolation masks, residuals and integrals. The higher-level `FlightComputer` keeps both banks. The C function `f11_publication_ok` can check one proposal. Reviewing history requires the previous state as well. Rebuild all consumers with the library.
+**Review order.** Use `confirms_turn`, `confirms_vector`, `confirms_moments`, `confirms_slip` and `confirms_climb` on a controller that still has its previous state. Call `confirms_feedback` on the controller just updated successfully to check the complete command, vote and isolation masks, residuals and integrals. The higher-level `FlightComputer` keeps both banks. The C function `f11_publication_ok` can check one proposal. Reviewing history requires the previous state as well. Rebuild all consumers with the library.
 
 ### Calling convention
 

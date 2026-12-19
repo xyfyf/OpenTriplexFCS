@@ -23,7 +23,8 @@ enum F11GateRule {
     F11_GATE_PAIR,
     F11_GATE_MIDPOINT,
     F11_GATE_TERMINAL,
-    F11_GATE_DEPARTURE
+    F11_GATE_DEPARTURE,
+    F11_GATE_MOMENTS
 };
 enum F11RotorStage { F11_ROUTE_REFERENCE, F11_DEPARTURE_HOLD, F11_TERMINAL_HOLD };
 /* Optional airborne hover guidance. A nonzero evidence mask must share
@@ -88,6 +89,7 @@ typedef struct {
     unsigned limited, blocked_rate_axes;
     OtForceReport force;
     F11ClimbConstraint climb;
+    F11MomentReport moments;
 } F11LaneFeedback;
 typedef struct {
     unsigned tracking_mask;

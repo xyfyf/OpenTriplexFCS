@@ -133,6 +133,7 @@ typedef struct {
     OtLaunchLimits launch;
     OtCorridorLimits corridor;
     double min_projected_support; /* weight fraction, 0 or .90..1 */
+    OtMomentFloor moment_floor;
 } OtRoute;
 typedef struct {
     OtPath path;
@@ -148,6 +149,7 @@ typedef struct {
     OtLaunchLimits launch;
     OtCorridorLimits corridor;
     double min_projected_support;
+    OtMomentFloor moment_floor;
 } OtPlan;
 typedef struct {
     uint32_t frame;

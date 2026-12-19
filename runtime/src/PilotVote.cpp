@@ -15,7 +15,7 @@ static wing::TurnReference speed_reference(const Candidate& lane)
     return {lane.target, lane.guidance};
 }
 
-static bool supported_by(const Candidate& proposal, const Candidate& supporter)
+static bool supported_except_moments(const Candidate& proposal, const Candidate& supporter)
 {
     // A qualifying dwell must survive the actual ballot. A later check
     // on the selected lane alone would miss a peer's torque shortfall.
@@ -35,6 +35,11 @@ static bool supported_by(const Candidate& proposal, const Candidate& supporter)
     }
     return wing::respects_guards(proposal.action.wing, supporter.action.wing) &&
            wing::respects_turn(speed_reference(proposal), speed_reference(supporter));
+}
+
+static bool supported_by(const Candidate& proposal, const Candidate& supporter)
+{
+    return supported_except_moments(proposal, supporter) && supports_moments(proposal, supporter);
 }
 
 // Two readbacks can straddle the configured support floor while both
@@ -104,7 +109,7 @@ static bool same_task(const OtPlan& plan, const Candidate *a, const Candidate *b
 static bool retains_sample(const Candidate& proposal, const Candidate& supporter)
 {
     return (!supporter.target.launch.stable_samples && !supporter.action.wing.reload.samples) ||
-           (supporter.observation &&
+           (supporter.observation && moment_clearance(proposal, supporter) &&
             permits_handover(*supporter.observation, supporter.action, proposal.action.command));
 }
 
@@ -299,7 +304,8 @@ static bool defer_crossing(Cycle& frame, unsigned live)
                 continue;
             if (!same_task(pilot.plan, &c[i], &c[j], live != 7u))
                 return false;
-            all &= permits_handover(input.lane[j], c[j].action, c[i].action.command);
+            all &= permits_handover(input.lane[j], c[j].action, c[i].action.command) &&
+                   moment_clearance(c[i], c[j]);
         }
         if (all)
             return false; // the failed ballot has another cause
@@ -335,6 +341,66 @@ static bool defer_crossing(Cycle& frame, unsigned live)
     return true;
 }
 
+// A single third lane must not be able to impose a hold on a working
+// pair. Try this only after the normal full-group and unique-pair votes
+// have failed. No arbitrary geometry, route or power disagreement can
+// be healed by asking for less wing authority.
+static bool defer_moment_transfer(Cycle& frame, unsigned live)
+{
+    M11Ballot geometry{};
+    const auto& pilot = frame.baseline;
+    const auto& c = frame.candidates;
+    if (!pair(live) || (live & pilot.quarantine) || pilot.plan.moment_floor.roll_nm == 0. ||
+        !m11_pick(frame.proposed, live, &geometry) || geometry.votes != live ||
+        geometry.pairs != (live == 7u ? 3u : 1u))
+        return false;
+
+    unsigned retry = 0u;
+    for (unsigned i = 0; i < 3u; ++i) {
+        if (!(live & (1u << i)))
+            continue;
+        const auto intent = c[i].target.request.intent;
+        if ((intent != OT_CRUISE && intent != OT_OUTBOUND) ||
+            (c[i].action.wing.flags & OT_RETURN_LATCH) ||
+            (c[i].target.launch.flags & OT_LAUNCH_ACQUIRED))
+            return false;
+        if (!c[i].action.moment_hold)
+            retry |= 1u << i;
+        bool can_issue = true;
+        for (unsigned j = 0; j < 3u; ++j) {
+            if (!(live & (1u << j)) || i == j)
+                continue;
+            if (!same_task(pilot.plan, &c[i], &c[j], live != 7u) ||
+                !supported_except_moments(c[i], c[j]))
+                return false;
+            can_issue &= supports_moments(c[i], c[j]);
+        }
+        if (can_issue)
+            return false;
+    }
+    if (!retry)
+        return false;
+
+    for (unsigned i = 0; i < 3u; ++i) {
+        if (!(retry & (1u << i)))
+            continue;
+        auto& staged = frame.candidates[i];
+        auto& lane = frame.next[i];
+        lane.control = pilot.lane[i].control;
+        if (!propose(&pilot, &frame.input.lane[i], &lane, &staged, &frame.proposed[i],
+                     frame.input.thrust_limits, true) ||
+            !staged.action.moment_hold)
+            return false;
+        if (staged.target.launch.stable_samples) {
+            staged.target.launch.flags |= OT_LAUNCH_GUARD;
+            staged.target.launch.stable_samples = lane.route.launch.stable_samples = 0u;
+        }
+    }
+    frame.gate = F11_GATE_MOMENTS;
+    frame.realigned |= retry;
+    return true;
+}
+
 unsigned Cycle::vote()
 {
     quarantine = baseline.quarantine | (7u ^ computed);
@@ -367,8 +433,14 @@ unsigned Cycle::vote()
         }
     }
     if (!choose(baseline.plan, candidates, proposed, eligible, &ballot)) {
-        if (!defer_crossing(*this, eligible) ||
-            !choose(baseline.plan, candidates, proposed, eligible, &ballot))
+        bool crossing = false;
+        for (unsigned i = 0; i < 3u; ++i)
+            if (eligible & (1u << i))
+                crossing |= (candidates[i].target.launch.flags & OT_LAUNCH_ACQUIRED) ||
+                            (candidates[i].action.wing.reload.flags & OT_RELOAD_RELEASE);
+        if (crossing ? !defer_crossing(*this, eligible) : !defer_moment_transfer(*this, eligible))
+            return F11_PILOT_CONSENSUS;
+        if (!choose(baseline.plan, candidates, proposed, eligible, &ballot))
             return F11_PILOT_CONSENSUS;
     }
     if (input.rotor.evidence && !pair(ballot.votes & input.rotor.evidence))

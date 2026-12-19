@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Synthetic rate loop, FRD axes. The gains below are SIL hypotheses.
 #include "rate.h"
+#include <algorithm>
 
 namespace
 {
@@ -138,7 +139,14 @@ extern "C" bool ot_rate_step(OtRate *s, unsigned mode, const double command[3],
 
 extern "C" bool ot_rate_feedback(OtRate *s, const double shortfall[3])
 {
-    if (!s || !shortfall || !s->primed || s->reseed || !valid(*s))
+    return ot_rate_feedback_limited(s, shortfall, 0u, 0u);
+}
+
+extern "C" bool ot_rate_feedback_limited(OtRate *s, const double shortfall[3],
+                                         unsigned negative_mask, unsigned positive_mask)
+{
+    if (!s || !shortfall || !s->primed || s->reseed || !valid(*s) ||
+        ((negative_mask | positive_mask) & ~7u))
         return false;
     OtRate n = *s;
     n.blocked = 0;
@@ -157,9 +165,17 @@ extern "C" bool ot_rate_feedback(OtRate *s, const double shortfall[3])
                 n.integral[i] = current;
             else if (shortfall[i] * candidate > 0.)
                 n.integral[i] = 0.;
-            if (n.integral[i] != candidate)
-                n.blocked |= 1u << i;
         }
+        // 余量限制只收紧积分范围，不改写本帧的实际力矩残差。
+        // With both directions closed only the segment between the
+        // retained trim and zero remains available, regardless of sign.
+        const unsigned bit = 1u << i;
+        if (negative_mask & bit)
+            n.integral[i] = std::max(n.integral[i], std::min(current, 0.));
+        if (positive_mask & bit)
+            n.integral[i] = std::min(n.integral[i], std::max(current, 0.));
+        if (n.integral[i] != candidate)
+            n.blocked |= bit;
     }
     *s = n;
     return true;

@@ -66,6 +66,22 @@ horizontal_change = hypot(delta_along, delta_right)
 
 这里的力矩等价只在当前动压、实测角和局部控制效能模型下成立。水平预算只复核两种候选，未穷尽所有满足水平限制的分配。求解次数有界不能证明满足 5 ms 最坏执行时间。
 
+## 偏航指令已经跟上，为什么还要暂停交接
+
+[固定输入示例](../engineering/control/client/moments.cpp)里，偏航力矩只差 −0.00062 N·m。若受到新的扰动，当前这组电机和舵面能再给多少纠偏力矩？
+
+| 最低双向偏航余量 | 可再减小 | 可再增大 | 暂停前转 | 角速度积分受限轴 |
+|---|---|---|---|---|
+| 40 N·m | 53.14 N·m | 84.46 N·m | 否 | 无 |
+| 60 N·m | 53.14 N·m | 84.46 N·m | 是 | 偏航 |
+
+1. [控制效能矩阵](../runtime/src/Effectiveness.cpp)使用六个实测倾角、重心和动压。[余量检查](../runtime/src/MomentGuard.cpp)用上一帧已发指令、每帧行程和单站上限构造本帧可选范围。每站向上投影取实测角和拟发角中较小的一项。
+2. [AxisReserve.cpp](../engineering/control/AxisReserve.cpp)依次求滚转、俯仰、偏航的两个方向。设当前分配为 `u`，增量为 `d`。约束为总推力增量为零、另外两个力矩增量为零、`u + d` 在行程内且其向上分力足够。求解时先消去一台电机和两个被保持的力矩行，再用[有界线性规划](../engineering/control/BoundedPolytope.hpp)求单方向极值。单次求解最多换基 96 次。
+3. 每个端点都带有完整的六台电机和四个舵面位置。原矩阵复核可行性和上界差，再用力臂叉乘独立复核力矩变化。六个端点分别可达，不保证能同时调用三个轴的最大值。它们也不表示下一帧必然交付的力矩。气动与惯性模型、实际舵效、响应时间以及最坏执行时间仍需验证。
+4. [角速度 PID](../engineering/control/rate.cpp)保留实测残差。若负向余量不足，积分只能增加或从正值退回零。双向均不足时，只允许在衰减后的原值与零之间变化。三通道用同一获选指令和本路几何重新计算这一限制。
+
+可从[退化矩阵和解析解](../engineering/control/test_axis_reserve.cpp)、[控制权交接](../engineering/control/test_moment_transfer.cpp)和[表决与报告复核](../engineering/control/test_moment_vote.cpp)开始阅读。
+
 ## 按需复核已有对照
 
 只测试控制器请看[算法库指南](Flight-Control.zh-CN.md)。完整主机构建见 [CMake 指南](../runtime/CMAKE.md)。以下可选命令将结果写到源码树外的新目录。对照构建包括 `15-P`、`22-PID`、`24-P`、`24-PID`。不同布局的可执行文件与头文件不可混用。

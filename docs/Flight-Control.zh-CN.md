@@ -24,6 +24,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/balance_client"
 "$b/client/feedback_client"
 "$b/client/climb_client"
+"$b/client/moments_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -41,6 +42,7 @@ target_link_libraries(vector_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(balance_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(feedback_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(climb_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(moments_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -88,12 +90,15 @@ flowchart TD
     R --> A[Bounded thrust and surface allocation]
     A --> AB[Keep achieved moments while recovering support if possible]
     AB --> VS[Check each tilt path against allocated thrust]
-    VS -->|hold authority and retry once if needed| H
-    VS --> D[Independent effort reconstruction]
+    VS -->|retry with support protection| H
+    VS --> MA[Check each signed roll, pitch and yaw margin]
+    MA -->|retry without forward tilt or transfer growth| H
+    MA --> D[Independent effort reconstruction]
     D --> R2[Confirm wing and rotor handover]
     R2 --> V[Vote on complete proposals]
     V --> VT[Resolve the winning vector on each hot lane]
-    VT --> I2[Update rate and direction integrals once]
+    VT --> MR[Recheck signed margins at each lane geometry]
+    MR --> I2[Update rate and direction integrals once]
     I2 --> D1[Review supporter limits and commit]
     D1 -->|direct API| O[Command output]
     D1 -->|supervised API| K[Timing, permit and power checks]
@@ -132,13 +137,15 @@ flowchart TD
 
 **读一个具体例子。** 假设两路分别测得沿程位置 1999.88 米和 2000.18 米，切点为 2000 米。两路用中点 2000.03 米决定进入下一段。各自计算进度时仍用 −0.12 米和 +0.18 米。可直接看 [test_pilot.cpp](../engineering/control/test_pilot.cpp) 中的 `measured_fix_crossing`。
 
-### 用两个示例检查控制结果
+### 用固定输入检查控制结果
+
+[moments.cpp](../engineering/control/client/moments.cpp) 在同一帧对比两组偏航门槛。先看 `out.moment_hold` 判断是否暂缓交接，再查 `out.feedback.lane[i].moments` 定位不足的方向。`blocked_rate_axes` 表示实际被限制了积分的轴。使用上帧状态的 `confirms_moments` 复核方向余量。
 
 [feedback.cpp](../engineering/control/client/feedback.cpp) 只调用一次 `update`。第 1 路获选，另外两路滚转力矩分别差 +240 和 −240 N·m。打开 `out.feedback.lane[i]`，先读 `residual[1]`，再看 `blocked_rate_axes` 的第 0 位。六个短舱竖直时，总推力几乎没有误差，沿航迹仍缺 345.60 N。此时 `force.blocked` 只置位 `OT_BLOCK_SPEED`。
 
 [climb.cpp](../engineering/control/client/climb.cpp) 固定姿态和空速，改变单台电机上限。观察 `maximum_ground_climb_mps`、`permitted_mps`。前者为负时，控制器会报告维持平飞的功率缺口。此模块最多取消正爬升请求，不能自行选择下降轨迹。
 
-**复核顺序。** 在尚未推进的控制器上用 `confirms_turn`、`confirms_vector`、`confirms_slip`、`confirms_climb` 对照原始测量。在刚成功更新的控制器上调用 `confirms_feedback`，核对整套指令、投票与隔离掩码、三路残差和积分。上层 `FlightComputer` 自己保留两个状态副本。若用 C 接口，请区分本帧的 `f11_publication_ok` 与需要上帧状态的复核。库和调用端须一起重编。
+**复核顺序。** 在尚未推进的控制器上用 `confirms_turn`、`confirms_vector`、`confirms_moments`、`confirms_slip`、`confirms_climb` 对照原始测量。在刚成功更新的控制器上调用 `confirms_feedback`，核对整套指令、投票与隔离掩码、三路残差和积分。上层 `FlightComputer` 自己保留两个状态副本。若用 C 接口，请区分本帧的 `f11_publication_ok` 与需要上帧状态的复核。库和调用端须一起重编。
 
 ### 调用约定
 

@@ -5,6 +5,7 @@
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "vote11.h"
 #include "Departure.hpp"
+#include "MomentGuard.hpp"
 #include "wing_internal.h"
 
 namespace opentriplex::pilot
@@ -14,6 +15,7 @@ struct Candidate {
     F11Action action{};
     OtModeReport guidance{};
     const F11Sense *observation{}; // valid only during this tentative vote
+    MomentContext moment_context{};
 };
 
 inline bool pair(unsigned mask)
@@ -35,7 +37,10 @@ bool prepare_route(const F11Pilot *pilot, const F11Sense *sample, F11PilotLane *
 bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned lane, F11PilotLane& next,
            Candidate& candidate);
 bool propose(const F11Pilot *pilot, const F11Sense *sample, F11PilotLane *next,
-             Candidate *candidate, M11Offer *offer, const F11ThrustLimits& limits);
+             Candidate *candidate, M11Offer *offer, const F11ThrustLimits& limits,
+             bool defer_moments = false);
+[[nodiscard]] bool moment_clearance(const Candidate& proposal, const Candidate& supporter);
+[[nodiscard]] bool supports_moments(const Candidate& proposal, const Candidate& supporter);
 bool valid_rotor_reference(const F11RotorReference& rotor);
 
 // The first four methods operate on private proposals. Only commit()

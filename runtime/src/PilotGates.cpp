@@ -3,6 +3,7 @@
 #include "PilotCycle.hpp"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "tilt_internal.h"
+#include "MomentGuard.hpp"
 #include <string.h>
 
 namespace opentriplex::pilot
@@ -40,8 +41,9 @@ static unsigned check_departure(const F11Pilot& pilot, const F11PilotInput& inpu
         if (!(computed & bit) || !c[i].target.launch.stable_samples)
             continue;
         const auto& wing = c[i].action.wing;
-        if (c[i].action.limited || !opentriplex::wing_ready(wing.mode, wing.flags, wing.blend,
-                                                            wing.lateral_blend, wing.heading_blend))
+        if (c[i].action.limited || moment_blocked(c[i].action) ||
+            !opentriplex::wing_ready(wing.mode, wing.flags, wing.blend, wing.lateral_blend,
+                                     wing.heading_blend))
             blocked |= bit;
     }
     if (!blocked)

@@ -41,7 +41,7 @@ bool departure_evidence(const F11Sense& sample, const F11Actuators& previous, co
                           !wing.energy_guard.held && wing.blend >= .90 &&
                           wing.lateral_blend >= .90 && wing.heading_blend >= .90 && least >= 1.46 &&
                           sample.wing_fraction >= .80 && sample.wing_fraction <= 1.22;
-    bool limited = false;
+    bool limited = lane.moment_hold != 0u;
     for (unsigned axis = 0; axis < 4; ++axis) {
         const double residual = lane.residual[axis];
         if (!std::isfinite(residual))

@@ -99,6 +99,7 @@ bool valid_state(const OtCursor& s, const OtPlan& p)
     return p.count >= 1u && p.count <= OT_MAX_LEGS && ok(p.speed, 40., 75.) &&
            opentriplex::valid_launch_limits(p.launch, p.entry) &&
            valid_corridor_limits(p.corridor) && valid_projected_support(p.min_projected_support) &&
+           valid_moment_floor(p.moment_floor, p.min_projected_support) &&
            (!s.launch.initialized || p.launch.max_lead_mps > 0.) && p.entry <= OT_FROM_CRUISE &&
            bounded(p.loiter_radius, 50000.) && ok(p.wind_speed_margin_mps, 0., 12.) &&
            ok(p.braking_distance, 0., 6000.) && s.leg < p.count && s.started <= 1u &&

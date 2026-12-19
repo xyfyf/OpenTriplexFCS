@@ -11,6 +11,7 @@
 #include "VectorDirector.hpp"
 #include "BalanceDirector.hpp"
 #include "CommandFeedback.hpp"
+#include "MomentGuard.hpp"
 #include "SlipControl.hpp"
 #include "ClimbPower.hpp"
 #include "ClimbReview.hpp"
@@ -186,6 +187,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
         .thrust_vector = action.thrust_vector,
         .balance = action.balance,
         .feedback = result.feedback,
+        .moment_hold = action.moment_hold != 0u,
         .thrust_bound_n = transfer.rotor.thrust_bound_n,
         .launch = result.target.launch,
         .target_acceleration_mps2 = result.target.acceleration,
@@ -268,6 +270,7 @@ bool FlightPlan::geometry(OtRoute& route) const noexcept
     route.launch = launch;
     route.corridor = corridor;
     route.min_projected_support = min_projected_support;
+    route.moment_floor = moment_floor;
     route.entry = entry == Entry::Hover ? OT_FROM_HOVER : OT_FROM_CRUISE;
     route.speed = cruise_ground_speed_mps;
     route.loiter_radius = final_orbit_radius_m;
@@ -408,7 +411,12 @@ bool FlightController::confirms_feedback(const SensorFrame& frame,
         const auto sample = estimate(frame.lanes[i], aircraft_);
         const IssuedClimb climb{out.wing.energy_guard.permitted_mps, out.wing.climb_feed_mps2,
                                 bool(out.voting_mask & (1u << i))};
-        if (control.rate.frame != out.frame || control.wing.frame != out.frame ||
+        const MomentContext context{feedback_origin_, limits, pilot_.plan.min_projected_support,
+                                    pilot_.plan.moment_floor};
+        const auto moments = assess_moments(sample, context, command);
+        if (!moments || !same_moments(*moments, report.moments) ||
+            control.moment_hold != unsigned(out.moment_hold) || control.rate.frame != out.frame ||
+            control.wing.frame != out.frame ||
             !review_climb_vote(sample, control, feedback_origin_, limits,
                                pilot_.plan.min_projected_support, report.climb, climb) ||
             !review_issued_feedback(sample, command, control, report) ||
@@ -421,6 +429,51 @@ bool FlightController::confirms_feedback(const SensorFrame& frame,
            issued.residual[1] == out.residual_torque_nm.forward &&
            issued.residual[2] == out.residual_torque_nm.right &&
            issued.residual[3] == out.residual_torque_nm.down;
+}
+
+bool FlightController::confirms_moments(const SensorFrame& frame,
+                                        const FlightOutput& out) const noexcept
+{
+    if (!reviewable(frame, out) || out.mode >= OT_FALLBACK ||
+        out.feedback.tracking_mask != (7u ^ out.isolated_mask))
+        return false;
+    const auto& plan = pilot_.plan;
+    const auto& before = pilot_.lane[out.selected_lane].control.wing;
+    const auto last_tilt = pilot_.previous.tilt[0];
+    const bool outbound =
+        out.mode == OT_ACCELERATE || out.mode == OT_TRANSFER || out.mode == OT_WING;
+    const bool release =
+        (out.launch.flags & OT_LAUNCH_ACQUIRED) || (out.wing.reload.flags & OT_RELOAD_RELEASE);
+    if (out.moment_hold &&
+        (plan.moment_floor.roll_nm == 0. || release || out.launch.stable_samples ||
+         out.wing.reload.samples || out.energy_weight > before.blend ||
+         out.bank_weight > before.lateral_blend || out.heading_weight > before.heading_blend ||
+         (out.mode == OT_WING && before.mode != OT_WING) || out.wing.tilt_ceiling_rad > last_tilt ||
+         out.command.tilt_radians[0] > last_tilt))
+        return false;
+
+    const auto limits = frame.thrust_limits ? frame.thrust_limits->encode() : F11ThrustLimits{};
+    const MomentContext box{pilot_.previous, limits, plan.min_projected_support, plan.moment_floor};
+    const auto command = pack(out.command);
+    for (unsigned i = 0; i < lane_count; ++i) {
+        const auto& reported = out.feedback.lane[i].moments;
+        const unsigned bit = 1u << i;
+        if (!(out.feedback.tracking_mask & bit)) {
+            if (!same_moments(reported, {}))
+                return false;
+            continue;
+        }
+        const auto observed = assess_moments(estimate(frame.lanes[i], aircraft_), box, command);
+        if (!observed || !same_moments(*observed, reported))
+            return false;
+        if (!moment_short(reported))
+            continue;
+        if ((out.voting_mask & bit) && (release || (outbound && !out.moment_hold)))
+            return false;
+        if (i == out.selected_lane && (out.wing.reload.samples || out.launch.stable_samples))
+            return false;
+    }
+    return true;
 }
 
 bool FlightController::confirms_vector(const SensorFrame& frame,

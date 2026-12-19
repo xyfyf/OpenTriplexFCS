@@ -66,6 +66,22 @@ See [test_balance_release.cpp](../engineering/control/test_balance_release.cpp) 
 
 Moment equivalence holds only at the current dynamic pressure, measured angles and local effectiveness model. The horizontal check screens two candidate paths and does not search every split under that budget. Iteration caps do not prove a 5 ms worst-case execution time.
 
+## Why pause a transfer if the yaw command is tracking?
+
+The [fixed-input example](../engineering/control/client/moments.cpp) has a yaw residual of only −0.00062 N·m. How much further can the motors and surfaces turn the aircraft if a disturbance arrives?
+
+| Required yaw margin on each side | Further decrease | Further increase | Transfer held | Rate integral affected |
+|---|---|---|---|---|
+| 40 N·m | 53.14 N·m | 84.46 N·m | No | None |
+| 60 N·m | 53.14 N·m | 84.46 N·m | Yes | Yaw |
+
+1. The [effectiveness matrix](../runtime/src/Effectiveness.cpp) uses six measured tilts, center of gravity and dynamic pressure. The [margin check](../runtime/src/MomentGuard.cpp) combines the previously issued command, per-frame travel and motor caps. Each station gets the smaller upward projection of its measured and requested angles.
+2. [AxisReserve.cpp](../engineering/control/AxisReserve.cpp) considers both signs of roll, pitch and yaw separately. For the current allocation `u` and an increment `d`, keep collective and the other two moments unchanged. Require `u + d` to stay within travel and meet the support floor. Eliminate one motor and the held moment rows, then solve a [bounded linear program](../engineering/control/BoundedPolytope.hpp) with at most 96 pivots per direction.
+3. Each endpoint carries six motor thrusts and four surface positions. Check the original constraints and upper bound, then reconstruct the moment change using arm cross force. Each maximum belongs to a different alternative. Simultaneous use of all three maxima and actual future torque delivery are unproven. Aerodynamics, inertia, surface effectiveness, response time and worst-case execution time still require validation.
+4. The [rate PID](../engineering/control/rate.cpp) keeps the physical residual. With negative authority constrained, its integral may increase or unwind from a positive value toward zero. With both directions constrained it stays between its retained value and zero. Each tracking lane recalculates the restriction on its own geometry using the winning command.
+
+See [degeneracy and analytic solutions](../engineering/control/test_axis_reserve.cpp), [transfer boundaries](../engineering/control/test_moment_transfer.cpp) and [voting and publication review](../engineering/control/test_moment_vote.cpp).
+
 ## Reproduce only the comparison you need
 
 For controller-only tests use the [library guide](Flight-Control.md). For the complete host build use the [CMake guide](../runtime/CMAKE.md). The optional commands below write to new directories outside the source tree. The comparison builds `15-P`, `22-PID`, `24-P` and `24-PID`. Never mix an executable from one layout with the headers of another.

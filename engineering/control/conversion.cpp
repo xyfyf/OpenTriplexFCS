@@ -135,7 +135,7 @@ static bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y, Allocati
     if (lag)
         y.flags |= OT_TILT_LAG;
     const bool flow_limited = (y.flags & OT_FLOW_LIMIT) != 0u;
-    const bool unsupported = hold == AllocationHold::Support;
+    const bool unsupported = hold == AllocationHold::Support || hold == AllocationHold::Moments;
     const bool unloaded =
         hold == AllocationHold::None && x.support >= .80 && x.support <= 1.22 &&
         y.reserve >= acquisition_margin && x.tilt_min >= 1.46 && !lag && fabs(x.beta) < .18 &&
@@ -247,8 +247,8 @@ static bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y, Allocati
         // Do not continue increasing tilt against a lagged station.
         // Initial acceleration is possible at zero indicated airspeed.
         y.tilt_ceiling = .55 + (half_pi - .55) * ramp(y.reserve, .28, 1.04);
-        if (x.request.pause_transfer || lag || s.returning || flow_limited ||
-            ((incidence || hold_transfer) && x.tilt_min > .50))
+        if (hold == AllocationHold::Moments || x.request.pause_transfer || lag || s.returning ||
+            flow_limited || ((incidence || hold_transfer) && x.tilt_min > .50))
             y.tilt_ceiling = fmin(y.tilt_ceiling, x.tilt_command);
         if (s.returning)
             y.tilt_ceiling = fmin(y.tilt_ceiling, 1.20);

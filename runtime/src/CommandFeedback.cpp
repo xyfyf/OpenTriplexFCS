@@ -2,6 +2,7 @@
 // 表决后反馈 / Track the one issued vector on each supporter's own sample.
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "CommandFeedback.hpp"
+#include "MomentGuard.hpp"
 #include "VectorDirector.hpp"
 #include "ClimbReview.hpp"
 #include "PilotCycle.hpp"
@@ -47,7 +48,8 @@ bool apply_rate_feedback(OtRate& rate, const F11LaneFeedback& r) noexcept
         acceleration[i] = r.residual[i + 1] / inertia[i];
     // ot_rate_feedback always starts at prior_i and free_i. It replaces
     // the provisional saturation decision without a second PID step.
-    return ot_rate_feedback(&rate, acceleration);
+    return ot_rate_feedback_limited(&rate, acceleration, r.moments.negative_mask,
+                                    r.moments.positive_mask);
 }
 } // namespace
 
@@ -65,7 +67,7 @@ bool empty_feedback(const F11LaneFeedback& report) noexcept
             return false;
     return !report.limited && !report.blocked_rate_axes && same_force_report(report.force, {}) &&
            !report.climb.active && report.climb.tas_rate_mps2 == 0. &&
-           report.climb.ceiling_mps == 0.;
+           report.climb.ceiling_mps == 0. && same_moments(report.moments, {});
 }
 
 bool review_issued_feedback(const F11Sense& sample, const F11Actuators& command,
@@ -112,10 +114,16 @@ bool pilot::Cycle::track_issued()
         auto r = feedback_at(sample, local, issued);
         if (!r || control.rate.frame != baseline.next || control.wing.frame != baseline.next)
             return false;
+        const auto moments = assess_moments(sample, candidates[lane].moment_context, issued);
+        if (!moments || (lane == ballot.selected && !same_moments(*moments, local.moments)))
+            return false;
+        r->moments = *moments;
+        const bool insufficient = r->limited || moment_short(*moments);
+        const bool unsupported = !supports_moments(candidates[ballot.selected], candidates[lane]);
         // The third lane of overlapping pairs can return to a vote on
         // the very next sample. It may not keep an unsupported crossing.
-        if (r->limited && ((local.wing.reload.flags & OT_RELOAD_RELEASE) ||
-                           (launch.flags & OT_LAUNCH_ACQUIRED))) {
+        if (unsupported || (insufficient && ((local.wing.reload.flags & OT_RELOAD_RELEASE) ||
+                                             (launch.flags & OT_LAUNCH_ACQUIRED)))) {
             if (ballot.votes & bit)
                 return false;
             quarantine |= bit;
@@ -128,11 +136,11 @@ bool pilot::Cycle::track_issued()
             return false;
         // Before the crossing, a peer's incompatible effort only cancels
         // THIS lane's accumulation. It does not veto normal track keeping.
-        if (launch.stable_samples && r->limited) {
+        if (launch.stable_samples && insufficient) {
             launch.flags |= OT_LAUNCH_GUARD;
             launch.stable_samples = next[lane].route.launch.stable_samples = 0u;
         }
-        if (local.wing.reload.samples && r->limited) {
+        if (local.wing.reload.samples && insufficient) {
             // Only the selected lane's report is published. Its own
             // allocation veto was already checked before the ballot.
             if (lane == ballot.selected)

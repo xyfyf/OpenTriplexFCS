@@ -69,6 +69,11 @@ typedef struct {
 typedef struct {
     double half_width_m, response_s;
 } OtCorridorLimits;
+/* Per-direction moment floors [N m]. All zero disables the test.
+ * Positive values for all axes require the projected support model. */
+typedef struct {
+    double roll_nm, pitch_nm, yaw_nm;
+} OtMomentFloor;
 typedef struct {
     uint32_t frame;
     unsigned intent;

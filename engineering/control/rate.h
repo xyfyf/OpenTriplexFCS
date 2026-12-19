@@ -29,6 +29,14 @@ bool ot_rate_step(OtRate *s, unsigned mode, const double commanded[3], const dou
 /* Total signed (requested - allocated) / inertia for this frame, rad/s^2.
  * Replaces any provisional feedback, without integrating twice. */
 bool ot_rate_feedback(OtRate *s, const double shortfall[3]);
+/* Additional directions with insufficient moment reserve. Bits 0, 1 and 2
+ * select roll, pitch and yaw. Higher bits are invalid. A masked direction
+ * can unwind existing trim to zero but cannot accumulate beyond it.
+ * shortfall retains the measured signed residual. blocked records only
+ * axes whose candidate integral actually changed. Zero masks select the
+ * ordinary feedback path. Invalid input leaves the state untouched. */
+bool ot_rate_feedback_limited(OtRate *s, const double shortfall[3], unsigned negative_mask,
+                              unsigned positive_mask);
 #ifdef __cplusplus
 }
 #endif
