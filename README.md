@@ -27,6 +27,8 @@ Flight software uses C++20 and `.cpp` implementations. The `.h` files expose C-c
 | Calibrated measurements, actuator readback, an external permit and four available power limits | [Supervised publication](engineering/control/client/executive.cpp) | [FlightExecutive](engineering/navigation/FlightExecutive.cpp) |
 | Supply limits and a reduced thrust rating on one motor | [Redistribute thrust](engineering/control/client/power.cpp) | [Power allocation](engineering/control/PowerAllocation.cpp) |
 
+The [two-frame attitude example](engineering/control/client/attitude.cpp) removes the first winning lane. The next winner continues from the angles and rates actually issued. The [tailwind example](engineering/control/client/changing_wind.cpp) shows how a growing tailwind can delay wing takeover at the same indicated axial speed.
+
 Follow the published vector in the [two-path example](engineering/control/client/link.cpp). It sends the same command over in-memory paths A and B and collects three separately supplied readbacks for the next frame.
 
 Follow the [control flow and operating limits](docs/Flight-Control.md) from the three estimates through [wing handover](engineering/control/conversion.cpp), [fixed-wing modes](engineering/control/FixedWingModes.cpp) and [voting](runtime/src/pilot11.cpp). The [build guide](runtime/CMAKE.md) covers Windows and Linux. The commands below build just the two libraries and test fixed inputs.

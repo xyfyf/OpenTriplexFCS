@@ -7,6 +7,7 @@
 #include "RotorSupport.hpp"
 #include "Reload.hpp"
 #include "YawReference.hpp"
+#include "AttitudeReview.hpp"
 #include "VectorDirector.hpp"
 #include "BalanceDirector.hpp"
 #include "MomentGuard.hpp"
@@ -106,6 +107,8 @@ static bool managed_reference(F11Law *s, const F11Sense *m, const AirframeEstima
     x.alpha = e->alpha;
     x.beta = e->beta;
     x.wind_down = m->wind[2];
+    x.wind_stamp = m->wind_stamp;
+    x.heading_rad = e->rpy[2];
     x.mass = m->mass;
     x.density = m->density;
     x.support = m->wing_fraction;
@@ -375,7 +378,8 @@ PitchSolution trim_pitch(const F11Law& state, const F11Sense& sample, const F11T
 }
 
 void schedule_pitch_and_tilt(F11Law& state, const F11Sense& sample, const TrimForces& forces,
-                             PitchSolution trim, [[maybe_unused]] const F11Action& action)
+                             PitchSolution trim, [[maybe_unused]] const F11Action& action,
+                             bool shape_pitch)
 {
     const double filtered = state.pitch_ref + .075 * (trim.pitch_rad - state.pitch_ref);
     double pitch_rate = .32;
@@ -386,7 +390,8 @@ void schedule_pitch_and_tilt(F11Law& state, const F11Sense& sample, const TrimFo
             if ((sample.unavailable & (1u << i)) && station_x[i] < sample.cg[0])
                 pitch_rate = .06;
 #endif
-    state.pitch_ref = rate_limit(state.pitch_ref, filtered, pitch_rate);
+    if (!shape_pitch)
+        state.pitch_ref = rate_limit(state.pitch_ref, filtered, pitch_rate);
     const double lift = forces.lift_pressure_area_n *
                         bound(.22 + 4. * (trim.pitch_rad - forces.flight_path_rad), -.9, 1.2);
     const double remaining = fmax(0., forces.vertical_n - lift);
@@ -437,7 +442,16 @@ bool longitudinal(F11Law& state, const F11Sense& sample, const F11Target& target
     const auto demand = acceleration_demand(state, sample, target, climb_accel, action);
     const auto forces = required_forces(sample, target, air, demand);
     const auto trim = trim_pitch(state, sample, target, air, forces, demand, action);
-    schedule_pitch_and_tilt(state, sample, forces, trim, action);
+    bool shape_pitch = false;
+#if defined(OT_RATE_PID) && OT_RATE_PID
+    shape_pitch = flight && flight->attitude_limits.pitch_accel_rad_s2 > 0. &&
+                  action.wing.mode != OT_FALLBACK;
+    // Keep the actual trimmed target for the common two-axis capture.
+    // Applying the legacy filter here would spend the pitch slew twice.
+    if (shape_pitch)
+        action.attitude_profile.pitch_target_rad = trim.pitch_rad;
+#endif
+    schedule_pitch_and_tilt(state, sample, forces, trim, action, shape_pitch);
 
 #if defined(OT_RATE_PID) && OT_RATE_PID
     if (flight && flight->request.min_projected_support > 0. && action.wing.mode != OT_FALLBACK) {
@@ -592,12 +606,15 @@ bool rate_demand(F11Law& state, const F11Sense& sample, const F11Action& action,
     const double heading_gain = (1.08 + 2.72 * directional) / kp[2];
     double command[3]{};
     if (flight && action.wing.mode != OT_FALLBACK) {
+        const auto& profile = action.attitude_profile;
         OtAttitudeInput desired = {.roll = state.roll_ref,
                                    .pitch = state.pitch_ref,
                                    .yaw = action.yaw_ref,
                                    .yaw_rate = yaw_rate,
                                    .heading_gain = heading_gain,
-                                   .roll_rate = action.wing.roll_rate_ff};
+                                   .roll_rate = profile.flags ? profile.roll_feed_rad_s
+                                                              : action.wing.roll_rate_ff,
+                                   .pitch_rate = profile.pitch_feed_rad_s};
         for (unsigned i = 0; i < 4; ++i)
             desired.q[i] = sample.nav.q[i];
         OtAttitude geometric{};
@@ -648,7 +665,29 @@ bool attitude(F11Law& state, const F11Sense& sample, const F11Target& target,
 #endif
     action.yaw_ref = ref.yaw_rad;
     const double bank = rm11_atan2(ref.bank_accel_mps2, ref.vertical_mps2);
-    state.roll_ref = rate_limit(state.roll_ref, bank, .30);
+#if defined(OT_RATE_PID) && OT_RATE_PID
+    if (flight) {
+        const opentriplex::AttitudeTarget desired{
+            .frame = flight->request.frame,
+            .mode = action.wing.mode,
+            .protection = action.wing.flags,
+            .measured_protection = action.wing.measured_protection,
+            .observed_roll_rad = air.rpy[0],
+            .observed_pitch_rad = air.rpy[1],
+            .roll_rad = bound(bank, -.24, .24),
+            .pitch_rad = action.attitude_profile.pitch_target_rad,
+            .roll_rate_rad_s = action.wing.roll_rate_ff};
+        if (!opentriplex::attitude_command(flight->attitude_limits, state.attitude, desired,
+                                           action.attitude_profile))
+            return false;
+        state.attitude = action.attitude_profile.issued;
+    }
+    if (state.attitude.active) {
+        state.roll_ref = state.attitude.roll.angle_rad;
+        action.pitch_ref = state.pitch_ref = state.attitude.pitch.angle_rad;
+    } else
+#endif
+        state.roll_ref = rate_limit(state.roll_ref, bank, .30);
     action.roll_ref = state.roll_ref;
 
     // 2. Convert the attitude request to angular acceleration.
@@ -851,6 +890,23 @@ bool managed_control(const F11Law& before, const F11Sense& sample, const Airfram
     return f11_publication_ok(&sample, &flight, &result);
 }
 } // namespace
+#endif
+
+#if defined(OT_RATE_PID) && OT_RATE_PID
+opentriplex::TrimTargets opentriplex::attitude_targets(const F11Sense& sample, F11Law prior,
+                                                       const F11Target& target, double climb_accel,
+                                                       const F11Action& branch) noexcept
+{
+    AirframeEstimate air{};
+    atmosphere(&sample, &air);
+    const auto demand = acceleration_demand(prior, sample, target, climb_accel, branch);
+    const auto forces = required_forces(sample, target, air, demand);
+    const auto trim = trim_pitch(prior, sample, target, air, forces, demand, branch);
+    auto ref = rotor_reference(prior, sample, target, air);
+    blend_bank(branch.wing, ref);
+    const auto roll = rm11_atan2(ref.bank_accel_mps2, ref.vertical_mps2);
+    return {bound(roll, -.24, .24), trim.pitch_rad};
+}
 #endif
 
 bool f11_control(F11Law *state, const F11Sense *m, const F11Target *target, F11Action *out)

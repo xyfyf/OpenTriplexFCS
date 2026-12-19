@@ -42,11 +42,20 @@ typedef struct {
     F11ThrustLimits thrust_limits;
     unsigned reused_feedback; /* mask of lanes with an unchanged actuator sample */
 } F11PilotInput;
+/* Local inputs to the post-vote wind check. The reviewer refits the
+ * timed wind from the original sample and its own pre-update history. */
+typedef struct {
+    unsigned valid, mode, flags;
+    double blend, lateral_blend, heading_blend;
+    double course_rad, lateral_mps2, longitudinal_mps2, vertical_mps2;
+    double lateral_limit_mps2, requested_yaw_rad_s, correction_rad_s;
+} F11WindWitness;
 typedef struct {
     F11Law control;
     OtCursor route;
     unsigned healthy;
     OtModeState director;
+    F11WindWitness wind;
 } F11PilotLane;
 /* Continuity belongs to the issued reference. Acquisition counters and
  * sensor evidence always belong to the individual lane. */
@@ -75,8 +84,9 @@ typedef struct {
     F11ApproachReference approach;
     F11TangentReference tangent;
     F11YawHistory yaw;
-    unsigned last_selected; /* owner of the last published automatic speed reference */
-    unsigned last_votes;    /* supporters of this exact command, not all computed lanes */
+    OtAttitudeHistory attitude; /* always the last issued reference, never a losing proposal */
+    unsigned last_selected;     /* owner of the last published automatic speed reference */
+    unsigned last_votes;        /* supporters of this exact command, not all computed lanes */
 } F11Pilot;
 /* One row per non-isolated tracking lane. With overlapping pairs the
  * unselected edge's third lane remains hot without earning a vote.
@@ -91,6 +101,7 @@ typedef struct {
     F11ClimbConstraint climb;
     F11MomentReport moments;
     F11RateBudget rate_budget;
+    F11WindWitness wind;
 } F11LaneFeedback;
 typedef struct {
     unsigned tracking_mask;

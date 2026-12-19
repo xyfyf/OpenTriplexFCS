@@ -29,6 +29,11 @@ inline bool valid_projected_support(double fraction)
 {
     return fraction == 0. || ok(fraction, .90, 1.);
 }
+inline bool valid_attitude_limits(const OtAttitudeLimits& x)
+{
+    return (x.roll_accel_rad_s2 == 0. && x.pitch_accel_rad_s2 == 0.) ||
+           (ok(x.roll_accel_rad_s2, .10, 10.) && ok(x.pitch_accel_rad_s2, .10, 10.));
+}
 inline bool valid_moment_floor(const OtMomentFloor& floor, double support)
 {
     if (floor.roll_nm == 0. && floor.pitch_nm == 0. && floor.yaw_nm == 0.)
@@ -94,6 +99,7 @@ void airspeed_reference(const OtWing& s, const OtWingInput& x, OtWingCommand& y)
 bool energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh,
             EnergyRetained *retained = nullptr);
 bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y);
+double lift_limited_turn(const OtWingLoad& load, double budget, double bank_fraction) noexcept;
 bool load_consistent(const OtWingCommand& y);
 double coordinated_yaw_rate(const OtTrackSample& sample, double lateral, double longitudinal = 0.);
 bool preview_turn(const OtPlan& plan, OtCursor& cursor, double progress, OtTurnPreview& turn);

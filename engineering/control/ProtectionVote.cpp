@@ -3,6 +3,7 @@
 // There is no blending or clipping after the allocation check.
 #include "ProtectionVote.hpp"
 #include "TurnSchedule.hpp"
+#include "WindResponse.hpp"
 #include "wing_internal.h"
 #include <cmath>
 
@@ -179,7 +180,16 @@ bool compatible_guards(const OtWingCommand& a, const OtWingCommand& b, bool two_
     constexpr unsigned guard_bits = OT_ENERGY_DEFICIT | OT_CORRIDOR_HELD | OT_CORRIDOR_RESTRICTED;
     if (!two_remaining && ((a.flags ^ b.flags) & guard_bits))
         return false;
-    return compatible_energy(a, b) && compatible_lateral(a.corridor, b.corridor);
+    // A pair that agrees on a signed wind correction can retain it when
+    // the third source is missing. With only two lanes left, permit the
+    // uncorrected command if it respects both forecast limits.
+    const bool a_steers = a.wind_response.correction_rad_s != 0.;
+    const bool b_steers = b.wind_response.correction_rad_s != 0.;
+    if (!two_remaining && a_steers != b_steers &&
+        ((a.wind_response.trend.flags ^ b.wind_response.trend.flags) & OT_WIND_TREND_ACTIVE))
+        return false;
+    return compatible_energy(a, b) && compatible_lateral(a.corridor, b.corridor) &&
+           compatible_wind(a.wind_response, b.wind_response);
 }
 
 bool respects_guards(const OtWingCommand& proposal, const OtWingCommand& supporter) noexcept
@@ -187,7 +197,7 @@ bool respects_guards(const OtWingCommand& proposal, const OtWingCommand& support
     const auto& energy = supporter.energy_guard.history;
     return (!energy.held || (proposal.energy_guard.permitted_mps <= energy.ceiling_mps &&
                              proposal.climb_feed_mps2 <= 0.)) &&
-           respects_climb(proposal, supporter) &&
+           respects_climb(proposal, supporter) && respects_forecast(proposal, supporter) &&
            satisfies_boundary(supporter.corridor, proposal.corridor.command_mps2);
 }
 

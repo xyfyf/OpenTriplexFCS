@@ -1,26 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Shared bounded reference capture for vertical and fixed-wing guidance.
-#include "wing_internal.h"
+#include "DiscreteBraking.hpp"
 #include <limits>
 
 namespace wing
 {
 namespace
 {
-// 按整帧梯形积分预留刹停余量，最后一帧无需跳变到目标。
-// Let d = limit*dt. From candidate rate q, release d each frame and
-// finish with the smaller remainder. Including the half-step into q,
-// the required room is dt*n*(q - (n-1)*d/2), n = ceil(q/d).
-// Invert the triangular numbers at q = n*d, then the linear segment.
-double stoppable_rate(double room, double limit)
-{
-    if (room <= 0.)
-        return 0.;
-    const double step = limit * dt;
-    const double frames = fmax(1., ceil(sqrt(.25 + 2. * room / (step * dt)) - .5));
-    return room / (frames * dt) + .5 * (frames - 1.) * step;
-}
-
 // A linear rate ramp can reverse within a frame. Checking only its two
 // endpoints would miss an excursion at the zero crossing.
 bool crosses_edge(double value, double rate, double next, double lower, double upper)

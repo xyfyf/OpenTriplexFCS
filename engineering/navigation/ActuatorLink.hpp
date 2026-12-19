@@ -122,6 +122,7 @@ struct AerodynamicSample {
     Microseconds sampled_us{};
     double wing_support_fraction{}, wind_down_mps{};
     std::optional<NorthEastDown> external_wind_mps{};
+    std::optional<Microseconds> external_wind_time_us{};
 };
 using AerodynamicSamples = std::array<AerodynamicSample, lane_count>;
 

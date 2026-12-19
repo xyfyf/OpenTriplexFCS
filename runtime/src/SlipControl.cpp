@@ -87,7 +87,7 @@ bool review_slip(const F11Sense& m, const F11Law& before, const SlipReview& in,
                  const OtSlipReport& report) noexcept
 {
     if (!bounded(in.lateral_mps2, 1.4) || !bounded(in.acceleration_mps2, 3.) ||
-        !valid_slip_report(report))
+        !bounded(in.wind_correction_rad_s, .015) || !valid_slip_report(report))
         return false;
     double attitude[3]{}, relative[3]{}, air[3]{};
     euler11(m.nav.q, attitude);
@@ -110,7 +110,8 @@ bool review_slip(const F11Sense& m, const F11Law& before, const SlipReview& in,
                       .airspeed_mps = m.speed,
                       .density_kg_m3 = m.density,
                       .heading_blend = in.heading_blend,
-                      .turn_rate_rad_s = coordinated_yaw_rate(ground, in.lateral_mps2, forward),
+                      .turn_rate_rad_s = coordinated_yaw_rate(ground, in.lateral_mps2, forward) +
+                                         in.wind_correction_rad_s,
                       .previous_yaw_residual_nm = before.residual[3],
                       .enabled = !m.fixed_heading &&
                                  permitted(in.flags, in.flow_limited, in.corridor_held),

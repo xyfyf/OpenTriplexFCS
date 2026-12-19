@@ -28,6 +28,9 @@ set(flight_sources
     engineering/control/ProtectionVote.cpp
     engineering/control/TurnPreview.cpp
     engineering/control/attitude.cpp
+    engineering/control/AttitudeProfile.cpp
+    engineering/control/AttitudeCommand.cpp
+    runtime/src/AttitudeReview.cpp
     engineering/control/FlightController.cpp
     engineering/control/AirDataMonitor.cpp
     engineering/control/PowerBudget.cpp
@@ -50,6 +53,11 @@ set(flight_sources
     engineering/control/ReloadEvidence.cpp
     engineering/control/AccelerationProfile.cpp
     engineering/control/WindTriangle.cpp
+    engineering/control/WindTrend.cpp
+    engineering/control/WindKinematics.cpp
+    engineering/control/WindResponse.cpp
+    runtime/src/WindReview.cpp
+    runtime/src/WindVote.cpp
     engineering/control/TurnWind.cpp
     engineering/control/SpeedChange.cpp
     engineering/control/TurnSchedule.cpp

@@ -7,6 +7,7 @@
 #include "Reload.hpp"
 #include "SlipDamper.hpp"
 #include "AirPathPower.hpp"
+#include "WindResponse.hpp"
 
 namespace wing
 {
@@ -29,7 +30,9 @@ bool state_ok(const OtWing& s)
            bounded(s.balance_i, .75) && ok(s.tas, 0., 180.) && bounded(s.accel, 8.) &&
            bounded(s.yaw_offset, .50) && valid_flow(s.flow) &&
            valid_energy_history(s.energy_guard) && valid_corridor_history(s.corridor) &&
-           valid_slip_history(s.slip) &&
+           valid_slip_history(s.slip) && bounded(s.wind_correction_rad_s, .015) &&
+           (s.wind_correction_rad_s == 0. ||
+            (s.started && s.mode == OT_WING && s.wind_history.samples)) &&
            (!s.slip.started || (s.started && s.slip.frame == s.frame));
 }
 bool sample_ok(const OtWingInput& x)
@@ -58,6 +61,7 @@ bool sample_ok(const OtWingInput& x)
           fabs(rotor.combined_fraction - (x.support + rotor.measured_fraction)) > 1.e-9)))
         return false;
     return valid_corridor_request(x.request) && x.request.intent <= OT_INHIBIT &&
+           x.request.heading_selected <= 1u && bounded(x.heading_rad, pi) &&
            x.request.repeated_feedback <= 1u && x.request.defer_release <= 1u &&
            x.request.pair_release <= 1u &&
            (!x.request.pair_release || (x.request.repeated_feedback && !x.request.defer_release &&
@@ -304,6 +308,8 @@ bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, A
         y.flags |= OT_FRAME_GAP;
     }
     measure_airspeed(s, x, y, !s.started || gap);
+    if (!observe_wind(s.wind_history, x, gap, y.wind_response))
+        return false;
     protect_flow(s, x, y, !s.started || gap);
     if (!schedule(s, x, y, hold))
         return false;

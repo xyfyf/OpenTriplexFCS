@@ -142,6 +142,20 @@ const CruiseReview review = review_cruise(aircraft, route, air);
 - 对比 `FlightOutput::wind.goal_mps` 与 `target_ground_speed_mps`，目标值需要结合有效区间解读。授权范围内无解时，`OT_WIND_BLOCKED` 触发 `OT_WIND_LIMIT`，持续不利的观测计入固定翼连续 20 帧返转判断。中间速度或航迹仍可能越限，不能仅凭最终目标可行就解除保护。可直接看[几何算例](../engineering/control/test_wind_triangle.cpp)、[选模交接](../engineering/control/test_wind_director.cpp)和[三路表决](../engineering/control/test_pilot.cpp)。
 
 
+## 顺风增强时，为什么空速尚够也会暂停交接
+
+[固定输入示例](../engineering/control/client/changing_wind.cpp)让空速管一直读到 55 m/s。顺风每秒增加 4 m/s，维持当前地速和姿态时，0.75 秒后轴向空速预计只剩 52 m/s。升力比从 1.190 降至 1.064，低于研究门槛 1.08。控制器置位 `OT_LIFT_FORECAST`，撤销本轮接管计数，限制前倾和机翼权重增长。
+
+| 读哪个量 | 控制器的处理 |
+|---|---|
+| `AirData::wind_time_us` | 使用风测量的实际采样时刻。传感器入口传入 `external_wind_mps` 和 `external_wind_time_us`。没有独立时刻时保留原稳态风计算。单次 IMU 推进不会产生新风观测。 |
+| `wing.wind_response.trend` | [稳健拟合](../engineering/control/WindTrend.cpp)最多保留 9 个间隔至少 50 ms 的观测点。至少 5 点且跨度达到 300 ms 才能使用斜率中位数。超过 100 ms 的旧样本、超过 0.20 m/s 的拟合残差或超过 4 m/s² 的三维风速变化率都会撤销趋势修正。重复读数不增加证据。 |
+| `forecast_rate_mps2` | [升力预报](../engineering/control/WingLoad.cpp)取零、滤波空速变化的轴向投影、风引起的轴向变化三者的最小值。同一损失只计一次。有利风不能预支动压。 |
+| `correction_rad_s` | [航向运动学](../engineering/control/WindKinematics.cpp)用地面加速度减去风速变化率，再计算空速矢量方向的变化。修正限制为 ±0.015 rad/s，同向每帧最多增长 0.0003 rad/s，随后才进入侧滑抑制。选择固定航向、失去时效或保护接管时撤回。 |
+| `feedback.lane[i].wind` | [复核](../runtime/src/WindVote.cpp)根据各路原始测量和历史重建该路的转向、爬升和坡度余量。参与表决的两路都必须支持获选的转向修正。 |
+
+这些值描述沿当前航迹测到的变化，无法探测前方尚未穿过的风切变。三路共用一个风源时还可能同时偏差。以上时限和数值用于研究模型。
+
 ## 怎样决定入弯速度
 
 [turn_client](../engineering/control/client/turn.cpp) 从北向东右转 90°，半径 3,600 米，计划地速 60 米/秒，授权调整 ±8 米/秒。运行示例时只需编译两个库和调用程序。下表每行都可以单独核对。

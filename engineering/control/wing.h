@@ -7,6 +7,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "slip.h"
+#include "wind_trend.h"
+#include "attitude_profile.h"
 
 enum OtRequest { OT_VERTICAL, OT_OUTBOUND, OT_CRUISE, OT_INBOUND, OT_INHIBIT };
 enum OtFlightMode {
@@ -89,6 +91,7 @@ typedef struct {
     unsigned defer_release;       /* compatible peer still needs rotor-borne evidence */
     unsigned pair_release;        /* peer has just caught up to a one-frame deferral */
     double min_projected_support; /* nominal six-axis control, zero disables, otherwise .90..1 */
+    unsigned heading_selected;    /* a selected heading already determines its ground track */
 } OtFlightRequest;
 typedef struct {
     double north, east, vn, ve, wind_n, wind_e;
@@ -177,6 +180,8 @@ typedef struct {
     unsigned gyro_valid;
     double body_q_rad_s, body_r_rad_s, yaw_deficit_nm;
     OtPowerPath power_path;
+    OtWindStamp wind_stamp; /* zero if there is no independent acquisition time */
+    double heading_rad;     /* measured body yaw, not ground track */
 } OtWingInput;
 
 /* Local flow estimate from navigation and wind. These are research
@@ -234,7 +239,16 @@ typedef struct {
     unsigned measured_reload;  /* retain only previously established wing control */
     unsigned release_deferred; /* fresh, complete dwell held for one publication */
     OtSlipHistory slip;
+    OtWindHistory wind_history;
+    double wind_correction_rad_s;
 } OtWing;
+/* The two axial rates estimate overlapping effects. Forecast with the
+ * most adverse observation. Requested and applied yaw are increments. */
+typedef struct {
+    OtWindTrend trend;
+    double axial_rate_mps2, tas_axial_rate_mps2, forecast_rate_mps2;
+    double base_yaw_rad_s, requested_yaw_rad_s, correction_rad_s;
+} OtWindResponse;
 /* Predicted reserve is a short trend extrapolation, not a guarantee.
  * Forces are normalized by mass. Positive climb acceleration is up. */
 typedef struct {
@@ -262,12 +276,14 @@ typedef struct {
     OtClimbPower climb_power;
     double climb_feed_mps2;       /* signed feed after both climb limits */
     unsigned measured_protection; /* current or latched alarms, excludes reference clipping */
+    OtWindResponse wind_response;
 } OtWingCommand;
 
 typedef struct {
     double q[4]; /* unit body-to-NED quaternion, scalar first */
     double roll, pitch, yaw, yaw_rate, heading_gain;
-    double roll_rate; /* derivative about the desired body X axis */
+    double roll_rate;  /* derivative about the desired body X axis */
+    double pitch_rate; /* about the horizontal right axis of the desired heading */
 } OtAttitudeInput;
 typedef struct {
     double tilt_error[2], heading_error, heading_weight;

@@ -142,6 +142,20 @@ Use [wind_client](../engineering/control/client/wind.cpp) to inspect a single de
 - Compare `FlightOutput::wind.goal_mps` with `target_ground_speed_mps`. A goal only applies with a valid interval. If the authorized interval is empty, `OT_WIND_BLOCKED` raises `OT_WIND_LIMIT`. Persistent adverse observations in wing flight feed the same 20-sample return decision. An intermediate speed or course can still violate a limit, so a feasible goal alone never clears protection. See [geometry](../engineering/control/test_wind_triangle.cpp), [handoff](../engineering/control/test_wind_director.cpp) and [triplex](../engineering/control/test_pilot.cpp) checks.
 
 
+## Why a growing tailwind can delay takeover at sufficient airspeed
+
+The [fixed-input example](../engineering/control/client/changing_wind.cpp) keeps the pitot reading at 55 m/s. With the tailwind growing by 4 m/s each second, holding ground velocity and attitude would leave 52 m/s of axial airspeed after 0.75 s. The lift ratio falls from 1.190 to 1.064, below the research threshold of 1.08. The controller sets `OT_LIFT_FORECAST`, resets the takeover count and limits further tilt and wing authority.
+
+| Field | How the controller uses it |
+|---|---|
+| `AirData::wind_time_us` | Supply the actual wind acquisition time. The sensor API accepts `external_wind_mps` and `external_wind_time_us`. Without an independent time, steady-wind control continues. Propagating the IMU alone adds no wind observations. |
+| `wing.wind_response.trend` | The [robust fit](../engineering/control/WindTrend.cpp) keeps up to nine points at least 50 ms apart. A median slope needs five points spanning at least 300 ms. A sample older than 100 ms, a fit residual above 0.20 m/s or a 3D wind derivative above 4 m/s² withdraws the trend. Repeated samples add no evidence. |
+| `forecast_rate_mps2` | The [lift forecast](../engineering/control/WingLoad.cpp) takes the minimum of zero, projected filtered airspeed rate and wind-induced axial rate. This counts an overlapping loss once and grants no credit for future pressure. |
+| `correction_rad_s` | [Heading kinematics](../engineering/control/WindKinematics.cpp) subtract the wind derivative from ground acceleration before finding the air vector’s rotation. The correction is bounded to ±0.015 rad/s and grows by at most 0.0003 rad/s per frame before slip damping. Heading selection, stale data or protection can withdraw it. |
+| `feedback.lane[i].wind` | [Review](../runtime/src/WindVote.cpp) reconstructs each voter’s steering, climb and bank margins from its own sample and history. Both voters must support the issued steering correction. |
+
+The estimate describes wind encountered along the observed trajectory. It cannot detect shear ahead of the aircraft. A shared source can bias all three lanes. The numerical limits are research assumptions.
+
 ## Choosing the speed for a fly-by
 
 [turn_client](../engineering/control/client/turn.cpp) turns 90° right from north to east at a radius of 3,600 m. The planned ground speed is 60 m/s with ±8 m/s authority. Build the libraries and client to inspect each value below.

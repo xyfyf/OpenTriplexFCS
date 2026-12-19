@@ -346,6 +346,9 @@ bool NavigationLane::air_data(const AirframeFeedback& feedback, Microseconds rel
     if (feedback.external_wind_mps) {
         wind = *feedback.external_wind_mps;
     } else {
+        // An IMU propagation is not another independent wind observation.
+        if (feedback.external_wind_time_us)
+            return false;
 #if OT_NAV_DIM == 24
         wind = {current_.filter.wind[0], current_.filter.wind[1], feedback.wind_down_mps};
 #else
@@ -359,7 +362,8 @@ bool NavigationLane::air_data(const AirframeFeedback& feedback, Microseconds rel
     const double speed = std::sqrt(2. * pressure / density);
     if (!between(speed, 0., 100.))
         return false;
-    output = {pitot->differential.us, speed, density, feedback.wing_support_fraction, wind};
+    output = {pitot->differential.us,         speed, density,
+              feedback.wing_support_fraction, wind,  feedback.external_wind_time_us};
     return true;
 }
 

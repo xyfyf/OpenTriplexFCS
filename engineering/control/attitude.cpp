@@ -35,7 +35,8 @@ extern "C" bool ot_attitude(const OtAttitudeInput *input, OtAttitude *out)
         return false;
     const OtAttitudeInput& r = *input;
     if (!bounded(r.roll, .44) || !bounded(r.pitch, .44) || !bounded(r.yaw, pi) ||
-        !bounded(r.yaw_rate, .12) || !bounded(r.roll_rate, .12) || !ok(r.heading_gain, .1, 2.))
+        !bounded(r.yaw_rate, .12) || !bounded(r.roll_rate, .30) || !bounded(r.pitch_rate, .32) ||
+        !ok(r.heading_gain, .1, 2.))
         return false;
     double norm = 0.;
     for (double value : r.q) {
@@ -79,6 +80,17 @@ extern "C" bool ot_attitude(const OtAttitudeInput *input, OtAttitude *out)
     y.feedforward[0] += (1. - 2. * (a.y * a.y + a.z * a.z)) * r.roll_rate;
     y.feedforward[1] += 2. * (a.x * a.y + a.w * a.z) * r.roll_rate;
     y.feedforward[2] += 2. * (a.x * a.z - a.w * a.y) * r.roll_rate;
+    // ZYX 欧拉角的俯仰轴是航向旋转后的 Y 轴，尚未随滚转倾斜。
+    // Rz(yaw) e_y in NED, rotated into the current body by q^-1.
+    // Skip the addition for a zero pitch derivative to retain the
+    // previous two-axis arithmetic, including the sign of a zero.
+    if (r.pitch_rate != 0.) {
+        const Quaternion axis_ned{0., -sin(r.yaw), cos(r.yaw), 0.};
+        const Quaternion axis_body = q.inverse() * axis_ned * q;
+        y.feedforward[0] += axis_body.x * r.pitch_rate;
+        y.feedforward[1] += axis_body.y * r.pitch_rate;
+        y.feedforward[2] += axis_body.z * r.pitch_rate;
+    }
     for (unsigned i = 0; i < 2; ++i)
         y.body_rate[i] = clamp(3.6 * y.tilt_error[i] + y.feedforward[i], -.90, .90);
     y.body_rate[2] =

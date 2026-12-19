@@ -26,6 +26,8 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/climb_client"
 "$b/client/moments_client"
 "$b/client/coupled_client"
+"$b/client/changing_wind_client"
+"$b/client/attitude_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -45,6 +47,8 @@ target_link_libraries(feedback_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(climb_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(moments_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(coupled_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(changing_wind_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(attitude_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -56,65 +60,60 @@ target_link_libraries(power_client PRIVATE OpenTriplex::Computer)
 
 ## 一帧输入怎样变成指令
 
+### 第一步，筛选本帧有效的测量
+
 ```mermaid
 flowchart TD
-    Fix[Waypoints and turn radii] --> Plan[Plan geometry and limits]
-    Plan --> C[Three route cursors]
-    I[Calibrated measurements] --> W[Six control epochs per lane]
-    I --> HR[Optional five IMU samples per epoch]
-    RPM[Shaft RPM] --> F[Tracking notches and low pass]
-    HR --> F
-    F --> W
-    W --> N[Three independent ESKF states]
-    N --> S[Three timestamped estimates]
-    S --> G[Validity and sequence gates]
-    G --> D2[Air data and vertical force checks]
-    D2 --> C
-    C --> D3[Measured departure and rotor pickup]
-    D3 --> B[Segment crossing agreement]
-    B --> M[Supervised fixed-wing selections]
-    M --> T[Course guidance and wind triangle]
-    T --> H[Measured lift transfer]
-    H --> W2[Project motor authority along the 3D air path]
-    W2 --> E[Reserve kinetic power and limit positive climb]
-    H --> L[Bank and heading authority]
-    E --> Q[Trim and quaternion attitude]
-    L --> SL[Coordinated turn and sideslip damping]
-    SL --> Q
-    Q --> R[Body rate PID and feed-forward]
-    S1[Four supply zones and motor limits] --> P[Optional thrust ceilings]
-    Z --> P
-    P --> H
-    P --> A
-    P --> VC[Optional six-axis thrust fit]
-    H --> VC
-    VC -->|sum and station preferences| A
-    R --> A[Bounded thrust and surface allocation]
-    A --> AB[Keep achieved moments while recovering support if possible]
-    AB --> VS[Check each tilt path against allocated thrust]
-    VS -->|retry with support protection| H
-    VS --> MA[Check separate axes and optional combined moment box]
-    MA -->|retry without forward tilt or transfer growth| H
-    MA --> D[Independent effort reconstruction]
-    D --> R2[Confirm wing and rotor handover]
-    R2 --> V[Vote on complete proposals]
-    V --> VT[Resolve the winning vector on each hot lane]
-    VT --> MR[Recheck signed margins at each lane geometry]
-    MR --> I2[Update rate and direction integrals once]
-    I2 --> D1[Review supporter limits and commit]
-    D1 -->|direct API| O[Command output]
-    D1 -->|supervised API| K[Timing, permit and power checks]
-    K -->|published| O
-    K -->|inhibited| X[No new output]
-    O --> Y[Published command history]
-    O -->|optional A and B| RX[Compare complete command copies]
-    RX -->|take once| ACT[External application and observation]
-    ACT --> FB[Pair measured readbacks by ticket and time]
-    FB -->|next sample| Z
-    Y --> Z[Actuator feedback check]
-    Z -->|eligible lanes| G
-    O -->|previous publication| A
-    I2 -->|signed residuals for next step| R
+    L["惯性和辅助传感器"] --> F["标定和可选振动滤波"]
+    F --> N["每路独立运行误差状态卡尔曼滤波"]
+    N --> E["三路导航估计"]
+    P["空速管和静压"] --> A["空速与受力一致性检查"]
+    E --> A
+    W["外部风速及采样时刻"] --> A
+    C["双路配对的执行器读回"] --> A
+    A --> G["本帧可参与计算的通道"]
+```
+
+### 第二步，每路独立生成控制需求
+
+```mermaid
+flowchart TD
+    G["本帧可用通道"] --> T["航段进度和飞行指引"]
+    T --> H["旋翼和机翼交接"]
+    W["各通道独立估计风速变化"] --> H
+    H --> E["功率、爬升和俯仰配平"]
+    H --> B["坡度限制和航迹保护"]
+    B --> Y["协调转弯和侧滑抑制"]
+    W --> Y
+    E --> S["可选的滚转和俯仰指令整形"]
+    B --> S
+    R["上一帧获选的姿态参考"] --> S
+    S --> Q["四元数姿态误差和三轴前馈"]
+    Y --> Q
+    Q --> PID["机体角速度 PID"]
+    PID --> D["总推力和三轴力矩"]
+```
+
+### 第三步，检查执行能力并选出整套指令
+
+```mermaid
+flowchart TD
+    D["总推力和三轴力矩"] --> A["分配六台电机和四个舵面"]
+    P["分区供电和电机上限"] --> A
+    R["上一帧获选指令"] --> A
+    A --> T["重分配支撑力并检查各短舱倾转路径"]
+    T --> M["核对单轴和三轴联合力矩余量"]
+    M -->|"余量不足时从原状态重算"| H["限制交接"]
+    H --> D
+    M --> V["对各通道整套指令表决"]
+    V --> I["按获选指令重算各路残差和积分"]
+    I --> U["复核风场、姿态和执行器约束"]
+    U -->|"直接接口"| O["输出指令"]
+    U -->|"监督接口"| K["时序、许可和功率检查"]
+    K -->|"通过"| O
+    K -->|"拒绝"| X["不发布新指令"]
+    O --> RX["可选双路传输"]
+    RX --> J["下一帧独立实测反馈"]
 ```
 
 ### 第一遍读源码，沿一帧走
@@ -141,13 +140,17 @@ flowchart TD
 
 ### 用固定输入检查控制结果
 
+[changing_wind.cpp](../engineering/control/client/changing_wind.cpp) 只喂入 61 帧预先指定的测量。观察最后一帧，未标时的风保留原有空速趋势判断，接管计数达到 60。五次带时间戳的风观测显示顺风每秒增加 4 m/s，预测轴向空速从 55 降至 52 m/s，升力比从 1.190 降至 1.064，控制器清空接管计数。算法和假设见[倾转过渡](Transition.zh-CN.md)。
+
+[attitude.cpp](../engineering/control/client/attitude.cpp) 只需两帧。将 `plan.attitude_limits` 设成 `{1.2, 1.0}`，首帧滚转和俯仰参考角速度分别为 −0.006 和 +0.005 rad/s。移除该帧获选通道后，下一路从相同角度、相同角速度继续到 −0.012 和 +0.010 rad/s。跟踪 `out.attitude_profile.origin` 和 `issued` 就能看到交接。
+
 [moments.cpp](../engineering/control/client/moments.cpp) 在同一帧对比两组偏航门槛。先看 `out.moment_hold` 判断是否暂缓交接，再查 `out.feedback.lane[i].moments` 定位不足的方向。`blocked_rate_axes` 表示实际被限制了积分的轴。使用上帧状态的 `confirms_moments` 复核方向余量。
 
 [feedback.cpp](../engineering/control/client/feedback.cpp) 只调用一次 `update`。第 1 路获选，另外两路滚转力矩分别差 +240 和 −240 N·m。打开 `out.feedback.lane[i]`，先读 `residual[1]`，再看 `blocked_rate_axes` 的第 0 位。六个短舱竖直时，总推力几乎没有误差，沿航迹仍缺 345.60 N。此时 `force.blocked` 只置位 `OT_BLOCK_SPEED`。
 
 [climb.cpp](../engineering/control/client/climb.cpp) 固定姿态和空速，改变单台电机上限。观察 `maximum_ground_climb_mps`、`permitted_mps`。前者为负时，控制器会报告维持平飞的功率缺口。此模块最多取消正爬升请求，不能自行选择下降轨迹。
 
-**复核顺序。** 在尚未推进的控制器上用 `confirms_turn`、`confirms_vector`、`confirms_moments`、`confirms_slip`、`confirms_climb` 对照原始测量。在刚成功更新的控制器上调用 `confirms_feedback`，核对整套指令、投票与隔离掩码、三路残差和积分。上层 `FlightComputer` 自己保留两个状态副本。若用 C 接口，请区分本帧的 `f11_publication_ok` 与需要上帧状态的复核。库和调用端须一起重编。
+**复核顺序。** 在尚未推进的控制器上用 `confirms_turn`、`confirms_vector`、`confirms_moments`、`confirms_wind`、`confirms_attitude`、`confirms_slip`、`confirms_climb` 对照原始测量。在刚成功更新的控制器上调用 `confirms_feedback`，核对整套指令、投票与隔离掩码、三路残差和积分。上层 `FlightComputer` 自己保留两个状态副本。若用 C 接口，请区分本帧的 `f11_publication_ok` 与需要上帧状态的复核。库和调用端须一起重编。
 
 [coupled.cpp](../engineering/control/client/coupled.cpp) 把三个门槛设置为 1,800、650 和 50 N·m。每个轴单独都够用，联合余量 `moments.box.minimum_scale` 只有 0.63047。把三个门槛都减半，联合余量变为 1.26093，`rate_budget.growth_fraction` 恢复到 1。两组门槛用于说明算法。`coupled` 全零时保留原来的逐轴判断。
 

@@ -5,6 +5,7 @@
 #include "wing_internal.h"
 #include "SlipControl.hpp"
 #include "CorridorProtection.hpp"
+#include "WindResponse.hpp"
 
 namespace wing
 {
@@ -72,7 +73,12 @@ void predict_lift(const OtWing& s, const OtWingInput& x, OtWingCommand& y)
     // 只计减速风险，不预支尚未取得的动压。
     // A positive trend cannot buy lift before it has been observed.
     auto& load = y.load;
-    const double decay = fmin(0., s.accel) * projection * forecast_seconds;
+    // 空速滤波和顺风变化可能看见同一损失。只取最不利的一项。
+    // The pitot trend may already include all of this wind change.
+    auto& wind = y.wind_response;
+    wind.tas_axial_rate_mps2 = s.accel * projection;
+    wind.forecast_rate_mps2 = fmin(0., fmin(wind.tas_axial_rate_mps2, wind.axial_rate_mps2));
+    const double decay = wind.forecast_rate_mps2 * forecast_seconds;
     const double axial = fmax(0., x.airspeed + decay);
     load.forecast_axial_mps = axial;
     load.forecast_reserve = axial * axial * pressure_factor * bank_cos / g;
@@ -125,17 +131,22 @@ void airspeed_reference(const OtWing& s, const OtWingInput& x, OtWingCommand& y)
             : rate;
 }
 
+double lift_limited_turn(const OtWingLoad& load, double budget, double bank_fraction) noexcept
+{
+    const double square =
+        (load.available_mps2 - load.vertical_mps2) * (load.available_mps2 + load.vertical_mps2);
+    const double bank_limit = load.vertical_mps2 * tan(.24);
+    const double available = fmin(bank_limit, sqrt(fmax(0., square)));
+    return fmin(budget, available) * bank_fraction;
+}
+
 bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y)
 {
     // Reserve climb first. A descent must never increase the available
     // turning budget. Keep the rotor contribution outside this calculation.
     auto& load = y.load;
     load.vertical_mps2 = g + fmax(0., y.vertical_accel);
-    const double square =
-        (load.available_mps2 - load.vertical_mps2) * (load.available_mps2 + load.vertical_mps2);
-    const double bank_limit = load.vertical_mps2 * tan(.24);
-    const double available = fmin(bank_limit, sqrt(fmax(0., square)));
-    y.lateral_limit = fmin(x.track.lateral_budget, available) * y.flow.bank_fraction;
+    y.lateral_limit = lift_limited_turn(load, x.track.lateral_budget, y.flow.bank_fraction);
     if (y.lateral_blend > 0. && fabs(y.track.lateral) > y.lateral_limit) {
         y.track.lateral = copysign(y.lateral_limit, y.track.lateral);
         y.flags |= OT_BANK_LIMIT;
@@ -148,9 +159,7 @@ bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     // Rebuild the wind triangle after both lateral constraints. The
     // longitudinal term is only predictive while the requested crab is
     // feasible. Sideslip damping retains its own independent small limit.
-    const double forward = (y.flags & OT_WIND_LIMIT) ? 0. : x.accel_sp;
-    y.track.yaw_rate = coordinated_yaw_rate(x.track, y.track.lateral, forward);
-    if (!update_slip_control(s, x, y))
+    if (!update_wind_heading(s.wind_correction_rad_s, x, y) || !update_slip_control(s, x, y))
         return false;
     y.roll_rate_ff = planned_roll_rate(x, y);
     return true;
@@ -159,7 +168,8 @@ bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y)
 bool load_consistent(const OtWingCommand& y)
 {
     const auto& m = y.load;
-    return ok(m.forecast_axial_mps, 0., 100.) && ok(m.forecast_reserve, 0., y.reserve) &&
+    return valid_wind_response(y.wind_response, y.track.yaw_rate) &&
+           ok(m.forecast_axial_mps, 0., 100.) && ok(m.forecast_reserve, 0., y.reserve) &&
            ok(m.available_mps2, 0., 80.) && ok(m.climb_limit_mps2, 0., 2.) &&
            ok(m.vertical_mps2, g, g + 2.) && bounded(m.requested_turn_mps2, 5.) &&
            ok(m.tas_floor_mps, 0., max_tas_target - 1.) && bounded(m.tas_rate_feed_mps2, 3.) &&

@@ -49,8 +49,9 @@ def documents():
         # Translate only diagram labels and viewer language flags. The
         # graph edges, remaining arguments and block ordering must match.
         def canonical(block):
-            if name == "simulation/distributed/README" and block.startswith("mermaid\n"):
-                return re.sub(r'\["[^"\n]*"\]', '[""]', block)
+            if name in ("simulation/distributed/README", "docs/Flight-Control") and block.startswith("mermaid\n"):
+                graph = re.sub(r'\["[^"\n]+"\]', '[""]', block)
+                return re.sub(r'-->\|"[^"|\n]+"\|', '-->|""|', graph)
             if name == "simulation/viewer/README":
                 return re.sub(r' --lang (?:en|zh-CN)(?=\n)', '', block)
             return block

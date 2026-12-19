@@ -26,6 +26,8 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/climb_client"
 "$b/client/moments_client"
 "$b/client/coupled_client"
+"$b/client/changing_wind_client"
+"$b/client/attitude_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -45,6 +47,8 @@ target_link_libraries(feedback_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(climb_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(moments_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(coupled_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(changing_wind_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(attitude_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -56,65 +60,60 @@ The target exports the `OT_RATE_PID=1` layout and links the math library. Keep a
 
 ## One input frame
 
+### Step 1. Qualify measurements
+
 ```mermaid
 flowchart TD
-    Fix[Waypoints and turn radii] --> Plan[Plan geometry and limits]
-    Plan --> C[Three route cursors]
-    I[Calibrated measurements] --> W[Six control epochs per lane]
-    I --> HR[Optional five IMU samples per epoch]
-    RPM[Shaft RPM] --> F[Tracking notches and low pass]
-    HR --> F
-    F --> W
-    W --> N[Three independent ESKF states]
-    N --> S[Three timestamped estimates]
-    S --> G[Validity and sequence gates]
-    G --> D2[Air data and vertical force checks]
-    D2 --> C
-    C --> D3[Measured departure and rotor pickup]
-    D3 --> B[Segment crossing agreement]
-    B --> M[Supervised fixed-wing selections]
-    M --> T[Course guidance and wind triangle]
-    T --> H[Measured lift transfer]
-    H --> W2[Project motor authority along the 3D air path]
-    W2 --> E[Reserve kinetic power and limit positive climb]
-    H --> L[Bank and heading authority]
-    E --> Q[Trim and quaternion attitude]
-    L --> SL[Coordinated turn and sideslip damping]
-    SL --> Q
-    Q --> R[Body rate PID and feed-forward]
-    S1[Four supply zones and motor limits] --> P[Optional thrust ceilings]
-    Z --> P
-    P --> H
-    P --> A
-    P --> VC[Optional six-axis thrust fit]
-    H --> VC
-    VC -->|sum and station preferences| A
-    R --> A[Bounded thrust and surface allocation]
-    A --> AB[Keep achieved moments while recovering support if possible]
-    AB --> VS[Check each tilt path against allocated thrust]
-    VS -->|retry with support protection| H
-    VS --> MA[Check separate axes and optional combined moment box]
-    MA -->|retry without forward tilt or transfer growth| H
-    MA --> D[Independent effort reconstruction]
-    D --> R2[Confirm wing and rotor handover]
-    R2 --> V[Vote on complete proposals]
-    V --> VT[Resolve the winning vector on each hot lane]
-    VT --> MR[Recheck signed margins at each lane geometry]
-    MR --> I2[Update rate and direction integrals once]
-    I2 --> D1[Review supporter limits and commit]
-    D1 -->|direct API| O[Command output]
-    D1 -->|supervised API| K[Timing, permit and power checks]
-    K -->|published| O
-    K -->|inhibited| X[No new output]
-    O --> Y[Published command history]
-    O -->|optional A and B| RX[Compare complete command copies]
-    RX -->|take once| ACT[External application and observation]
-    ACT --> FB[Pair measured readbacks by ticket and time]
-    FB -->|next sample| Z
-    Y --> Z[Actuator feedback check]
-    Z -->|eligible lanes| G
-    O -->|previous publication| A
-    I2 -->|signed residuals for next step| R
+    L["Incoming IMU and aiding sensors"] --> F["Calibration and optional vibration filters"]
+    F --> N["Independent ESKF in each lane"]
+    N --> E["Three navigation estimates"]
+    P["Pitot and static pressure"] --> A["Air data and force checks"]
+    E --> A
+    W["External wind and its sample time"] --> A
+    C["Paired actuator readbacks"] --> A
+    A --> G["Eligible lanes for this frame"]
+```
+
+### Step 2. Compute each lane’s demand
+
+```mermaid
+flowchart TD
+    G["Eligible lanes"] --> T["Route cursor and flight director"]
+    T --> H["Rotor and wing handover"]
+    W["Per-lane wind trend"] --> H
+    H --> E["Power, climb and pitch trim"]
+    H --> B["Bank limit and corridor protection"]
+    B --> Y["Coordinated turn and slip damping"]
+    W --> Y
+    E --> S["Optional roll and pitch profiles"]
+    B --> S
+    R["Last issued attitude reference"] --> S
+    S --> Q["Quaternion attitude error and feed-forward"]
+    Y --> Q
+    Q --> PID["Body rate PID"]
+    PID --> D["Total thrust and three moments"]
+```
+
+### Step 3. Check authority and choose a complete command
+
+```mermaid
+flowchart TD
+    D["Total thrust and three moments"] --> A["Allocate six motors and four surfaces"]
+    P["Power zones and motor ceilings"] --> A
+    R["Last accepted command"] --> A
+    A --> T["Rebalance support and check each tilt path"]
+    T --> M["Verify individual and combined moment margins"]
+    M -->|"retry from previous state"| H["Restrict handover"]
+    H --> D
+    M --> V["Vote on whole proposals"]
+    V --> I["Recompute residuals and constrain integrals"]
+    I --> U["Review wind, attitude and actuator bounds"]
+    U -->|"direct interface"| O["Output"]
+    U -->|"supervised interface"| K["Timing, permit and power"]
+    K -->|"accepted"| O
+    K -->|"rejected"| X["No new publication"]
+    O --> RX["Optional A and B transport"]
+    RX --> J["Independent measured feedback"]
 ```
 
 ### Follow one frame through the source
@@ -141,13 +140,17 @@ For managed turns, distinguish `turn.goal_mps` from `turn.speed_mps`. A feasible
 
 ### Read the results from fixed inputs
 
+[changing_wind.cpp](../engineering/control/client/changing_wind.cpp) reads 61 fixed frames. With untimed wind, the pitot trend alone allows the takeover count to reach 60. Five timed observations show a tailwind growing at 4 m/s². Predicted axial speed falls from 55 to 52 m/s and the lift ratio from 1.190 to 1.064, resetting the count. See the [transition assumptions](Transition.md).
+
+[attitude.cpp](../engineering/control/client/attitude.cpp) uses two frames. With `plan.attitude_limits` set to `{1.2, 1.0}`, the initial roll and pitch rates are −0.006 and +0.005 rad/s. After the winner drops out, another lane continues from the same angles and rates to −0.012 and +0.010 rad/s. Compare `out.attitude_profile.origin` and `issued`.
+
 [moments.cpp](../engineering/control/client/moments.cpp) compares two yaw floors on the same observation. Read `out.moment_hold` for the transfer decision, `out.feedback.lane[i].moments` for the constrained directions and `blocked_rate_axes` for the integrals actually limited. Call `confirms_moments` on the pre-update controller to verify margins.
 
 [feedback.cpp](../engineering/control/client/feedback.cpp) calls `update` once. Lane 1 wins. The two other roll moments miss by +240 and −240 N·m. Read `residual[1]` in each `out.feedback.lane[i]`, then bit 0 of `blocked_rate_axes`. With all six nacelles vertical the total thrust error is nearly zero, yet the along-track deficit is 345.60 N. Only `OT_BLOCK_SPEED` is set in `force.blocked`.
 
 [climb.cpp](../engineering/control/client/climb.cpp) varies the per-motor ceiling at fixed attitude and airspeed. Compare `maximum_ground_climb_mps` and `permitted_mps`. A negative maximum indicates inadequate power for level flight. This component can withdraw positive climb. It cannot select a descent path.
 
-**Review order.** Use `confirms_turn`, `confirms_vector`, `confirms_moments`, `confirms_slip` and `confirms_climb` on a controller that still has its previous state. Call `confirms_feedback` on the controller just updated successfully to check the complete command, vote and isolation masks, residuals and integrals. The higher-level `FlightComputer` keeps both banks. The C function `f11_publication_ok` can check one proposal. Reviewing history requires the previous state as well. Rebuild all consumers with the library.
+**Review order.** Use `confirms_turn`, `confirms_vector`, `confirms_moments`, `confirms_wind`, `confirms_attitude`, `confirms_slip` and `confirms_climb` on a controller that still has its previous state. Call `confirms_feedback` on the controller just updated successfully to check the complete command, vote and isolation masks, residuals and integrals. The higher-level `FlightComputer` keeps both banks. The C function `f11_publication_ok` can check one proposal. Reviewing history requires the previous state as well. Rebuild all consumers with the library.
 
 [coupled.cpp](../engineering/control/client/coupled.cpp) sets the three floors to 1,800, 650 and 50 N·m. Each axis passes on its own, but `moments.box.minimum_scale` is only 0.63047. Halving all three floors brings the scale to 1.26093 and restores `rate_budget.growth_fraction` to 1. These settings illustrate the calculation. Zero `coupled` retains separate axis checks.
 

@@ -3,6 +3,8 @@
 #include "PilotCycle.hpp"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "ThrustBounds.hpp"
+#include "AttitudeCommand.hpp"
+#include "wing_internal.h"
 #include "tilt_internal.h"
 #include <string.h>
 using namespace opentriplex::pilot;
@@ -33,6 +35,19 @@ unsigned f11_pilot_init(F11Pilot *state, const OtRoute *route, const F11Actuator
 
 // A voter change cannot silently create a new first yaw sample. The
 // shared history must be the result of a lane on the last accepted frame.
+static bool valid_attitude_history(const F11Pilot& pilot)
+{
+    const auto& h = pilot.attitude;
+    const bool enabled = pilot.plan.attitude_limits.roll_accel_rad_s2 > 0.;
+    if (!wing::valid_attitude_limits(pilot.plan.attitude_limits) ||
+        !opentriplex::valid_attitude_history(h) || pilot.last_selected >= 3u ||
+        bool(h.active) != (enabled && pilot.yaw.active))
+        return false;
+    const auto& selected = pilot.lane[pilot.last_selected].control;
+    return opentriplex::same_attitude_history(h, selected.attitude) &&
+           (!h.active || (h.frame + 1u == pilot.next && h.roll.angle_rad == selected.roll_ref &&
+                          h.pitch.angle_rad == selected.pitch_ref));
+}
 static bool valid_yaw_history(const F11Pilot& pilot)
 {
     const auto& yaw = pilot.yaw;
@@ -67,7 +82,8 @@ unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput
         sample->reused_feedback > 7u || !valid(s->hold_acceleration_mps2, -.8, .8) ||
         s->approach.active > 1u || s->tangent.active > 1u || s->tangent.reshaped > 1u ||
         (s->approach.active && s->tangent.active) || !f11_bounds(&s->previous) ||
-        !valid_yaw_history(*s) || !valid_rotor_reference(sample->rotor) ||
+        !valid_yaw_history(*s) || !valid_attitude_history(*s) ||
+        !valid_rotor_reference(sample->rotor) ||
         !opentriplex::valid_thrust_bounds(s->previous, sample->thrust_limits))
         return F11_PILOT_INPUT;
     if (sample->frame != s->next)
@@ -114,6 +130,7 @@ void Cycle::commit(F11Pilot& state, F11PilotOutput& output) const
     memcpy(state.lane, next, sizeof next);
     state.previous = chosen->action.command;
     state.yaw = next[ballot.selected].control.yaw;
+    state.attitude = next[ballot.selected].control.attitude;
     state.last_selected = ballot.selected;
     state.last_votes = ballot.votes;
     const auto& departure = chosen->target.launch;

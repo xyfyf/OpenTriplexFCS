@@ -84,6 +84,8 @@ struct AirData {
     double density_kg_m3{};
     double wing_support_fraction{}; // at readback_time_us, 1 means weight
     NorthEastDown wind_mps{};
+    // Independent acquisition time, never the pitot or controller epoch.
+    std::optional<Microseconds> wind_time_us{};
 };
 
 // A qualified sample is a caller assertion. Range, freshness

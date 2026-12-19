@@ -33,6 +33,16 @@
 
 可查阅 [PX4 姿态环](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/modules/mc_att_control/AttitudeControl/AttitudeControl.cpp#L148-L215)、[角速度控制](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/lib/rate_control/rate_control.cpp#L71-L122)、[分配残差](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/modules/control_allocator/ControlAllocator.cpp#L690-L709)、[ArduPilot PID](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/libraries/AC_PID/AC_PID.cpp#L242-L350) 和[电机限幅](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/libraries/AP_Motors/AP_MotorsMatrix.cpp#L277-L396)。PX4 对测量角速度求导，所引 ArduPilot 实现对滤波误差求导并另设前馈项。本项目采用测量微分。
 
+## 转弯时，俯仰角速度怎样进入三个机体轴
+
+先看[两帧换票](../engineering/control/client/attitude.cpp)。`FlightPlan::attitude_limits` 是两个参考角加速度上限，单位 rad/s²。全零沿用原来的角速度限幅。启用时两个值都要在 0.10–10.0 范围内。该范围只是软件输入校验，实际取值需要机体数据支持。
+
+1. [姿态目标](../runtime/src/tilt_law11.cpp)结合纵向配平、气动侧力、航迹曲率和保护限制，给出滚转、俯仰目标。三路都从上次获选的角度和角速度起步，各路的传感器和控制积分独立保留。
+2. [离散捕获](../engineering/control/AttitudeProfile.cpp)每 5 ms 计算一次末端角速度，按相邻角速度的均值推进角度。滚转、俯仰速率上限分别为 0.30 和 0.32 rad/s。每个方向都按[离散刹停距离](../engineering/control/DiscreteBraking.hpp)预留空间。曲率预瞄给出的滚转目标率只在这里用一次。
+3. [保护接管](../engineering/control/AttitudeCommand.cpp)可以打断正常加速度限制。航迹走廊介入时滚转优先回收，能量不足时俯仰优先回收，气流或升力保护可同时接管两轴。恢复时每帧角度变化仍受限，相应轴的前馈清零。这里约束的是指令，飞机能否跟上取决于可用力矩和动力学。
+4. [四元数姿态环](../engineering/control/attitude.cpp)将三个转轴分别转到当前机体系。滚转绕目标机头，俯仰绕目标航向右侧的水平轴 `[-sin ψ, cos ψ, 0]`，航向绕当地向下轴。飞机带坡度时，俯仰指令会同时影响机体系的俯仰和偏航角速度。
+5. [发布复核](../runtime/src/AttitudeReview.cpp)从原始测量和上一帧积分重求配平及坡度目标，再核对起点、步长、末端角速度和前馈。两种错误目标即使碰巧都产生同一个限速步长，也不能互换。复核与控制共用配平模型。
+
 ## 表决后，各路怎样更新积分
 
 [三路反馈示例](../engineering/control/client/feedback.cpp)给定相同的竖直短舱和不同的滚转角速度。第 1 路的整套指令获选。第 0 路和第 2 路的滚转力矩残差分别为 +240 和 −240 N·m。若各路只看自己的局部分配，三个残差都会接近零。

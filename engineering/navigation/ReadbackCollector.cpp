@@ -167,7 +167,8 @@ ReadbackReport ReadbackCollector::attach(MeasurementFrame& next,
                   .measured = sample.measured,
                   .wing_support_fraction = air.wing_support_fraction,
                   .wind_down_mps = air.wind_down_mps,
-                  .external_wind_mps = air.external_wind_mps};
+                  .external_wind_mps = air.external_wind_mps,
+                  .external_wind_time_us = air.external_wind_time_us};
     }
     nominal_us_ += wire::period;
     ++expected_.ticket.frame;

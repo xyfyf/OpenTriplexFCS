@@ -27,6 +27,8 @@
 | 上述测量、外部许可和四个供电区的可用功率 | [检查后发布](engineering/control/client/executive.cpp) | [FlightExecutive](engineering/navigation/FlightExecutive.cpp) |
 | 分区供电受限，某台电机只能提供较小的推力 | [重新分配推力](engineering/control/client/power.cpp) | [功率分配](engineering/control/PowerAllocation.cpp) |
 
+想看三余度有什么用，可以先读两帧的[姿态接管示例](engineering/control/client/attitude.cpp)。第一帧获选的通道退出后，下一路沿用已发布的角度和角速度。[顺风示例](engineering/control/client/changing_wind.cpp)演示相同空速下，持续增强的顺风怎样暂缓固定翼接管。
+
 想继续追踪指令的去向，可以读[双路收发示例](engineering/control/client/link.cpp)。它将同一条已发布指令送入 A、B 两条内存路径，收集三路独立给定的读回，再交给下一帧检查。
 
 按[飞控逻辑图和使用边界](docs/Flight-Control.zh-CN.md)顺着三路估计读到[倾转交接](engineering/control/conversion.cpp)、[固定翼飞行模式](engineering/control/FixedWingModes.cpp)和[三路表决](runtime/src/pilot11.cpp)。[构建指南](runtime/CMAKE.md)包含 Windows 和 Linux 步骤。下面的命令只编译两个库并检查固定输入。

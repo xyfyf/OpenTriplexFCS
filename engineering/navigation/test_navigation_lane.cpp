@@ -113,8 +113,12 @@ void readiness()
     assert(report.health == NavigationHealth::FeedbackUnavailable && report.advanced);
     sample = readings(3 * step, 15);
     sample.sensors.pitot->differential.pa = 61.25f;
+    sample.feedback.external_wind_mps = NorthEastDown{.east = -.5};
+    sample.feedback.external_wind_time_us = 2 * step - 700u;
     report = lane.update(3, 3 * step, sample, output);
     assert(report.health == NavigationHealth::Ready && output.air.axial_speed_mps == 10.);
+    assert(output.air.wind_time_us == sample.feedback.external_wind_time_us &&
+           output.air.wind_mps.east == -.5 && output.air.time_us == 3 * step);
     sample = readings(4 * step, 20);
     sample.sensors.pitot->density_kg_m3 = NAN;
     report = lane.update(4, 4 * step, sample, output);
@@ -136,6 +140,12 @@ void readiness()
     report = lane.update(26, 26 * step, sample, output);
     assert(report.health ==
            (OT_NAV_DIM == 24 ? NavigationHealth::Ready : NavigationHealth::AirDataUnavailable));
+    assert(!output.air.wind_time_us);
+    sample = readings(27 * step, 135);
+    sample.feedback.external_wind_mps.reset();
+    sample.feedback.external_wind_time_us = 27 * step;
+    assert(lane.update(27, 27 * step, sample, output).health ==
+           NavigationHealth::AirDataUnavailable);
 }
 
 void measurement_ownership()

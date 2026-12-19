@@ -29,6 +29,7 @@ struct AirframeFeedback {
     double wind_down_mps{};
     // Optional independent wind source. Required by the 22-state layout.
     std::optional<NorthEastDown> external_wind_mps{};
+    std::optional<Microseconds> external_wind_time_us{};
 };
 
 struct LaneObservations {

@@ -7,6 +7,10 @@
 #include "Reload.hpp"
 #include "TurnDirector.hpp"
 #include "WindDirector.hpp"
+#include "WindReview.hpp"
+#include "WindVote.hpp"
+#include "AttitudeReview.hpp"
+#include "WindResponse.hpp"
 #include "VectorSupport.hpp"
 #include "VectorDirector.hpp"
 #include "BalanceDirector.hpp"
@@ -62,7 +66,8 @@ Actuators unpack(const F11Actuators& source) noexcept
     return result;
 }
 
-F11Sense estimate(const LaneSample& lane, const Aircraft& aircraft) noexcept
+F11Sense estimate(const LaneSample& lane, const Aircraft& aircraft,
+                  Microseconds release_us) noexcept
 {
     const auto& nav = lane.navigation;
     const auto& q = nav.attitude;
@@ -85,6 +90,8 @@ F11Sense estimate(const LaneSample& lane, const Aircraft& aircraft) noexcept
         .cg = {cg.forward, cg.right, cg.down},
         .wing_fraction = lane.air.wing_support_fraction,
         .winding = .5,
+        .wind_stamp = lane.air.wind_time_us ? OtWindStamp{1u, *lane.air.wind_time_us, release_us}
+                                            : OtWindStamp{},
     };
 }
 
@@ -179,6 +186,10 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
                 .climb_power = transfer.climb_power,
                 .climb_feed_mps2 = transfer.climb_feed_mps2,
                 .measured_protection = transfer.measured_protection,
+                .wind_response = transfer.wind_response,
+                .thrust_accel_mps2 = transfer.thrust_accel,
+                .vertical_accel_mps2 = transfer.vertical_accel,
+                .pitch_upper_rad = transfer.pitch_upper,
             },
         .approach = result.target.approach,
         .tangent = result.target.tangent,
@@ -194,6 +205,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
         .target_climb_accel_mps2 = result.target.climb_accel,
         .vertical_path = wing::published_profile(result.target, result.guidance.selected |
                                                                     result.guidance.rejoining),
+        .attitude_profile = action.attitude_profile,
     };
 }
 } // namespace
@@ -236,7 +248,10 @@ bool Actuators::follows(const Actuators& previous, unsigned mode) const noexcept
 bool WingDiagnostics::within_limits() const noexcept
 {
     return valid_reload_report(reload) && wing::valid_slip_report(slip) &&
-           valid_climb_power(climb_power) && in_range(climb_feed_mps2, -.5, .5) &&
+           wing::valid_wind_response(wind_response, slip.base_rad_s) &&
+           in_range(thrust_accel_mps2, -2.1, 2.5) && in_range(vertical_accel_mps2, -2., 2.) &&
+           in_range(pitch_upper_rad, -.10, .21) && valid_climb_power(climb_power) &&
+           in_range(climb_feed_mps2, -.5, .5) &&
            (!climb_power.flags || climb_power.permitted_mps == energy_guard.requested_mps) &&
            wing::valid_corridor_report(corridor, lateral_limit_mps2, lateral_mps2) &&
            wing::valid_energy_report(energy_guard) && wing::valid_flow_report(flow) &&
@@ -271,6 +286,7 @@ bool FlightPlan::geometry(OtRoute& route) const noexcept
     route.corridor = corridor;
     route.min_projected_support = min_projected_support;
     route.moment_floor = moment_floor;
+    route.attitude_limits = attitude_limits;
     route.entry = entry == Entry::Hover ? OT_FROM_HOVER : OT_FROM_CRUISE;
     route.speed = cruise_ground_speed_mps;
     route.loiter_radius = final_orbit_radius_m;
@@ -334,6 +350,8 @@ LaneHealth FlightController::qualify(const SensorFrame& frame, unsigned lane) co
         return LaneHealth::StaleNavigation;
     if (now - air > max_air_age_us)
         return LaneHealth::StaleAirData;
+    if (sample.air.wind_time_us && now - *sample.air.wind_time_us >= 0x80000000u)
+        return LaneHealth::InvalidAirData;
     if (now - feedback > max_readback_age_us)
         return LaneHealth::StaleReadback;
 
@@ -361,12 +379,12 @@ bool FlightController::confirms_reload(const SensorFrame& frame, const FlightOut
     if (out.selected_lane >= lane_count)
         return false;
     const auto& sample = frame.lanes[out.selected_lane];
-    const double roll = observed_bank(estimate(sample, aircraft_));
+    const double roll = observed_bank(estimate(sample, aircraft_, frame.release_us));
     const auto limits = frame.thrust_limits ? frame.thrust_limits->encode() : F11ThrustLimits{};
     const auto& control = pilot_.lane[out.selected_lane].control;
     OtReloadReport observation{};
-    return observe_reload(estimate(sample, aircraft_), pilot_.previous, control, limits, roll,
-                          repeated, observation) &&
+    return observe_reload(estimate(sample, aircraft_, frame.release_us), pilot_.previous, control,
+                          limits, roll, repeated, observation) &&
            same_reload_observation(out.wing.reload, observation);
 }
 
@@ -408,13 +426,15 @@ bool FlightController::confirms_feedback(const SensorFrame& frame,
             continue;
         }
         const auto& control = pilot_.lane[i].control;
-        const auto sample = estimate(frame.lanes[i], aircraft_);
+        const auto sample = estimate(frame.lanes[i], aircraft_, frame.release_us);
         const IssuedClimb climb{out.wing.energy_guard.permitted_mps, out.wing.climb_feed_mps2,
                                 bool(out.voting_mask & (1u << i))};
         const MomentContext context{feedback_origin_, limits, pilot_.plan.min_projected_support,
                                     pilot_.plan.moment_floor};
         const auto moments = assess_moments(sample, context, command);
         if (!moments || !same_moments(*moments, report.moments) ||
+            !same_wind_witness(report.wind, pilot_.lane[i].wind) ||
+            report.wind.correction_rad_s != control.wing.wind_correction_rad_s ||
             control.moment_hold != unsigned(out.moment_hold) || control.rate.frame != out.frame ||
             control.wing.frame != out.frame ||
             !review_climb_vote(sample, control, feedback_origin_, limits,
@@ -463,7 +483,8 @@ bool FlightController::confirms_moments(const SensorFrame& frame,
                 return false;
             continue;
         }
-        const auto observed = assess_moments(estimate(frame.lanes[i], aircraft_), box, command);
+        const auto observed =
+            assess_moments(estimate(frame.lanes[i], aircraft_, frame.release_us), box, command);
         if (!observed || !same_moments(*observed, reported))
             return false;
         if (!moment_short(reported))
@@ -487,8 +508,8 @@ bool FlightController::confirms_vector(const SensorFrame& frame,
     const auto& lane = frame.lanes[out.selected_lane];
     const auto previous = unpack(pilot_.previous);
     const auto limits = frame.thrust_limits ? frame.thrust_limits->encode() : F11ThrustLimits{};
-    if (!review_balance(estimate(lane, aircraft_), pilot_.previous, limits, pack(out.command), r,
-                        out.balance))
+    if (!review_balance(estimate(lane, aircraft_, frame.release_us), pilot_.previous, limits,
+                        pack(out.command), r, out.balance))
         return false;
     if (plan.min_projected_support == 0.)
         return !limited && same_vector_report(r, {});
@@ -508,7 +529,8 @@ bool FlightController::confirms_vector(const SensorFrame& frame,
         out.binding_stations != binding)
         return false;
     OtRotorSupport rotor{};
-    if (!rotor_support(estimate(lane, aircraft_), pilot_.previous, rotor, limits) ||
+    if (!rotor_support(estimate(lane, aircraft_, frame.release_us), pilot_.previous, rotor,
+                       limits) ||
         out.wing.measured_rotor_fraction != rotor.measured_fraction ||
         out.wing.combined_support_fraction != rotor.combined_fraction ||
         out.wing.level_support_possible != bool(rotor.can_support) ||
@@ -536,7 +558,8 @@ bool FlightController::confirms_vector(const SensorFrame& frame,
         if (i == out.selected_lane || !(out.voting_mask & (1u << i)))
             continue;
         OtRotorSupport peer{};
-        if (!rotor_support(estimate(frame.lanes[i], aircraft_), pilot_.previous, peer, limits) ||
+        if (!rotor_support(estimate(frame.lanes[i], aircraft_, frame.release_us), pilot_.previous,
+                           peer, limits) ||
             peer.can_support != rotor.can_support ||
             r.allowed_tilt_rad > std::fmax(peer.tilt_ceiling, last - step) + 1.e-12)
             return false;
@@ -605,7 +628,7 @@ bool FlightController::confirms_climb(const SensorFrame& frame,
         out.wing.climb_feed_mps2 !=
             ((guard.history.held || capped) ? std::min(0., requested) : requested))
         return false;
-    const auto sample = estimate(frame.lanes[out.selected_lane], aircraft_);
+    const auto sample = estimate(frame.lanes[out.selected_lane], aircraft_, frame.release_us);
     const auto& before = pilot_.lane[out.selected_lane].control;
     const bool fast = out.wing.measured_protection & OT_OVERSPEED;
     if ((out.wing.measured_protection & ~out.protection_flags) ||
@@ -629,6 +652,37 @@ bool FlightController::confirms_climb(const SensorFrame& frame,
                               out.wing.climb_power);
 }
 
+bool FlightController::confirms_attitude(const SensorFrame& frame,
+                                         const FlightOutput& out) const noexcept
+{
+    if (!reviewable(frame, out))
+        return false;
+    const unsigned i = out.selected_lane;
+    return review_attitude(estimate(frame.lanes[i], aircraft_, frame.release_us),
+                           pilot_.lane[i].control, pilot_.attitude, pilot_.plan.attitude_limits,
+                           out);
+}
+
+bool FlightController::confirms_wind(const SensorFrame& frame,
+                                     const FlightOutput& out) const noexcept
+{
+    if (!reviewable(frame, out))
+        return false;
+    const bool heading_selected =
+        (out.selected_axes & OT_LATERAL) && frame.selection.lateral == LateralMode::Heading;
+    for (unsigned i = 0; i < lane_count; ++i) {
+        if (!(out.voting_mask & (1u << i)))
+            continue;
+        const auto sample = estimate(frame.lanes[i], aircraft_, frame.release_us);
+        const auto& before = pilot_.lane[i].control.wing;
+        const auto& witness = out.feedback.lane[i].wind;
+        if (!review_wind_vote(sample, before, witness, out, heading_selected,
+                              i == out.selected_lane))
+            return false;
+    }
+    return true;
+}
+
 bool FlightController::confirms_slip(const SensorFrame& frame,
                                      const FlightOutput& out) const noexcept
 {
@@ -644,9 +698,10 @@ bool FlightController::confirms_slip(const SensorFrame& frame,
                                  .flags = out.protection_flags,
                                  .flow_limited = bool(out.wing.flow.limiting),
                                  .corridor_held = bool(out.wing.corridor.history.held),
-                                 .repeated = h.valid && m.readback_time_us == h.readback_us};
-    return wing::review_slip(estimate(m, aircraft_), pilot_.lane[lane].control, input,
-                             out.wing.slip);
+                                 .repeated = h.valid && m.readback_time_us == h.readback_us,
+                                 .wind_correction_rad_s = out.wing.wind_response.correction_rad_s};
+    return wing::review_slip(estimate(m, aircraft_, frame.release_us), pilot_.lane[lane].control,
+                             input, out.wing.slip);
 }
 
 bool FlightController::confirms_turn(const SensorFrame& frame,
@@ -667,8 +722,9 @@ bool FlightController::confirms_turn(const SensorFrame& frame,
     const auto& sample = frame.lanes[out.selected_lane];
     const auto& q = sample.navigation.attitude;
     const double bank = std::atan2(2. * (q.w * q.x + q.y * q.z), 1. - 2. * (q.x * q.x + q.y * q.y));
-    const auto expected = wing::review_turn(plan, prior, estimate(sample, aircraft_),
-                                            lane.control.wing, out.leg, bank);
+    const auto expected =
+        wing::review_turn(plan, prior, estimate(sample, aircraft_, frame.release_us),
+                          lane.control.wing, out.leg, bank);
     if (!expected || !same_turn_report(out.turn, expected->turn))
         return false;
     if (!out.turn.flags)
@@ -741,7 +797,7 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
         if (history_[i].valid && frame.lanes[i].readback_time_us == history_[i].readback_us)
             input.reused_feedback |= 1u << i;
         input.sample_frame[i] = frame.number;
-        input.lane[i] = estimate(frame.lanes[i], aircraft_);
+        input.lane[i] = estimate(frame.lanes[i], aircraft_, frame.release_us);
     }
 
     // 3. Requiring the same pair throughout prevents a speed majority

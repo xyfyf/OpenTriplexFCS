@@ -105,12 +105,14 @@ extern "C" unsigned ot_plan(const OtRoute *route, OtPlan *out)
     if (!opentriplex::valid_launch_limits(route->launch, p.entry) ||
         !wing::valid_corridor_limits(route->corridor) ||
         !valid_projected_support(route->min_projected_support) ||
-        !valid_moment_floor(route->moment_floor, route->min_projected_support))
+        !valid_moment_floor(route->moment_floor, route->min_projected_support) ||
+        !valid_attitude_limits(route->attitude_limits))
         return OT_PLAN_INPUT;
     p.launch = route->launch;
     p.corridor = route->corridor;
     p.min_projected_support = route->min_projected_support;
     p.moment_floor = route->moment_floor;
+    p.attitude_limits = route->attitude_limits;
     p.takeoff_distance += p.speed * p.launch.extra_straight_s;
     p.braking_distance = .5 * p.speed * (p.speed / 1.2 + 3.);
     const auto& limits = route->approach;

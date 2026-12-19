@@ -96,6 +96,9 @@ if(OPENTRIPLEX_RATE_PID)
             engineering/control/slip.h engineering/control/SlipDamper.hpp
             engineering/control/RotorSupport.hpp engineering/control/RotorDirector.hpp
             engineering/control/FinalApproach.hpp engineering/control/WindTriangle.hpp
+            engineering/control/wind_trend.h engineering/control/WindTrend.hpp
+            engineering/control/WindKinematics.hpp
+            engineering/control/attitude_profile.h engineering/control/AttitudeProfile.hpp
             engineering/control/Departure.hpp engineering/control/TrackCapture.hpp
             engineering/control/RollBudget.hpp engineering/control/TurnWind.hpp
             engineering/control/SpeedChange.hpp
@@ -126,6 +129,8 @@ if(OPENTRIPLEX_RATE_PID)
         foreach(name IN ITEMS rate wing wing_load rotor_support route pilot attitude controller
                               modes power_budget cruise_review air_data turn_preview rotor_director
                               flow_protection final_approach wind_triangle wind_director power_allocation
+                              wind_trend wind_kinematics wind_response wind_release wind_publication
+                              attitude_profile attitude_release
                               track_capture energy_protection departure corridor vertical_path reload
                               yaw_reference tangent_brake roll_budget turn_wind speed_change
                               turn_schedule turn_director turn_release turn_vote reference_profile

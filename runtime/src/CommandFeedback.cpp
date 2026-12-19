@@ -6,6 +6,7 @@
 #include "RateFeedback.hpp"
 #include "VectorDirector.hpp"
 #include "ClimbReview.hpp"
+#include "WindVote.hpp"
 #include "PilotCycle.hpp"
 #include "tilt_internal.h"
 #include <cmath>
@@ -59,7 +60,7 @@ bool empty_feedback(const F11LaneFeedback& report) noexcept
     return !report.limited && !report.blocked_rate_axes && same_force_report(report.force, {}) &&
            !report.climb.active && report.climb.tas_rate_mps2 == 0. &&
            report.climb.ceiling_mps == 0. && same_moments(report.moments, {}) &&
-           same_rate_budget(report.rate_budget, {});
+           same_rate_budget(report.rate_budget, {}) && same_wind_witness(report.wind, {});
 }
 
 bool review_issued_feedback(const F11Sense& sample, const F11Actuators& command,
@@ -152,6 +153,8 @@ bool pilot::Cycle::track_issued()
                                    baseline.plan.min_projected_support, r->force))
             return false;
         r->blocked_rate_axes = control.rate.blocked;
+        r->wind = wind_witness(local.wing, candidates[lane].target.acceleration);
+        next[lane].wind = r->wind;
         r->climb = control.force_trial.climb;
         const auto& branch = candidates[ballot.selected].action.wing;
         const IssuedClimb climb{branch.climb_demand, branch.climb_feed_mps2,

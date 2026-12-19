@@ -38,6 +38,7 @@ typedef struct {
     F11ThrustLimits thrust_limits;
     OtMomentFloor moment_floor;
     unsigned defer_moments; /* pilot may request a conservative retry, never a release */
+    OtAttitudeLimits attitude_limits;
 } F11Flight;
 
 /* Single-axis alternatives in the current publication box. Each
@@ -158,6 +159,9 @@ typedef struct {
     double speed, wind[3], density, mass, cg[3], wing_fraction, winding;
     unsigned unavailable, jammed, locked_surface, layout, supply_lost;
     bool retain, inhibit_unloading, measured_vertical_load, synchronize, fixed_heading;
+#if defined(OT_RATE_PID) && OT_RATE_PID
+    OtWindStamp wind_stamp;
+#endif
 } F11Sense;
 typedef struct {
     double speed_i, height_i, pitch_ref, tilt_ref, roll_ref, crab;
@@ -169,6 +173,7 @@ typedef struct {
     F11YawHistory yaw;
     F11ForceTrial force_trial;
     unsigned moment_hold; /* this frame was recomputed without growing wing authority */
+    OtAttitudeHistory attitude;
 #endif
 } F11Law;
 typedef struct {
@@ -183,6 +188,7 @@ typedef struct {
     OtBalanceReport balance;
     F11MomentReport moments;
     unsigned moment_hold;
+    OtAttitudeReport attitude_profile;
 #endif
 } F11Action;
 typedef struct {

@@ -227,7 +227,8 @@ AerodynamicSamples environment(Microseconds sampled)
                  .sampled_us = sampled,
                  .wing_support_fraction = .01,
                  .wind_down_mps = -.125,
-                 .external_wind_mps = NorthEastDown{.north = 1.5}});
+                 .external_wind_mps = NorthEastDown{.north = 1.5},
+                 .external_wind_time_us = sampled - 7100u});
     return result;
 }
 
@@ -264,7 +265,7 @@ void paired_feedback(const ExecutiveConfig& config)
     assert(reading.qualified && reading.measured.thrust_newtons[0] == 3902. &&
            reading.measured.surface_radians[2] == 0. && reading.time_us == now + 1000 &&
            reading.wing_support_fraction == .01 && reading.wind_down_mps == -.125 &&
-           reading.external_wind_mps->north == 1.5);
+           reading.external_wind_mps->north == 1.5 && reading.external_wind_time_us == now - 6100u);
     assert(box.attach(next, air).status == LinkStatus::AwaitingPublication);
     assert(box.expect(emitted) == LinkStatus::WrongFrame);
     auto following = config;

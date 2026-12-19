@@ -7,6 +7,8 @@
 #include "Reload.hpp"
 #include "YawReference.hpp"
 #include "SlipControl.hpp"
+#include "WindReview.hpp"
+#include "AttitudeReview.hpp"
 #include "ClimbPower.hpp"
 #include "ThrustBounds.hpp"
 #include "EnergyProtection.hpp"
@@ -299,6 +301,7 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
             wing.energy_guard, wing.climb_power))
         return false;
     if (!credible_guidance(wing) || !matches_flow(sample, wing) ||
+        !::wing::matches_wind_observation(sample, flight, wing) ||
         !::wing::matches_slip_observation(sample, flight, wing) ||
         !matches_reload(sample, flight, wing) || !matches_corridor(sample, flight.request, wing) ||
         !::wing::valid_preview(flight.request))
@@ -349,7 +352,8 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
 {
     if (!m || !flight || !y ||
         !opentriplex::valid_thrust_bounds(flight->previous, flight->thrust_limits) ||
-        !credible_reference(*m, *flight, *y) || !f11_bounds(&flight->previous) ||
+        !credible_reference(*m, *flight, *y) || !opentriplex::matches_attitude(*m, *flight, *y) ||
+        !f11_bounds(&flight->previous) ||
         !wing::valid_projected_support(flight->request.min_projected_support) ||
         !opentriplex::review_allocated_tilt(*m, *flight, *y) ||
         !opentriplex::review_moments(*m, *flight, *y) ||

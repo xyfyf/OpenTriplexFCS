@@ -270,8 +270,12 @@ bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned lane, F11
         .corridor_held = wing.corridor.held,
         .bank_rad = attitude[0],
     };
-    return wing::route_modes(pilot.plan, next.director, data, level, candidate.target,
-                             candidate.guidance);
+    if (!wing::route_modes(pilot.plan, next.director, data, level, candidate.target,
+                           candidate.guidance))
+        return false;
+    candidate.target.request.heading_selected =
+        (candidate.guidance.selected & OT_LATERAL) && input.selection.lateral == OT_HEADING_SELECT;
+    return true;
 }
 bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candidate *candidate,
              M11Offer *offer, const F11ThrustLimits& limits, bool defer_moments)
@@ -291,8 +295,10 @@ bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candidate *c
                               .climb_accel = t->climb_accel,
                               .thrust_limits = limits,
                               .moment_floor = s->plan.moment_floor,
-                              .defer_moments = defer_moments};
+                              .defer_moments = defer_moments,
+                              .attitude_limits = s->plan.attitude_limits};
     n->control.yaw = s->yaw;
+    n->control.attitude = s->attitude;
     if (!f11_fly(&n->control, m, &ref, &flight, &candidate->action) ||
         candidate->action.wing.mode == OT_FALLBACK)
         return false;

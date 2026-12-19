@@ -28,6 +28,7 @@ struct FlightPlan {
     OtCorridorLimits corridor{};    // optional boundary relative to the compiled line or arc
     double min_projected_support{}; // zero or .90..1 times weight, nominal vector model
     OtMomentFloor moment_floor{};   // N m on both sides of each axis, zeroed disables
+    OtAttitudeLimits attitude_limits{}; // roll and pitch accelerations in rad/s^2
 
     // Convert units and field names once for both review and activation.
     // ot_plan validates lengths, turn radii, bounds and height profiles.
@@ -94,6 +95,8 @@ struct WingDiagnostics {
     OtClimbPower climb_power{};
     double climb_feed_mps2{};
     unsigned measured_protection{};
+    OtWindResponse wind_response{};
+    double thrust_accel_mps2{}, vertical_accel_mps2{}, pitch_upper_rad{};
 
     // Scalar sanity and internal ordering only. The executive also
     // compares the selected report against the sample and last command.
@@ -130,7 +133,8 @@ struct FlightOutput {
     double thrust_bound_n{};
     OtLaunchReport launch{};
     double target_acceleration_mps2{}, target_climb_accel_mps2{};
-    VerticalPathReport vertical_path{}; // only while a non-level route owns height
+    VerticalPathReport vertical_path{};  // only while a non-level route owns height
+    OtAttitudeReport attitude_profile{}; // common origin and the winning roll/pitch trajectory
 };
 
 struct Decision {
@@ -176,6 +180,10 @@ class FlightController final
                                         const FlightOutput& output) const noexcept;
     [[nodiscard]] bool confirms_slip(const SensorFrame& frame,
                                      const FlightOutput& output) const noexcept;
+    [[nodiscard]] bool confirms_wind(const SensorFrame& frame,
+                                     const FlightOutput& output) const noexcept;
+    [[nodiscard]] bool confirms_attitude(const SensorFrame& frame,
+                                         const FlightOutput& output) const noexcept;
     [[nodiscard]] bool confirms_climb(const SensorFrame& frame,
                                       const FlightOutput& output) const noexcept;
     // Review the most recent successful update on the *post-update*

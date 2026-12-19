@@ -16,6 +16,7 @@ struct SlipReview {
     double heading_blend{}, lateral_mps2{}, acceleration_mps2{};
     unsigned flags{};
     bool flow_limited{}, corridor_held{}, repeated{};
+    double wind_correction_rad_s{};
 };
 
 [[nodiscard]] bool review_slip(const F11Sense& sample, const F11Law& before,

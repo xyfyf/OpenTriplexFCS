@@ -31,9 +31,16 @@ void startup()
     assert(computer.start(aircraft, plan(), hover(), 1, 2 * step) == StartStatus::Ready);
     assert(!computer.prime(step, first.lanes, diagnostics) && !computer.align(initial));
     assert(!computer.realign(0, initial[0]));
-    const auto next = frame(1, 2 * step);
+    auto next = frame(1, 2 * step);
+    for (auto& lane : next.lanes) {
+        lane.feedback.external_wind_mps = NorthEastDown{};
+        lane.feedback.external_wind_time_us = step - 1200u;
+    }
     const auto report = computer.update(next, output);
     assert(report.accepted() && output.frame == 1 && output.voting_mask == 7);
+    const auto& wind = output.wing.wind_response.trend;
+    assert((wind.flags & OT_WIND_TREND_WARMUP) && wind.samples == 1u &&
+           wind.age_us == step + 1200u);
     assert(report.ready_mask == 7 && output.mode == OT_ACCELERATE);
     for (const auto& lane : report.control.air.lanes) {
         assert(lane.force_checked && std::abs(lane.imu_support_g - 1.) < .01);
