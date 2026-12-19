@@ -50,17 +50,26 @@ class FlightComputer final
     // previously isolated lane can restart. Voting probation still applies.
     [[nodiscard]] bool realign(unsigned lane, const Alignment& initial) noexcept;
     [[nodiscard]] const EkfState *estimate(unsigned lane) const noexcept;
-    [[nodiscard]] bool active() const noexcept { return controller_.active(); }
+    [[nodiscard]] bool active() const noexcept { return controls_[committed_].active(); }
     [[nodiscard]] FrameNumber expected_frame() const noexcept
     {
-        return controller_.expected_frame();
+        return controls_[committed_].expected_frame();
     }
     void reset() noexcept;
 
   private:
+    friend class FlightExecutive;
+    [[nodiscard]] ComputerReport prepare(const MeasurementFrame& frame, unsigned eligible,
+                                         FlightOutput& candidate, SensorFrame& estimates) noexcept;
+    void commit(const FlightOutput& candidate) noexcept;
+    [[nodiscard]] FrameStatus check_epoch(FrameNumber frame, Microseconds release) const noexcept
+    {
+        return controls_[committed_].check_epoch(frame, release);
+    }
+
     using Bank = std::array<NavigationLane, lane_count>;
     std::array<Bank, 2> banks_{};
-    FlightController controller_{};
+    std::array<FlightController, 2> controls_{};
     unsigned committed_{}, isolated_{};
     bool aligned_{};
 };

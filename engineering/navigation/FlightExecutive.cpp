@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// 单帧发布事务 / A staged command is private until every release check passes.
+#include "FlightExecutive.hpp"
+#include <algorithm>
+#include <cmath>
+
+namespace opentriplex
+{
+namespace
+{
+bool after_or_equal(Microseconds time, Microseconds reference) noexcept
+{
+    return time - reference < 0x80000000u;
+}
+
+bool in_range(double value, double low, double high) noexcept
+{
+    return value >= low && value <= high;
+}
+
+// The controller screens observations at acquisition release. An observation
+// close to expiry must still be young enough at the later publication time.
+Microseconds remaining_age(const LaneSample& lane, const NavigationReport& report,
+                           Microseconds release) noexcept
+{
+    auto remaining = [](Microseconds limit, Microseconds age) {
+        return age <= limit ? limit - age : 0u;
+    };
+    return std::min(
+        {remaining(FlightController::max_navigation_age_us, release - lane.navigation.time_us),
+         remaining(FlightController::max_air_age_us, release - lane.air.time_us),
+         remaining(FlightController::max_readback_age_us, release - lane.readback_time_us),
+         remaining(NavigationLane::barometer_limit_us, report.age_us[EKF_BARO]),
+         remaining(NavigationLane::magnetic_limit_us, report.age_us[EKF_MAG]),
+         remaining(NavigationLane::gnss_limit_us, report.age_us[EKF_GNSS])});
+}
+
+bool valid_movement(const Actuators& before, const Actuators& next, unsigned mode) noexcept
+{
+    if (!next.within_limits())
+        return false;
+    const double max_tilt_change = (mode == OT_RELOAD ? .30 : .34) * F11_DT;
+    for (unsigned i = 0; i < F11_STATIONS; ++i) {
+        const double thrust = next.thrust_newtons[i];
+        const double tilt = next.tilt_radians[i];
+        if (tilt != next.tilt_radians[0] ||
+            std::abs(thrust - before.thrust_newtons[i]) > 200. + 1.e-9 ||
+            std::abs(tilt - before.tilt_radians[i]) > max_tilt_change + 1.e-12)
+            return false;
+    }
+    for (unsigned i = 0; i < F11_SURFACES; ++i) {
+        const double angle = next.surface_radians[i];
+        if (std::abs(angle - before.surface_radians[i]) > .014 + 1.e-12)
+            return false;
+    }
+    return true;
+}
+} // namespace
+
+bool FlightExecutive::align(const Alignments& initial) noexcept
+{
+    if (phase_ != ExecutivePhase::Idle && phase_ != ExecutivePhase::Aligned)
+        return false;
+    if (!computer_.align(initial))
+        return false;
+    phase_ = ExecutivePhase::Aligned;
+    return true;
+}
+
+bool FlightExecutive::prime(Microseconds release, const LaneMeasurements& samples,
+                            LaneReports& reports) noexcept
+{
+    return phase_ == ExecutivePhase::Aligned && computer_.prime(release, samples, reports);
+}
+
+Activation FlightExecutive::start(const ExecutiveConfig& config, const Aircraft& aircraft,
+                                  const FlightPlan& route, const Actuators& previous) noexcept
+{
+    if (phase_ != ExecutivePhase::Aligned)
+        return Activation::NotAligned;
+    if (!config.epoch ||
+        (last_epoch_ && (config.epoch == last_epoch_ || config.epoch - last_epoch_ >= 0x80000000u)))
+        return Activation::InvalidEpoch;
+
+    // Only consume an epoch after all components have been initialized.
+    PowerBudget power{};
+    if (!power.start(config.power, previous, config.first_release_us))
+        return Activation::InvalidPower;
+    tentative_monitor_.reset();
+    if (!tentative_monitor_.start(config.tracking, previous, config.first_release_us))
+        return Activation::InvalidMonitor;
+    if (computer_.start(aircraft, route, previous, config.first_frame, config.first_release_us) !=
+        StartStatus::Ready)
+        return Activation::ControllerRejected;
+
+    power_ = power;
+    committed_monitor_ = tentative_monitor_;
+    previous_ = previous;
+    last_epoch_ = config.epoch;
+    nominal_us_ = config.first_release_us;
+    last_clock_us_ = nominal_us_ - period_us;
+    phase_ = ExecutivePhase::Collecting;
+    return Activation::Ready;
+}
+
+bool FlightExecutive::realign(unsigned lane, const Alignment& initial) noexcept
+{
+    return phase_ == ExecutivePhase::Collecting && computer_.realign(lane, initial);
+}
+
+const EkfState *FlightExecutive::estimate(unsigned lane) const noexcept
+{
+    return computer_.estimate(lane);
+}
+
+ReleaseStatus FlightExecutive::inhibit(ReleaseStatus cause) noexcept
+{
+    if (phase_ != ExecutivePhase::Inhibited) {
+        fault_ = cause;
+        phase_ = ExecutivePhase::Inhibited;
+        pending_ = {};
+        candidate_ = {};
+    }
+    return fault_;
+}
+
+bool FlightExecutive::valid_proposal() const noexcept
+{
+    const auto& out = candidate_;
+    const unsigned mask = out.voting_mask;
+    if (out.frame != computer_.expected_frame() || estimates_.number != out.frame ||
+        (mask != 3u && mask != 5u && mask != 6u && mask != 7u) || out.selected_lane >= lane_count ||
+        !(mask & (1u << out.selected_lane)) || out.isolated_mask > 7u || (mask & out.isolated_mask))
+        return false;
+    for (unsigned lane = 0; lane < lane_count; ++lane) {
+        if (!(mask & (1u << lane)))
+            continue;
+        const auto& sample = estimates_.lanes[lane];
+        if (!sample.qualified || sample.frame != out.frame)
+            return false;
+    }
+    if (out.mode >= OT_FALLBACK || out.route_phase > OT_HOLD ||
+        (out.protection_flags & OT_NO_AUTHORITY) || !in_range(out.energy_weight, 0., 1.) ||
+        !in_range(out.bank_weight, 0., out.energy_weight) ||
+        !in_range(out.heading_weight, 0., out.energy_weight) ||
+        !in_range(out.target_height_m, 2., 80.) ||
+        !in_range(out.target_ground_speed_mps, 0., 80.) ||
+        !in_range(out.target_climb_mps, -2., 2.) ||
+        !in_range(out.target_course_rad, -2. * F11_HALF_PI, 2. * F11_HALF_PI) ||
+        !in_range(out.target_true_airspeed_mps, 0., 77.) || !in_range(out.roll_rad, -.24, .24) ||
+        !in_range(out.pitch_rad, -.24, .24) ||
+        !in_range(out.yaw_rad, -2. * F11_HALF_PI, 2. * F11_HALF_PI))
+        return false;
+    return valid_movement(previous_, out.command, out.mode);
+}
+
+Preparation FlightExecutive::prepare(const MeasurementFrame& frame) noexcept
+{
+    Preparation report{};
+    if (phase_ == ExecutivePhase::Pending)
+        return {.status = ReleaseStatus::Pending};
+    if (phase_ == ExecutivePhase::Inhibited)
+        return {.status = ReleaseStatus::Inhibited};
+    if (phase_ != ExecutivePhase::Collecting)
+        return report;
+    const auto epoch = computer_.check_epoch(frame.number, frame.release_us);
+    if (epoch == FrameStatus::OutOfSequence)
+        return {.status = ReleaseStatus::WrongFrame};
+    if (epoch != FrameStatus::Accepted)
+        return {.status = ReleaseStatus::OutsideSampleWindow};
+
+    // 1. Screen complete feedback vectors before looking at the commands.
+    tentative_monitor_ = committed_monitor_;
+    report.tracking = tentative_monitor_.inspect(frame);
+    if (!report.tracking.accepted()) {
+        report.status = inhibit(report.tracking.failed_axes ? ReleaseStatus::TrackingFailure
+                                                            : ReleaseStatus::NoTrackingAgreement);
+        return report;
+    }
+    // 2. Advance navigation and the controller in the inactive bank.
+    report.computer =
+        computer_.prepare(frame, report.tracking.usable_lanes, candidate_, estimates_);
+    if (!report.computer.accepted()) {
+        report.status = inhibit(ReleaseStatus::ControlRefused);
+        return report;
+    }
+    if (!valid_proposal()) {
+        report.status = inhibit(ReleaseStatus::InvalidProposal);
+        return report;
+    }
+    for (unsigned i = 0; i < lane_count; ++i)
+        remaining_age_us_[i] = remaining_age(estimates_.lanes[i], report.computer.navigation[i],
+                                             estimates_.release_us);
+    // 3. Return an identifier and diagnostics, never the candidate vector.
+    phase_ = ExecutivePhase::Pending;
+    pending_ = {last_epoch_, frame.number};
+    report.ticket = pending_;
+    report.status = ReleaseStatus::Prepared;
+    return report;
+}
+
+ReleaseStatus FlightExecutive::check_deadline(Microseconds now) noexcept
+{
+    if (phase_ == ExecutivePhase::Inhibited)
+        return ReleaseStatus::Inhibited;
+    if (phase_ != ExecutivePhase::Collecting && phase_ != ExecutivePhase::Pending)
+        return ReleaseStatus::Inactive;
+    if (!after_or_equal(now, last_clock_us_))
+        return inhibit(ReleaseStatus::ClockReversed);
+    last_clock_us_ = now;
+    if (after_or_equal(now, nominal_us_ + closes_us))
+        return inhibit(ReleaseStatus::Deadline);
+    return phase_ == ExecutivePhase::Pending ? ReleaseStatus::Pending : ReleaseStatus::Collecting;
+}
+
+ReleaseReport FlightExecutive::publish(const ReleasePermit& permit, Microseconds now,
+                                       Publication& output) noexcept
+{
+    // Use the original schedule, so measurement jitter cannot move a deadline.
+    const auto status = check_deadline(now);
+    if (status != ReleaseStatus::Pending)
+        return {.status = status};
+    if (permit.ticket != pending_)
+        return {.status = ReleaseStatus::WrongTicket};
+    if (!after_or_equal(now, nominal_us_ + opens_us))
+        return {.status = ReleaseStatus::TooEarly};
+    if (now - permit.issued_us > maximum_permit_age_us ||
+        !after_or_equal(permit.issued_us, nominal_us_ + opens_us))
+        return {.status = ReleaseStatus::PermitTime};
+    if (!permit.authorized || permit.permitted_lanes > 7u ||
+        (permit.permitted_lanes & candidate_.voting_mask) != candidate_.voting_mask)
+        return {.status = inhibit(ReleaseStatus::PermissionDenied)};
+    if (pending_.epoch != last_epoch_ || pending_.frame != candidate_.frame || !valid_proposal())
+        return {.status = inhibit(ReleaseStatus::InvalidProposal)};
+
+    // Never remove a voter here. The accepted lane and entire vector
+    // were computed from the original vote, which may no longer be valid.
+    unsigned expired = 0;
+    for (unsigned i = 0; i < lane_count; ++i)
+        if ((candidate_.voting_mask & (1u << i)) &&
+            now - estimates_.release_us > remaining_age_us_[i])
+            expired |= 1u << i;
+    if (expired)
+        return {.status = inhibit(ReleaseStatus::StaleData), .expired_lanes = expired};
+
+    // 4. Stage electrical accounting and the measured command history.
+    PowerBudget power = power_;
+    ReleaseReport result{};
+    result.power = power.admit(estimates_, candidate_, permit.supply, now,
+                               nominal_us_ + period_us + closes_us);
+    if (!result.power.allowed()) {
+        result.status = inhibit(ReleaseStatus::PowerRefused);
+        return result;
+    }
+    if (!tentative_monitor_.record(candidate_.command, now)) {
+        result.status = inhibit(ReleaseStatus::MonitorRefused);
+        return result;
+    }
+
+    // 5. No fallible operation remains. Advance all histories together.
+    // This is a software transaction, not an acknowledgement from hardware.
+    const Publication accepted{pending_, now, candidate_};
+    computer_.commit(candidate_);
+    committed_monitor_ = tentative_monitor_;
+    power_ = power;
+    previous_ = candidate_.command;
+    nominal_us_ += period_us;
+    phase_ = ExecutivePhase::Collecting;
+    pending_ = {};
+    output = accepted;
+    result.status = ReleaseStatus::Published;
+    return result;
+}
+
+void FlightExecutive::stop() noexcept
+{
+    phase_ = ExecutivePhase::Idle;
+    computer_.reset();
+    committed_monitor_.reset();
+    tentative_monitor_.reset();
+    candidate_ = {};
+    estimates_ = {};
+    pending_ = {};
+    power_ = {};
+    previous_ = {};
+    nominal_us_ = last_clock_us_ = 0;
+    remaining_age_us_ = {};
+    fault_ = ReleaseStatus::Inactive;
+}
+} // namespace opentriplex

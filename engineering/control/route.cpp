@@ -85,8 +85,9 @@ bool valid_state(const OtCursor& s, const OtPlan& p)
            p.entry <= OT_FROM_CRUISE && bounded(p.loiter_radius, 50000.) &&
            ok(p.braking_distance, 0., 5000.) && s.leg < p.count && s.started <= 1u &&
            s.phase <= OT_HOLD && s.clock <= 100000u && bounded(s.heading, pi) &&
-           bounded(s.anchor_n, 50000.) && bounded(s.anchor_e, 50000.) && ok(s.height, 0., 80.) &&
-           ok(s.entry_speed, 0., 80.) && bounded(s.entry_accel, 3.) && bounded(s.entry_climb, 2.);
+           bounded(s.anchor_n, 50000.) && bounded(s.anchor_e, 50000.) &&
+           ok(s.height, s.phase >= OT_BRAKE ? 2. : 0., 80.) && ok(s.entry_speed, 0., 80.) &&
+           bounded(s.entry_accel, 3.) && bounded(s.entry_climb, 2.);
 }
 bool admitted(const OtPlan& plan, const OtPosition& p, const Projection& r)
 {
@@ -272,7 +273,7 @@ extern "C" bool ot_follow(const OtPlan *plan, OtCursor *cursor, const OtPosition
     y.leg = s.leg;
     y.phase = s.phase;
     if (!valid_state(s, *plan) || !ok(y.speed, 0., 80.) || !bounded(y.acceleration, 3.) ||
-        !ok(y.altitude, 0., 80.) || !bounded(y.climb, 2.) || !bounded(y.climb_accel, .5))
+        !ok(y.altitude, 2., 80.) || !bounded(y.climb, 2.) || !bounded(y.climb_accel, .5))
         return false;
     *cursor = s;
     *out = y;
@@ -286,9 +287,10 @@ extern "C" bool ot_capture_return(OtCursor *cursor, const OtPosition *position, 
     using namespace wing;
     if (!cursor || !position || !out || cursor->started != 1u || cursor->clock ||
         cursor->phase != OT_BRAKE || cursor->frame != position->frame || out->phase != OT_BRAKE ||
-        out->request.frame != position->frame || !bounded(course, pi) || !ok(height_m, 2., 80.) ||
-        !bounded(climb, 2.) || !ok(position->north, -5000., 10000.) ||
-        !bounded(position->east, 5000.))
+        cursor->leg >= OT_MAX_LEGS || out->leg != cursor->leg ||
+        out->request.intent != OT_INBOUND || out->request.frame != position->frame ||
+        !bounded(course, pi) || !ok(height_m, 2., 80.) || !bounded(climb, 2.) ||
+        !ok(position->north, -5000., 10000.) || !bounded(position->east, 5000.))
         return false;
     OtBrake stop{};
     if (!ot_brake(speed, acceleration, 0., &stop) ||

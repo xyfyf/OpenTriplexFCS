@@ -129,6 +129,12 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
 }
 } // namespace
 
+bool Actuators::within_limits() const noexcept
+{
+    const auto raw = pack(*this);
+    return f11_bounds(&raw);
+}
+
 StartStatus FlightController::start(const Aircraft& aircraft, const FlightPlan& route,
                                     const Actuators& previous, FrameNumber first_frame,
                                     Microseconds first_release_us) noexcept

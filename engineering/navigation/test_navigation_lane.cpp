@@ -95,6 +95,7 @@ void delayed_barometer()
     assert(report.late == (1u << EKF_BARO) && report.duplicates == (1u << EKF_PITOT));
     assert(report.unaligned == (1u << EKF_MAG));
     assert(report.gnss_alignment_us == 1020 && report.reason[EKF_GNSS] == EKF_OK);
+    assert(report.age_us[EKF_GNSS] == 1020); // snapping forward must never buy freshness
     assert(report.corrected_steps == 0);
 }
 
@@ -161,6 +162,113 @@ void measurement_ownership()
     assert(report.reason[EKF_BARO] == EKF_OUTLIER && report.age_us[EKF_BARO] == step);
     assert(report.duplicates == (1u << EKF_GNSS) && lane.estimate().accepted[EKF_GNSS] == 1);
 }
+
+void publication_age()
+{
+    // Last pressure was measured 100 ms before the IMU tick. A single
+    // microsecond of release latency places it outside the validity bound.
+    constexpr Microseconds epoch = UINT32_MAX - 3 * step;
+    NavigationLane lane;
+    assert(lane.align(alignment(epoch)));
+    LaneSample output{};
+    for (unsigned i = 1; i <= 11; ++i) {
+        const auto stamp = epoch + i * 10000u;
+        auto input = readings(stamp, i * 10);
+        if (i != 1)
+            input.sensors.barometer.reset();
+        const auto report = lane.update(i, stamp + (i == 11), input, output);
+        if (i < 11) {
+            assert(report.health == NavigationHealth::Ready);
+        } else {
+            assert(report.health == NavigationHealth::WaitingForAids);
+            assert(report.missing_aids == (1u << EKF_BARO));
+            assert(report.age_us[EKF_BARO] == UINT32_MAX);
+            assert(output.frame == 10);
+        }
+    }
+    const auto now = epoch + 120000u;
+    const auto report = lane.update(12, now + 500, readings(now, 120), output);
+    assert(report.health == NavigationHealth::Ready && report.age_us[EKF_BARO] == 500);
+}
+
+void rejected_pressure()
+{
+    NavigationLane lane;
+    auto initial = alignment();
+    initial.initial.velocity_mps.north = 60.;
+    assert(lane.align(initial));
+    LaneSample output{};
+    auto sample = readings(step, 5);
+    sample.sensors.gnss->vel_mm_s[0] = 60000;
+    sample.sensors.pitot->differential.pa = 2205.f;
+    auto report = lane.update(1, step, sample, output);
+    assert(report.health == NavigationHealth::Ready);
+    assert(std::abs(output.air.axial_speed_mps - 60.) < 1e-6);
+    sample = readings(2 * step, 10);
+    sample.sensors.gnss->vel_mm_s[0] = 60000;
+    sample.sensors.pitot->differential.pa = 4000.f;
+    report = lane.update(2, 2 * step, sample, output);
+    assert(report.health == NavigationHealth::Ready);
+#if OT_NAV_DIM == 24
+    assert(report.reason[EKF_PITOT] == EKF_OUTLIER);
+    assert(output.air.time_us == step);
+    assert(std::abs(output.air.axial_speed_mps - 60.) < 1e-6);
+#else
+    assert(report.reason[EKF_PITOT] == EKF_UNSUPPORTED);
+    assert(output.air.time_us == 2 * step);
+#endif
+}
+
+void corrected_pressure()
+{
+    // Without GNSS, wind fusion is inhibited. When the delayed velocity
+    // arrives it reveals that the previously retained pitot sample is bad.
+    NavigationLane lane;
+    auto initial = alignment();
+    initial.initial.velocity_mps.north = 60.;
+    assert(lane.align(initial));
+    LaneSample output{};
+    auto first = readings(step, 5);
+    first.sensors.gnss.reset();
+    first.sensors.pitot->differential.pa = 5000.f;
+    auto report = lane.update(1, step, first, output);
+    assert(report.health == NavigationHealth::WaitingForAids);
+    auto second = readings(2 * step, 5);
+    second.sensors.gnss->local_us = step - 1200;
+    second.sensors.gnss->vel_mm_s[0] = 60000;
+    second.sensors.pitot.reset();
+    report = lane.update(2, 2 * step + 300, second, output);
+    assert(report.corrected_steps == 1);
+#if OT_NAV_DIM == 24
+    assert(lane.estimate().reason[EKF_PITOT] == EKF_OUTLIER);
+    assert(report.health == NavigationHealth::AirDataUnavailable && !output.qualified);
+#else
+    assert(report.health == NavigationHealth::Ready && output.air.time_us == step);
+#endif
+    assert(report.age_us[EKF_GNSS] == step + 1500);
+}
+
+void invalid_readback()
+{
+    NavigationLane lane;
+    assert(lane.align(alignment()));
+    LaneSample output{.frame = 123};
+    for (unsigned i = 1; i <= 3; ++i) {
+        auto sample = readings(i * step, 5 * i);
+        auto& measured = sample.feedback.measured;
+        if (i == 1)
+            measured.thrust_newtons.back() = NAN;
+        if (i == 2)
+            measured.tilt_radians.back() = 1.6;
+        if (i == 3)
+            measured.surface_radians.back() = -.61;
+        auto report = lane.update(i, i * step, sample, output);
+        assert(report.advanced && report.health == NavigationHealth::FeedbackUnavailable);
+        assert(!output.qualified && output.frame == 123);
+    }
+    assert(lane.update(4, 4 * step, readings(4 * step, 20), output).health ==
+           NavigationHealth::Ready);
+}
 } // namespace
 
 int main()
@@ -169,4 +277,8 @@ int main()
     delayed_barometer();
     readiness();
     measurement_ownership();
+    publication_age();
+    rejected_pressure();
+    corrected_pressure();
+    invalid_readback();
 }

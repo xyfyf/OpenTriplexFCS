@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One lane, one sensor clock, one estimator. No scheduler or aircraft model.
 #include "NavigationLane.hpp"
+#include "LocalProjection.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -14,6 +15,13 @@ constexpr unsigned bit(unsigned group) noexcept
     return 1u << group;
 }
 constexpr Microseconds unknown_age = std::numeric_limits<Microseconds>::max();
+
+// Saturate across clock wraps. A long-dead sensor cannot become fresh
+// because its 32-bit timestamp happens to match a new IMU epoch.
+Microseconds older(Microseconds age, Microseconds elapsed) noexcept
+{
+    return age > unknown_age - elapsed ? unknown_age : age + elapsed;
+}
 
 bool between(double value, double minimum, double maximum) noexcept
 {
@@ -81,9 +89,6 @@ class ObservationWindow
             const auto& data = *readings.gnss;
             if (auto sample = locate(EKF_GNSS, data.local_us)) {
                 sample->core.gps = data;
-                // UART arrival can land between IMU epochs. Preserve the
-                // receiver time-of-week and report the local alignment error.
-                sample->core.gps.local_us = sample->core.imu.us;
                 sample->core.valid |= OBS_GPS;
             }
         }
@@ -188,7 +193,8 @@ bool NavigationLane::align(const Alignment& alignment) noexcept
     const auto& initial = alignment.initial;
     const auto& q = initial.attitude;
     const double norm = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
-    if (!between(norm, .99999, 1.00001) || !bounded(initial.position_m, 5000.) ||
+    if (!between(norm, .99999, 1.00001) ||
+        !bounded(initial.position_m, LocalProjection::position_limit_m) ||
         !bounded(initial.velocity_mps, 100.) || !bounded(alignment.wind_mps, 30.))
         return false;
 
@@ -209,21 +215,58 @@ bool NavigationLane::align(const Alignment& alignment) noexcept
     seed.wind[0] = alignment.wind_mps.north;
     seed.wind[1] = alignment.wind_mps.east;
 #endif
-    base_ = current_ = seed;
-    used_ = expired_ = 0;
+    base_ = {.filter = seed};
+    base_.age_us.fill(unknown_age);
+    current_ = base_;
+    used_ = 0;
     history_ = {};
-    last_pitot_.reset();
     return true;
 }
 
-bool NavigationLane::append(const Measurements& data, NavigationReport& report) noexcept
+bool NavigationLane::Checkpoint::advance(const EkfInput& sample) noexcept
+{
+    const auto elapsed = sample.core.imu.us - filter.now;
+    // The filter requires exact epoch equality. Keep the original UART
+    // timestamp in history so alignment never makes a fix look younger.
+    EkfInput aligned = sample;
+    if (sample.core.valid & OBS_GPS)
+        aligned.core.gps.local_us = sample.core.imu.us;
+    if (!ot_ekf_step(&filter, &aligned))
+        return false;
+
+    for (unsigned group = 0; group < EKF_GROUPS; ++group) {
+        if (filter.fresh & bit(group))
+            age_us[group] = 0;
+        else
+            age_us[group] = older(age_us[group], elapsed);
+    }
+    if (filter.fresh & bit(EKF_GNSS)) {
+        const auto early = filter.now - sample.core.gps.local_us;
+        if (early <= gnss_alignment_limit_us)
+            age_us[EKF_GNSS] = early;
+    }
+
+    // The 22-state filter and inhibited wind updates can still use
+    // direct pressure. An innovation outlier cannot renew airspeed.
+    if (sample.have_pitot) {
+        const auto reason = filter.reason[EKF_PITOT];
+        if (reason == EKF_OK || reason == EKF_INHIBITED || reason == EKF_UNSUPPORTED)
+            pitot = PitotReading{sample.pitot, sample.rho};
+    }
+    if (pitot && filter.now - pitot->differential.us > FlightController::max_air_age_us)
+        pitot.reset();
+    return true;
+}
+
+bool NavigationLane::append(const Measurements& data, Microseconds release,
+                            NavigationReport& report) noexcept
 {
     // Stage all edits so a rejected correction cannot change the live state.
     History staged = history_;
-    EkfState base = base_;
+    Checkpoint base = base_;
     unsigned size = used_;
     if (size == window_size) {
-        if (!ot_ekf_step(&base, &staged[0]))
+        if (!base.advance(staged[0]))
             return false;
         for (unsigned i = 1; i < size; ++i)
             staged[i - 1u] = staged[i];
@@ -236,39 +279,25 @@ bool NavigationLane::append(const Measurements& data, NavigationReport& report) 
     observations.insert(data);
 
     const bool delayed = observations.needs_correction();
-    EkfState solution = delayed ? base : current_;
+    Checkpoint solution = delayed ? base : current_;
     for (unsigned i = delayed ? 0u : size - 1u; i < size; ++i) {
-        if (!ot_ekf_step(&solution, &staged[i]))
+        if (!solution.advance(staged[i]))
             return false;
-        observations.record(i, solution);
+        observations.record(i, solution.filter);
     }
     if (delayed)
         report.corrected_steps = size - 1u;
 
-    // Differential pressure is a direct observation even when the
-    // estimator inhibits wind fusion at low speed or uses 22 states.
-    if ((report.inserted & bit(EKF_PITOT)) &&
-        (!last_pitot_ ||
-         solution.now - data.pitot->differential.us < solution.now - last_pitot_->differential.us))
-        last_pitot_ = data.pitot;
-    if (last_pitot_ &&
-        solution.now - last_pitot_->differential.us > FlightController::max_air_age_us)
-        last_pitot_.reset();
-
     constexpr Microseconds limits[EKF_GROUPS] = {barometer_limit_us, magnetic_limit_us,
                                                  gnss_limit_us, 250000u, 250000u};
+    const auto delay = release - solution.filter.now;
     for (unsigned group = 0; group < EKF_GROUPS; ++group) {
-        const unsigned mask = bit(group);
-        const auto age = solution.now - solution.seen[group];
-        const bool accepted = solution.accepted[group] != 0u;
-        if (!accepted || age > limits[group])
-            expired_ |= mask;
-        else if (solution.seen[group] != current_.seen[group] ||
-                 solution.accepted[group] != current_.accepted[group])
-            expired_ &= ~mask;
-        report.age_us[group] = (expired_ & mask) ? unknown_age : age;
+        const auto age = older(solution.age_us[group], delay);
+        if (age <= limits[group])
+            report.age_us[group] = age;
+        else if (group == EKF_MAG || group == EKF_BARO || group == EKF_GNSS)
+            report.missing_aids |= bit(group);
     }
-    report.missing_aids = expired_ & (bit(EKF_MAG) | bit(EKF_BARO) | bit(EKF_GNSS));
     base_ = base;
     current_ = solution;
     history_ = staged;
@@ -280,26 +309,27 @@ bool NavigationLane::append(const Measurements& data, NavigationReport& report) 
 bool NavigationLane::air_data(const AirframeFeedback& feedback, Microseconds release,
                               AirData& output) const noexcept
 {
-    if (!last_pitot_ || release - last_pitot_->differential.us > FlightController::max_air_age_us)
+    const auto& pitot = current_.pitot;
+    if (!pitot || release - pitot->differential.us > FlightController::max_air_age_us)
         return false;
     NorthEastDown wind{};
     if (feedback.external_wind_mps) {
         wind = *feedback.external_wind_mps;
     } else {
 #if OT_NAV_DIM == 24
-        wind = {current_.wind[0], current_.wind[1], feedback.wind_down_mps};
+        wind = {current_.filter.wind[0], current_.filter.wind[1], feedback.wind_down_mps};
 #else
         return false;
 #endif
     }
     if (!bounded(wind, 30.))
         return false;
-    const double pressure = std::max(0., double(last_pitot_->differential.pa));
-    const double density = last_pitot_->density_kg_m3;
+    const double pressure = std::max(0., double(pitot->differential.pa));
+    const double density = pitot->density_kg_m3;
     const double speed = std::sqrt(2. * pressure / density);
     if (!between(speed, 0., 100.))
         return false;
-    output = {last_pitot_->differential.us, speed, density, feedback.wing_support_fraction, wind};
+    output = {pitot->differential.us, speed, density, feedback.wing_support_fraction, wind};
     return true;
 }
 
@@ -309,14 +339,14 @@ NavigationReport NavigationLane::update(FrameNumber frame, Microseconds release,
     NavigationReport result{};
     result.reason.fill(EKF_STALE);
     result.age_us.fill(unknown_age);
-    if (!current_.started)
+    if (!current_.filter.started)
         return result;
     if (!input.sensors.imu) {
         result.health = NavigationHealth::MissingImu;
         return result;
     }
     const auto& imu = *input.sensors.imu;
-    const auto elapsed = imu.us - current_.now;
+    const auto elapsed = imu.us - current_.filter.now;
     if (elapsed < 1000u || elapsed > 10000u ||
         release - imu.us > FlightController::max_navigation_age_us) {
         result.health = NavigationHealth::InvalidEpoch;
@@ -326,7 +356,7 @@ NavigationReport NavigationLane::update(FrameNumber frame, Microseconds release,
         result.health = NavigationHealth::InvalidImu;
         return result;
     }
-    if (!append(input.sensors, result)) {
+    if (!append(input.sensors, release, result)) {
         result.health = NavigationHealth::FilterFailure;
         return result;
     }
@@ -336,7 +366,7 @@ NavigationReport NavigationLane::update(FrameNumber frame, Microseconds release,
     }
     const auto& feedback = input.feedback;
     if (!feedback.qualified || release - feedback.time_us > FlightController::max_readback_age_us ||
-        !between(feedback.wing_support_fraction, -1., 2.)) {
+        !between(feedback.wing_support_fraction, -1., 2.) || !feedback.measured.within_limits()) {
         result.health = NavigationHealth::FeedbackUnavailable;
         return result;
     }
@@ -347,7 +377,7 @@ NavigationReport NavigationLane::update(FrameNumber frame, Microseconds release,
     }
     output = {.qualified = true,
               .frame = frame,
-              .navigation = to_navigation(current_, imu),
+              .navigation = to_navigation(current_.filter, imu),
               .air = air,
               .readback_time_us = feedback.time_us,
               .measured = feedback.measured};

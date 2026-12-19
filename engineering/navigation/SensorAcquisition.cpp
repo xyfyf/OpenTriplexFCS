@@ -1,9 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SensorAcquisition.hpp"
+#include <array>
 #include <limits>
 
 namespace opentriplex
 {
+namespace
+{
+constexpr std::uint32_t half_range = 0x80000000u;
+
+SResult check_magnetometer(const SensorBus& bus, std::uint8_t address) noexcept
+{
+    // LIS3MDL CTRL_REG1..5 in one auto-incrementing read. The fixed
+    // sensitivity in lis_read assumes the 4 G range selected by lis_init.
+    constexpr std::uint8_t first_register = 0x80u | 0x20u;
+    constexpr std::array<std::uint8_t, 5> expected{0x7c, 0, 0, 0x0c, 0x40};
+    std::array<std::uint8_t, expected.size()> registers{};
+    if (!bus.i2c(bus.ctx, address, &first_register, 1, registers.data(), registers.size()))
+        return S_IO;
+    return registers == expected ? S_OK : S_CONFIG;
+}
+} // namespace
 
 SResult SensorAcquisition::initialize(const SensorBus& bus,
                                       const SensorConfiguration& config) noexcept
@@ -35,29 +52,36 @@ SResult SensorAcquisition::receive_gnss(std::uint8_t byte, std::uint32_t receive
 {
     if (!ready())
         return S_CONFIG;
+    const bool pending = gnss_status_ == S_OK;
+    if (pending && received_us - receiver_.last.local_us >= half_range)
+        return S_STALE;
     const auto result = ubx_push(&receiver_, byte, received_us);
     if (result == S_WAIT)
         return result;
+    // A parser error or duplicate does not supersede a valid fix. A
+    // checked loss-of-fix notification does withdraw it immediately.
+    if (pending && result != S_OK && result != S_NOFIX)
+        return result;
     gnss_status_ = result;
-    // A newer complete message replaces the pending one. Report loss.
-    if (new_fix_ && missed_gnss_ != std::numeric_limits<unsigned>::max())
+    if (pending && missed_gnss_ != std::numeric_limits<unsigned>::max())
         ++missed_gnss_;
-    new_fix_ = result == S_OK;
     return result;
 }
 
 bool SensorAcquisition::poll(std::uint32_t now, double density, Measurements& output,
                              AcquisitionStatus& status) noexcept
 {
-    if (!ready() || (started_ && (now == last_us_ || now - last_us_ >= 0x80000000u)))
+    if (!ready() || (started_ && (now == last_us_ || now - last_us_ >= half_range)))
         return false;
     Measurements fresh{};
     AcquisitionStatus check{};
     check.imu = S_OK;
+    check.magnetic = S_OK;
     // Verify persistent configuration at startup and once per 100 ms.
     if (check_due_ || now - last_check_us_ >= 100000u) {
         check.imu = icm_config_check(&bus_);
-        check_due_ = check.imu != S_OK;
+        check.magnetic = check_magnetometer(bus_, config_.magnetometer_address);
+        check_due_ = check.imu != S_OK || check.magnetic != S_OK;
         if (!check_due_)
             last_check_us_ = now;
     }
@@ -70,7 +94,8 @@ bool SensorAcquisition::poll(std::uint32_t now, double density, Measurements& ou
         fresh.imu = calibrated;
 
     Magnetic field{};
-    check.magnetic = lis_read(&bus_, config_.magnetometer_address, now, &field);
+    if (check.magnetic == S_OK)
+        check.magnetic = lis_read(&bus_, config_.magnetometer_address, now, &field);
     if (check.magnetic == S_OK)
         fresh.magnetic = field;
 
@@ -82,7 +107,7 @@ bool SensorAcquisition::poll(std::uint32_t now, double density, Measurements& ou
         if (check.barometer == S_OK)
             fresh.barometer = reading;
     }
-    if (!barometer_.busy)
+    if (!barometer_.busy && check.barometer != S_CONFIG)
         check.conversion_start = bmp_trigger(&barometer_, &bus_, now);
 
     Pressure differential{};
@@ -96,14 +121,18 @@ bool SensorAcquisition::poll(std::uint32_t now, double density, Measurements& ou
 
     check.gnss = gnss_status_;
     check.missed_gnss = missed_gnss_;
-    if (new_fix_) {
-        if (ubx_valid(&receiver_, now))
+    if (gnss_status_ == S_OK) {
+        // A queued UART completion can fall just after this poll's
+        // acquisition timestamp. Defer it to the next eligible poll.
+        if (now - receiver_.last.local_us > half_range)
+            check.gnss = S_WAIT;
+        else if (ubx_valid(&receiver_, now))
             fresh.gnss = receiver_.last;
         else
             check.gnss = S_STALE;
     }
-    new_fix_ = false;
-    gnss_status_ = S_WAIT;
+    if (check.gnss != S_WAIT)
+        gnss_status_ = S_WAIT;
     missed_gnss_ = 0;
     last_us_ = now;
     started_ = true;
@@ -111,7 +140,7 @@ bool SensorAcquisition::poll(std::uint32_t now, double density, Measurements& ou
     status = check;
     // An unexpected reset or invalid configuration requires an explicit
     // device restart. A transport failure is retried at the next poll.
-    if (check.imu == S_CONFIG)
+    if (check.imu == S_CONFIG || check.barometer == S_CONFIG || check.magnetic == S_CONFIG)
         initialized_ = false;
     return true;
 }

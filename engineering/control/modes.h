@@ -9,6 +9,7 @@ enum OtLateralMode { OT_LNAV, OT_TRACK_SELECT, OT_HEADING_SELECT };
 enum OtVerticalMode { OT_VNAV, OT_ALTITUDE_SELECT, OT_VERTICAL_SPEED };
 enum OtSpeedMode { OT_PLAN_SPEED, OT_GROUND_SPEED, OT_TRUE_AIRSPEED };
 enum OtSelectedAxis { OT_LATERAL = 1u, OT_VERTICAL_AXIS = 2u, OT_SPEED_AXIS = 4u };
+enum OtSelectionLock { OT_SELECTION_UNLOCKED, OT_CORRIDOR_LOCK, OT_GATE_LOCK };
 enum OtModeFlag {
     OT_SELECTION_EXPIRED = 1u,
     OT_SELECTION_INVALID = 2u,
@@ -42,7 +43,10 @@ typedef struct {
 
 typedef struct {
     uint32_t frame;
-    unsigned axes, path_lock;
+    unsigned axes;
+    /* OtSelectionLock. Release lateral selection for a corridor lock,
+     * or all selections after a gate has forced a route rejoin. */
+    unsigned path_lock;
     double course_rad, height_m, climb_mps, speed_mps, acceleration_mps2;
 } OtModeState;
 

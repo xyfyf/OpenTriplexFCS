@@ -77,7 +77,7 @@ A new build defaults to `24-PID`. Confirm with `triplex_tilt --profile`. Specify
 | Target / 目标 | Behavior / 行为 |
 |---|---|
 | `opentriplex_flight` | [Standalone library](../docs/Flight-Control.md) · [独立飞控库](../docs/Flight-Control.zh-CN.md) · `-DOPENTRIPLEX_FLIGHT_ONLY=ON` builds the flight software libraries and fixed-input tests. 仅构建飞控软件库及固定输入单测。 |
-| `opentriplex_computer` | [Sensor to command](../engineering/control/client/computer.cpp) · [从传感器到输出](../engineering/navigation/FlightComputer.cpp) · `OpenTriplex::Computer` with NAV 22/24 and PID. |
+| `opentriplex_computer` | [Sensor to command](../engineering/control/client/computer.cpp) · [从传感器到输出](../engineering/navigation/FlightComputer.cpp) · `OpenTriplex::Computer` with NAV 22/24 and PID. [Supervised example](../engineering/control/client/executive.cpp) · [发布时限和授权检查](../engineering/navigation/FlightExecutive.cpp) |
 | `opentriplex` | Full host target with drivers, navigation, plant and mission loop. With PID it links the standalone library. 完整主机目标包含驱动、导航、机体和任务循环，PID 配置会链接独立飞控库。 |
 | `triplex_nav`, `triplex_control` | Navigation and disturbance measurements (CSV) / 导航与扰动响应测量 |
 | `triplex_sil` | Host executable from [cli.cpp](cli.cpp). The example commands request absolute north, east and down positions in meters, then heading in radians. [Trace fields](TRACE.md). 示例依次给出北、东、向下绝对位置（米）和航向角（弧度）。 |

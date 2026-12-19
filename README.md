@@ -18,12 +18,13 @@ Each lane estimates motion and computes a complete command. If one lane diverges
 
 ## Start with one control frame
 
-The project uses C++20. Choose the example that matches your input. Both return six thrust demands, six tilt angles and four surface deflections.
+The project uses C++20. Choose the example that matches your input. Each returns six thrust demands, six tilt angles and four surface deflections.
 
 | Available input | Working example | Where the decisions happen |
 |---|---|---|
 | Three navigation estimates, air data and measured actuator states | [One frame](engineering/control/client/main.cpp) | [FlightController](engineering/control/FlightController.cpp) |
 | Calibrated inertial, pressure, magnetic and GNSS measurements plus independent feedback | [Sensor to command](engineering/control/client/computer.cpp) | [FlightComputer](engineering/navigation/FlightComputer.cpp) |
+| Calibrated measurements, actuator readback, an external permit and four available power limits | [Supervised publication](engineering/control/client/executive.cpp) | [FlightExecutive](engineering/navigation/FlightExecutive.cpp) |
 
 Follow the [control flow and operating limits](docs/Flight-Control.md) from the three estimates through [wing handover](engineering/control/conversion.cpp), [fixed-wing modes](engineering/control/FixedWingModes.cpp) and [voting](runtime/src/pilot11.cpp). The [build guide](runtime/CMAKE.md) covers Windows and Linux. The commands below build just the two libraries and test fixed inputs.
 

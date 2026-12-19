@@ -37,6 +37,8 @@ struct SensorConfiguration {
 };
 
 struct AcquisitionStatus {
+    // GNSS describes the delivered fix, or the last receiver error if
+    // none is pending. receive_gnss reports parser errors immediately.
     SResult imu{S_WAIT}, barometer{S_WAIT}, magnetic{S_WAIT}, gnss{S_WAIT}, pitot{S_WAIT};
     SResult conversion_start{S_WAIT};
     unsigned missed_gnss{};
@@ -63,7 +65,7 @@ class SensorAcquisition final
     SResult gnss_status_{S_WAIT};
     unsigned missed_gnss_{};
     std::uint32_t last_us_{}, last_check_us_{};
-    bool initialized_{}, started_{}, new_fix_{}, check_due_{true};
+    bool initialized_{}, started_{}, check_due_{true};
 };
 
 } // namespace opentriplex

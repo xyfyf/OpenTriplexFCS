@@ -88,6 +88,31 @@ unsigned f11_slew_mask(const F11Sense *m, const F11Flight *flight, const F11Actu
             mask |= 1u << (6u + i);
     return mask;
 }
+// A valid actuator vector alone cannot make a damaged guidance or energy
+// report usable by subsequent monitors. Check every published scalar.
+static bool credible_guidance(const OtWingCommand& wing)
+{
+    const auto& track = wing.track;
+    const double pi = 2. * F11_HALF_PI;
+    const unsigned track_flags = OT_BANK_LIMIT | OT_WIND_LIMIT | OT_OUTSIDE_PATH;
+    if ((track.flags & ~track_flags) || (track.flags & ~wing.flags) || (wing.flags & ~65535u))
+        return false;
+    return valid(track.course, -pi, pi) && valid(track.bearing, -pi, pi) &&
+           valid(track.yaw, -pi, pi) && valid(track.curvature, -.02, .02) &&
+           valid(track.error, -200000., 200000.) && valid(track.along, -170., 170.) &&
+           valid(track.across, -170., 170.) && valid(track.intercept, -.60, .60) &&
+           valid(track.crab, -.34, .34) && valid(track.bank, -.48, .48) &&
+           valid(track.yaw_rate, -.09, .09) && valid(track.lateral, -5., 5.) &&
+           valid(track.speed_air, 0., 123.) && valid(track.lookahead, 35., 180.) &&
+           valid(wing.lateral_limit, 0., 5.) && valid(wing.rate_ff, -.11, .11) &&
+           valid(wing.reserve, 0., 10.) && valid(wing.min_tas, 0., 150.) &&
+           valid(wing.tas, 0., 180.) && valid(wing.tas_sp, 0., 77.) &&
+           valid(wing.climb_demand, -3.5, 3.5) && valid(wing.pitch_upper, -.10, .21) &&
+           valid(wing.thrust_accel, -2.1, 2.5) && valid(wing.vertical_accel, -2., 2.) &&
+           isfinite(wing.energy) && isfinite(wing.balance) && isfinite(wing.power_sp) &&
+           isfinite(wing.power_measured);
+}
+
 static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
                                const F11Action& action)
 {
@@ -104,6 +129,8 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
             !valid(sample.nav.v[i], -100., 100.) || !valid(sample.wind[i], -30., 30.))
             return false;
     const auto& wing = action.wing;
+    if (!credible_guidance(wing))
+        return false;
     const unsigned intent = flight.request.intent;
     if (wing.mode == OT_FALLBACK)
         return true;
@@ -116,9 +143,7 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
         return false;
     if ((intent == OT_CRUISE || intent == OT_OUTBOUND) && wing.mode == OT_ROTOR)
         return false;
-    return valid(wing.tas, 0., 180.) && valid(wing.tas_sp, 0., 77.) &&
-           valid(wing.thrust_accel, -2.1, 2.5) && valid(wing.vertical_accel, -2., 2.) &&
-           valid(wing.track.course, -2. * F11_HALF_PI, 2. * F11_HALF_PI);
+    return true;
 }
 bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Action *y)
 {

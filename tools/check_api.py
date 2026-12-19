@@ -30,7 +30,7 @@ IMPLEMENTATION = ("engineering/flight", "engineering/sensors", *ALGORITHMS, "run
 PROGRAMS = {"hardware/sil/main12.cpp", "hardware/partition/host12.cpp",
             "simulation/distributed/worker.cpp", "simulation/continuation/main12.cpp",
             "engineering/control/client/main.cpp", "engineering/control/client/computer.cpp",
-            "engineering/control/benchmark.cpp",
+            "engineering/control/client/executive.cpp", "engineering/control/benchmark.cpp",
             "engineering/navigation/benchmark.cpp"}
 MARKER = re.compile(r'^#\s*(?:line\s+)?\d+\s+"((?:\\.|[^"\\])*)"')
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|[A-Za-z_]\w*|[{}(),;*]')

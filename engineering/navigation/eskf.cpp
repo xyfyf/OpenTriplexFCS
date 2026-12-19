@@ -2,11 +2,13 @@
 // Fixed-storage, right-multiplicative error-state filter for the local SIL model.
 // Attitude maps body FRD into NED. No heap, shared mutable state or sensor I/O.
 #include "eskf.h"
+#include "LocalProjection.hpp"
 
 namespace
 {
 constexpr unsigned N = OT_NAV_DIM;
 constexpr double gravity = 9.80665;
+using opentriplex::LocalProjection;
 static_assert(EKF_EARTH == BG_ERR + 3 && EKF_TERRAIN + 1 == 22);
 static_assert(sizeof(double) == 8 && __DBL_MANT_DIG__ == 53);
 
@@ -107,8 +109,10 @@ bool healthy(const EkfState& s)
         !inside(s.terrain, -5200., 5200.) || !inside(norm3(s.earth), 25., 14400.))
         return false;
     for (unsigned i = 0; i < 3; ++i) {
-        if (!inside(s.p[i], -5000., 5000.) || !inside(s.v[i], -120., 120.) ||
-            !inside(s.ba[i], -2., 2.) || !inside(s.bg[i], -.2, .2) || !inside(s.body[i], -60., 60.))
+        if (!inside(s.p[i], -LocalProjection::position_limit_m,
+                    LocalProjection::position_limit_m) ||
+            !inside(s.v[i], -120., 120.) || !inside(s.ba[i], -2., 2.) ||
+            !inside(s.bg[i], -.2, .2) || !inside(s.body[i], -60., 60.))
             return false;
     }
 #if OT_NAV_DIM == 24
@@ -359,14 +363,10 @@ unsigned gnss(EkfState& s, const NavPvt& g)
         if (!forward || forward > week / 2)
             return EKF_STALE;
     }
-    const int64_t n = int64_t(g.lat_e7) - s.ref.lat0, e = int64_t(g.lon_e7) - s.ref.lon0;
-    const int64_t down = int64_t(s.ref.alt0_mm) - g.msl_mm;
-    if (n > 500000 || n < -500000 || e > 500000 || e < -500000 || down > 5000000 ||
-        down < -5000000 || g.lat_e7 > 900000000 || g.lat_e7 < -900000000 || g.lon_e7 > 1800000000 ||
-        g.lon_e7 < -1800000000)
+    opentriplex::LocalPoint position{};
+    if (!LocalProjection::project(s.ref, {g.lat_e7, g.lon_e7, g.msl_mm}, position))
         return EKF_INVALID;
-    const double p[3] = {double(n) * .011131949, double(e) * .011131949 * s.ref.cos_lat,
-                         double(down) * .001};
+    const double p[3] = {position.north_m, position.east_m, position.down_m};
     Measurement<6> z;
     for (unsigned i = 0; i < 3; ++i) {
         const double sigma = (i == 2 ? g.vacc_mm : g.hacc_mm) * .001;
@@ -495,9 +495,7 @@ extern "C" bool ot_ekf_init(EkfState *s, const NavOrigin *o, uint32_t start)
         return false;
     const NavOrigin ref = o ? *o : NavOrigin{};
     *s = EkfState{};
-    if (!o || !inside(ref.cos_lat, .1, 1.) || !inside(ref.p0, 30000., 110000.) ||
-        ref.lat0 < -900000000 || ref.lat0 > 900000000 || ref.lon0 < -1800000000 ||
-        ref.lon0 > 1800000000)
+    if (!o || !LocalProjection::valid(ref) || !inside(ref.p0, 30000., 110000.))
         return false;
     for (unsigned i = 0; i < 3; ++i)
         s->earth[i] = ref.field[i];

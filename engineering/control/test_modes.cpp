@@ -3,6 +3,7 @@
 #include "FlightController.hpp"
 #include <cassert>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
 
 namespace
@@ -77,6 +78,28 @@ void admission()
     assert(!f.report.selected);
 }
 
+void gate_reentry()
+{
+    Fixture f;
+    f.state = {.axes = OT_SPEED_AXIS, .speed_mps = 75., .acceleration_mps2 = -1.2};
+    f.input.ground.vn = 75.;
+    f.input.selection = {.speed_mode = OT_GROUND_SPEED, .speed_mps = 40.};
+    f.input.distance_to_gate = 1312.5; // 75 * (15 / 1.2 + 5)
+    f.update();
+    assert((f.report.flags & OT_GATE_APPROACH) && f.report.rejoining == OT_SPEED_AXIS);
+    // The instantaneous recovery distance falls faster than the distance
+    // travelled during deceleration. A held request must stay inhibited.
+    f.input.distance_to_gate -= 75. * dt;
+    f.update();
+    assert((f.report.flags & OT_GATE_APPROACH) && !f.report.selected);
+    f.input.selection = {};
+    f.update();
+    f.input.distance_to_gate = 4000.;
+    f.input.selection = {.speed_mode = OT_GROUND_SPEED, .speed_mps = 40.};
+    f.update();
+    assert(f.report.selected == OT_SPEED_AXIS);
+}
+
 void wind_triangle()
 {
     Fixture heading;
@@ -124,6 +147,36 @@ void wind_triangle()
     tas.input.ground.wind_n = 25.;
     tas.update();
     assert(!tas.report.selected && (tas.report.flags & OT_WIND_UNREACHABLE));
+
+    // The requested eastbound leg has a tailwind. Until the course slews
+    // away from north, the aircraft is still flying into a headwind.
+    for (const unsigned lateral : {OT_TRACK_SELECT, OT_HEADING_SELECT}) {
+        Fixture turning;
+        turning.input.ground.wind_n = -10.;
+        turning.input.ground.wind_e = 5.;
+        turning.input.selection = {.lateral = lateral,
+                                   .speed_mode = OT_TRUE_AIRSPEED,
+                                   .angle_rad = pi / 2.,
+                                   .speed_mps = 60.};
+        turning.update();
+        assert(turning.report.selected == (OT_LATERAL | OT_SPEED_AXIS));
+        assert(turning.report.flags & OT_COURSE_LIMITED);
+        assert(std::abs(turning.target.acceleration + .6 * dt) < 1.e-12);
+    }
+
+    Fixture blocked;
+    blocked.input.ground.wind_n = -19.;
+    blocked.input.selection = {.lateral = OT_TRACK_SELECT,
+                               .vertical = OT_ALTITUDE_SELECT,
+                               .speed_mode = OT_TRUE_AIRSPEED,
+                               .angle_rad = pi / 2.,
+                               .height_m = 21.,
+                               .speed_mps = 58.};
+    // Eastbound is feasible, but TAS 58 would require 39 m/s now.
+    blocked.update();
+    assert(blocked.report.flags == OT_WIND_UNREACHABLE && !blocked.report.selected);
+    assert(blocked.target.altitude == 20. && blocked.target.speed == 60.);
+    assert(blocked.target.request.path.kind == OT_LINE);
 }
 
 void capture_and_resume()
@@ -159,6 +212,86 @@ void capture_and_resume()
     f.input.selection = {.vertical = OT_VERTICAL_SPEED, .height_m = 25., .vertical_mps = -.5};
     f.update();
     assert(f.report.flags == OT_SELECTION_INVALID && !f.report.selected);
+}
+
+void bounded_handoff()
+{
+    Fixture f;
+    f.input.selection = {.lateral = OT_TRACK_SELECT};
+    f.state = {.axes = OT_VERTICAL_AXIS | OT_SPEED_AXIS,
+               .height_m = 20.,
+               .climb_mps = .004,
+               .speed_mps = 60.,
+               .acceleration_mps2 = .005};
+    f.update();
+    // Comparing the plan against an already slewed reference would allow
+    // two increments in one frame. Use the previous output as the datum.
+    assert(std::abs(f.target.climb - .004) <= .5 * dt + 1.e-12);
+    assert(std::abs(f.target.acceleration - .005) <= .6 * dt + 1.e-12);
+    assert(f.report.rejoining == (OT_VERTICAL_AXIS | OT_SPEED_AXIS));
+    for (unsigned tick = 0; tick < 8; ++tick) {
+        const auto previous = f.target;
+        f.update();
+        assert(std::abs(f.target.climb - previous.climb) <= .5 * dt + 1.e-12);
+        assert(std::abs(f.target.acceleration - previous.acceleration) <= .6 * dt + 1.e-12);
+        // A brake command with another selected axis reads every stored axis.
+        assert(f.state.height_m == f.target.altitude && f.state.climb_mps == f.target.climb);
+        assert(f.state.speed_mps == f.target.speed &&
+               f.state.acceleration_mps2 == f.target.acceleration);
+    }
+    assert(!f.report.rejoining && f.report.selected == OT_LATERAL);
+
+    Fixture lateral;
+    lateral.state = {.axes = OT_LATERAL, .course_rad = .00004};
+    lateral.input.selection = {.speed_mode = OT_GROUND_SPEED, .speed_mps = 60.};
+    lateral.update();
+    assert(!lateral.report.rejoining && lateral.report.selected == OT_SPEED_AXIS);
+    assert(lateral.state.course_rad == lateral.report.course_rad);
+}
+
+void vertical_braking_room()
+{
+    for (const double direction : {-1., 1.}) {
+        Fixture f;
+        const double limit = direction > 0. ? 80. : 2.;
+        f.input.selection = {.vertical = OT_ALTITUDE_SELECT, .height_m = limit};
+        f.state = {
+            .axes = OT_VERTICAL_AXIS, .height_m = limit - .999 * direction, .climb_mps = direction};
+        f.target = f.plan;
+        f.target.request.frame = 1;
+        assert(!ot_select_modes(&f.state, &f.input, &f.target, &f.report));
+        assert(f.state.frame == 0 && f.target.altitude == f.plan.altitude);
+        f.state.height_m = limit - direction;
+        f.update();
+        assert(std::abs(f.target.climb - direction * .9975) < 1.e-12);
+        const double room = direction * (limit - f.target.altitude);
+        assert(std::abs(room - f.target.climb * f.target.climb) < 1.e-10);
+    }
+}
+
+void moving_handoff()
+{
+    for (const double direction : {-1., 1.}) {
+        Fixture f;
+        f.state = {.axes = OT_VERTICAL_AXIS, .height_m = 20., .climb_mps = direction * .995};
+        f.plan.climb = direction;
+        f.plan.altitude += f.plan.climb * dt;
+        f.update();
+        // Rejoin a moving reference by matching its rate. Treating the
+        // current height as a stationary target would brake away from it.
+        assert(std::abs(f.target.climb - direction * .9975) < 1.e-12);
+        assert(f.report.rejoining == OT_VERTICAL_AXIS);
+        for (unsigned tick = 0; tick < 12; ++tick) {
+            const auto previous = f.target;
+            f.plan.altitude += f.plan.climb * dt;
+            f.update();
+            assert(std::abs(f.target.climb - previous.climb) <= .5 * dt + 1.e-12);
+            const double expected = previous.altitude + .5 * dt * (previous.climb + f.target.climb);
+            assert(std::abs(f.target.altitude - expected) <= .5 * dt * dt + 1.e-12);
+        }
+        assert(!f.report.rejoining && f.target.altitude == f.plan.altitude);
+        assert(f.target.climb == f.plan.climb);
+    }
 }
 
 void wrapping()
@@ -247,8 +380,12 @@ void through_controller()
 int main()
 {
     admission();
+    gate_reentry();
     wind_triangle();
     capture_and_resume();
+    bounded_handoff();
+    vertical_braking_room();
+    moving_handoff();
     wrapping();
     through_controller();
 }

@@ -51,6 +51,7 @@ struct NavigationReport {
     unsigned corrected_steps{};
     unsigned missing_aids{};
     std::array<unsigned, EKF_GROUPS> reason{};
+    // Conservative age at release_us. Unavailable observations report UINT32_MAX.
     std::array<Microseconds, EKF_GROUPS> age_us{};
     Microseconds gnss_alignment_us{};
     bool advanced{};
@@ -73,19 +74,28 @@ class NavigationLane final
     [[nodiscard]] NavigationReport update(FrameNumber frame, Microseconds release_us,
                                           const LaneObservations& input,
                                           LaneSample& output) noexcept;
-    [[nodiscard]] const EkfState& estimate() const noexcept { return current_; }
+    [[nodiscard]] const EkfState& estimate() const noexcept { return current_.filter; }
 
   private:
+    // The direct airspeed and observation ages must follow the same
+    // chronology as the filter, including delayed corrections.
+    struct Checkpoint {
+        EkfState filter{};
+        std::optional<PitotReading> pitot{};
+        std::array<Microseconds, EKF_GROUPS> age_us{};
+
+        [[nodiscard]] bool advance(const EkfInput& sample) noexcept;
+    };
+
     using History = std::array<EkfInput, window_size>;
-    [[nodiscard]] bool append(const Measurements& data, NavigationReport& report) noexcept;
+    [[nodiscard]] bool append(const Measurements& data, Microseconds release,
+                              NavigationReport& report) noexcept;
     [[nodiscard]] bool air_data(const AirframeFeedback& feedback, Microseconds release,
                                 AirData& output) const noexcept;
 
-    EkfState base_{}, current_{};
+    Checkpoint base_{}, current_{};
     History history_{};
     unsigned used_{};
-    std::optional<PitotReading> last_pitot_{};
-    unsigned expired_{};
 };
 
 } // namespace opentriplex

@@ -18,12 +18,14 @@ cmake --build "$b/client"
 ctest --test-dir "$b/client" --output-on-failure
 "$b/client/flight_client"
 "$b/client/computer_client"
+"$b/client/executive_client"
 ```
 
 ```cmake
 find_package(OpenTriplex CONFIG REQUIRED)
 target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
+target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 ```
 
 The target exports the `OT_RATE_PID=1` layout and links the math library. Keep all translation units on the same ABI. Do not serialize struct padding or mix historical and current headers. For Windows builds add the [Zig flags](../runtime/CMAKE.md) to both configure commands.
@@ -51,7 +53,14 @@ flowchart TD
     R --> A[Bounded thrust and surface allocation]
     A --> D[Independent effort reconstruction]
     D --> V[Vote on complete proposals]
-    V --> O[One accepted publication]
+    V --> D1[Accepted candidate]
+    D1 -->|direct API| O[Command output]
+    D1 -->|supervised API| K[Timing, permit and power checks]
+    K -->|published| O
+    K -->|inhibited| X[No new output]
+    O --> Y[Published command history]
+    Y --> Z[Actuator feedback check]
+    Z -->|eligible lanes| G
     O -->|previous publication| A
     A -->|signed residual| R
 ```
@@ -78,6 +87,25 @@ After an IMU gap over 10 ms, an isolated lane needs independent realignment. Aft
 
 The [register-to-command check](../engineering/navigation/test_acquisition.cpp) uses fixed register bytes. [Navigation checks](../engineering/navigation/test_navigation_lane.cpp) compare the state and covariance of delayed and chronological measurements. [Computer checks](../engineering/navigation/test_computer.cpp) cover rejection, retry and an isolated IMU. None of these measure bus timing or establish a worst-case execution time.
 
+## How a frame reaches the output
+
+The [supervised example](../engineering/control/client/executive.cpp) runs one frame from [fixed input values](../engineering/control/client/ExampleInputs.hpp). It needs no vehicle model. Read [FlightExecutive.cpp](../engineering/navigation/FlightExecutive.cpp) from `prepare` to `publish`. `FlightComputer::update` and `FlightController::update` are direct research interfaces. They bypass the supervisor.
+
+| Call | Effect |
+|---|---|
+| `align` → optional `prime` → `start` | Supply a common local datum, a nonzero boot epoch, the first frame and schedule, a previous command, the route and four explicit power ratings. The caller owns the clock, epoch and authorization source. |
+| `prepare` | Check [16 feedback axes](../engineering/navigation/ActuatorMonitor.cpp). Advance navigation and control in a separate bank. Return a ticket and diagnostics. Commands remain private. |
+| `publish` | Recheck time, ticket, permission, voting lanes, observation ages, movement and [zone power](../engineering/control/PowerBudget.cpp). Only `published()` allows the caller to read a new vector. Navigation, control, tracking history and power credit advance together. |
+| `check_deadline` / `stop` | Call the deadline check even if input or permission never arrives. An inhibited instance retains the first fault. External restart requires `stop`, fresh alignment and a newer epoch. |
+
+For a nominal sample at 5,000 µs the permitted publication interval is **[8,200, 8,500) µs**. Sampling jitter does not move it. A grant must be issued inside this interval, cover all voters and be no more than 200 µs old. A wrong ticket, early call or invalid grant time can be retried inside the window. Reversed time, deadline overrun, stale voting input, denied permission, failed tracking, lost consensus or insufficient power inhibit this instance. The caller's output buffer may still contain old data. Never forward it on a failed call. Serialize all calls and keep the object outside the cyclic task stack. Compare 32-bit microsecond times less than half a counter range apart.
+
+[Tracking](../engineering/navigation/test_actuator_monitor.cpp) compares the complete feedback vectors across lanes. It uses the minimum and maximum published demands in each axis's lag window. Bits 0–5 mean thrust, 6–11 mean tilt and 12–15 mean surfaces. The default confirmation rule needs four consecutive same-direction violations supported by distinct measurement pairs. A repeated sample supplies no new evidence. The tolerance and lag values are hypotheses. Three agreeing instruments can still share a bias.
+
+[Power accounting](../engineering/control/test_power_budget.cpp) bounds the load using the previous vector, voting readbacks, the proposal and a supplied upper bound on axial speed. Above the continuous rating, excess kW times elapsed seconds consumes kJ. Below it, only the configured fraction of unused power restores credit. The check covers the next frame's deadline. The [synthetic model](../runtime/src/supply11.cpp) cannot infer battery state, motor temperature or a safe response to a failed supply. The [software transaction](../engineering/navigation/test_executive.cpp) cannot acknowledge device delivery, authenticate a permit, run a watchdog in the background or guarantee a safe aircraft state after an inhibit.
+
+The [local projection](../engineering/navigation/LocalProjection.cpp) uses a fixed latitude scale, wrapped longitude and mean sea level heights. GNSS and the route use the same local axes. The computer rejects mismatched alignment origins, legs or orbit extrema outside ±5 km and a new braking line ending outside that chart. See the [dateline and orbit cases](../engineering/navigation/test_projection.cpp). These are local geometric limits. Tracking errors and obstacles require separate checks.
+
 ## Fixed-wing selections
 
 On an established straight cruise leg, the operator can select a track or heading, an altitude or vertical speed with altitude capture, and a ground or true airspeed. Leave any unselected axis at its default. The [director](../engineering/control/FixedWingModes.cpp) runs independently in each lane after segment agreement. The route keeps its measured progress. A lateral selection has a cross-track guard and releases before a turn or planned braking.
@@ -96,6 +124,8 @@ frame.selection = {
 ```
 
 Renew an intentional selection within 40 frames (200 ms). Assign `frame.selection = {}` to resume the plan. Check `selected_axes`, `rejoining_axes` and [selection_flags](../engineering/control/modes.h). A valid flight frame can contain a refused selection. Height and speed references have bounded derivatives. A return request has priority and captures the active selected references. These are local guidance experiments, with no certified avoidance or guaranteed recovery corridor. See [fixed inputs and expected values](../engineering/control/test_modes.cpp).
+
+During a turn, true airspeed selection uses the course reachable on this tick, including crosswind and vertical airflow. If that triangle is infeasible, all selected axes resume the plan from their previous published references. After a gate forces a rejoin, clear every selection before engaging again. A corridor lock requires releasing the lateral selection.
 
 ## Flight phases and authority
 

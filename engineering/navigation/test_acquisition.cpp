@@ -7,8 +7,26 @@ using namespace fixtures;
 
 namespace
 {
+// The normal fixture exposes only the measuring bit. During NVM reload
+// the BMP280 also asserts im_update, invalidating cached trim data.
+struct ResettableDevices : Devices {
+    decltype(SensorBus::i2c) transfer{};
+    bool reloading{};
+
+    static bool i2c(void *ctx, uint8_t address, const uint8_t *tx, size_t writes, uint8_t *rx,
+                    size_t reads)
+    {
+        auto& d = *static_cast<ResettableDevices *>(static_cast<Devices *>(ctx));
+        if (!d.transfer(ctx, address, tx, writes, rx, reads))
+            return false;
+        if (d.reloading && address == 0x76 && writes == 1 && tx[0] == 0xf3 && reads == 1)
+            rx[0] |= 1u;
+        return true;
+    }
+};
+
 struct RegisterFixture {
-    Devices devices{};
+    ResettableDevices devices{};
     SensorBus bus{};
     SensorConfiguration config{};
     SensorAcquisition acquisition{};
@@ -18,6 +36,8 @@ struct RegisterFixture {
     RegisterFixture()
     {
         devices_init(&devices, &bus);
+        devices.transfer = bus.i2c;
+        bus.i2c = ResettableDevices::i2c;
         cal_identity(&config.calibration);
         // Datasheet example pressure conversion. Differential pressure = 0.
         devices.dp[0] = 0x20;
@@ -43,7 +63,7 @@ struct RegisterFixture {
         devices.mag[0x2d] = 0x0a;
     }
 
-    SResult gnss(unsigned tow, Microseconds timestamp, bool corrupt = false)
+    SResult gnss(unsigned tow, Microseconds timestamp, bool corrupt = false, bool fixed = true)
     {
         std::array<uint8_t, 100> packet{0xb5, 0x62, 1, 7, 92, 0};
         auto store = [&](unsigned offset, uint32_t value) {
@@ -51,7 +71,7 @@ struct RegisterFixture {
                 packet[offset + 6 + i] = static_cast<uint8_t>(value >> (8u * i));
         };
         store(0, tow);
-        packet[26] = 3;
+        packet[26] = fixed ? 3 : 0;
         packet[27] = 1;
         packet[29] = 10;
         store(36, 12000);
@@ -159,10 +179,83 @@ void from_registers_to_commands()
         }
     }
 }
+
+void barometer_reset()
+{
+    RegisterFixture f;
+    assert(f.acquisition.initialize(f.bus, f.config) == S_OK);
+    f.latch();
+    assert(f.acquisition.poll(step, 1.225, f.data, f.status));
+    assert(f.status.conversion_start == S_OK);
+    f.devices.reloading = true;
+    f.latch();
+    assert(f.acquisition.poll(4 * step, 1.225, f.data, f.status));
+    assert(f.status.barometer == S_CONFIG && !f.data.barometer);
+    assert(f.status.conversion_start == S_WAIT && !f.acquisition.ready());
+    assert(!f.acquisition.poll(5 * step, 1.225, f.data, f.status));
+    f.devices.reloading = false;
+    assert(f.acquisition.initialize(f.bus, f.config) == S_OK);
+}
+
+void magnetic_configuration()
+{
+    RegisterFixture f;
+    assert(f.acquisition.initialize(f.bus, f.config) == S_OK);
+    f.latch();
+    assert(f.acquisition.poll(step, 1.225, f.data, f.status));
+    assert(f.data.magnetic);
+    f.devices.fail_i2c = true;
+    assert(f.acquisition.poll(step + 100000u, 1.225, f.data, f.status));
+    assert(f.status.magnetic == S_IO && !f.data.magnetic && f.acquisition.ready());
+    f.devices.fail_i2c = false;
+    f.devices.mag[0x21] = 0x20; // 8 G instead of the configured 4 G
+    f.latch();
+    assert(f.acquisition.poll(2 * step + 100000u, 1.225, f.data, f.status));
+    assert(f.status.magnetic == S_CONFIG && !f.data.magnetic && !f.acquisition.ready());
+}
+
+void pending_gnss()
+{
+    RegisterFixture f;
+    auto& driver = f.acquisition;
+    assert(driver.initialize(f.bus, f.config) == S_OK);
+    // UART byte events may be dispatched before the poll that takes
+    // the immediately preceding IMU sample, including across rollover.
+    assert(f.gnss(5, 100) == S_OK);
+    assert(driver.poll(UINT32_MAX - 100, 1.225, f.data, f.status));
+    assert(!f.data.gnss && f.status.gnss == S_WAIT);
+    assert(driver.poll(step, 1.225, f.data, f.status));
+    assert(f.data.gnss && f.data.gnss->local_us == 100);
+    assert(f.status.gnss == S_OK && f.status.missed_gnss == 0);
+
+    // A checksum error, duplicate or regressing arrival timestamp
+    // cannot erase the newest pending good fix.
+    assert(f.gnss(10, 6000) == S_OK);
+    assert(f.gnss(15, 5900) == S_STALE);
+    assert(f.gnss(10, 7000) == S_STALE);
+    assert(f.gnss(15, 8000, true) == S_CHECKSUM);
+    assert(driver.poll(2 * step, 1.225, f.data, f.status));
+    assert(f.data.gnss && f.data.gnss->tow_ms == 10);
+    assert(f.status.gnss == S_OK && f.status.missed_gnss == 0);
+    assert(driver.poll(3 * step, 1.225, f.data, f.status));
+    assert(!f.data.gnss && f.status.gnss == S_WAIT);
+
+    // An explicit, check-summed loss of fix does withdraw a pending fix.
+    assert(f.gnss(20, 16000) == S_OK);
+    assert(f.gnss(25, 17000, false, false) == S_NOFIX);
+    assert(driver.poll(4 * step, 1.225, f.data, f.status));
+    assert(!f.data.gnss && f.status.gnss == S_NOFIX && f.status.missed_gnss == 1);
+    assert(f.gnss(30, 21000) == S_OK);
+    assert(driver.poll(521001, 1.225, f.data, f.status));
+    assert(!f.data.gnss && f.status.gnss == S_STALE);
+}
 } // namespace
 
 int main()
 {
     acquisition_contract();
+    barometer_reset();
+    magnetic_configuration();
+    pending_gnss();
     from_registers_to_commands();
 }

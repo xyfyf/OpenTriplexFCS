@@ -3,6 +3,7 @@
  * analytic speed profiles. All positions and frame stamps are test inputs. */
 #include "route.h"
 #include <assert.h>
+#include <initializer_list>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -330,6 +331,57 @@ static void return_in_climb(int sign)
     CLOSE(y.climb_accel, 0.);
 }
 
+static void selected_return()
+{
+    const auto route = straight(3000.);
+    OtPlan plan{};
+    assert(ot_plan(&route, &plan) == OT_PLAN_OK);
+    OtPosition x{.vn = 40., .altitude = 20.};
+    OtCursor cursor{};
+    sample(&plan, &cursor, &x);
+    ++x.frame;
+    x.brake = 1;
+    auto target = sample(&plan, &cursor, &x);
+    assert(target.phase == OT_BRAKE);
+
+    // The selector must not splice a different leg into this brake frame.
+    auto mismatched = target;
+    ++mismatched.leg;
+    assert(!ot_capture_return(&cursor, &x, .1, 50., -.4, 79., 1., &mismatched));
+    assert(cursor.entry_speed == 40. && mismatched.leg == 1u);
+
+    for (const double direction : {-1., 1.}) {
+        const double height = direction > 0. ? 79. : 3.;
+        auto state = cursor;
+        auto output = target;
+        // At 1 m/s, 0.5 m/s^2 requires exactly one metre to stop.
+        assert(!ot_capture_return(&state, &x, .1, 50., -.4, height + .001 * direction, direction,
+                                  &output));
+        assert(state.entry_speed == 40. && output.altitude == 20.);
+        assert(ot_capture_return(&state, &x, .1, 50., -.4, height, direction, &output));
+        CLOSE(output.altitude, height);
+        CLOSE(output.climb, direction);
+        CLOSE(output.climb_accel, -.5 * direction);
+        CLOSE(output.speed, 50.);
+        CLOSE(output.acceleration, -.4);
+        auto position = x;
+        position.brake = 0;
+        position.frame += 200u;
+        output = sample(&plan, &state, &position);
+        CLOSE(output.climb, .5 * direction);
+        position.frame += 200u;
+        output = sample(&plan, &state, &position);
+        CLOSE(output.altitude, height + direction);
+        CLOSE(output.climb, 0.);
+        CLOSE(output.climb_accel, 0.);
+    }
+
+    // Zero height is an unused cursor default before braking only.
+    cursor.height = 0.;
+    ++x.frame;
+    reject_fix(&plan, &cursor, &x);
+}
+
 static void depart(void)
 {
     OtRoute r = straight(3000.);
@@ -482,6 +534,7 @@ int main(void)
         return_in_climb(sign);
     }
     edge_of_area();
+    selected_return();
     depart();
     braking();
     endpoint_regressions();

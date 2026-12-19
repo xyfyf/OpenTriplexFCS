@@ -26,9 +26,13 @@ struct Attitude {
 };
 
 struct Actuators {
-    std::array<double, 6> thrust_newtons{};
-    std::array<double, 6> tilt_radians{};
-    std::array<double, 4> surface_radians{};
+    std::array<double, F11_STATIONS> thrust_newtons{};
+    std::array<double, F11_STATIONS> tilt_radians{};
+    std::array<double, F11_SURFACES> surface_radians{};
+
+    // Shared numeric and travel limits for commands and measured feedback.
+    // Agreement, freshness and allowed movement require separate checks.
+    [[nodiscard]] bool within_limits() const noexcept;
 };
 
 struct Aircraft {
@@ -187,7 +191,6 @@ class FlightController final
 
     FlightController() = default;
     FlightController(const FlightController&) = delete;
-    FlightController& operator=(const FlightController&) = delete;
 
     [[nodiscard]] StartStatus start(const Aircraft& aircraft, const FlightPlan& route,
                                     const Actuators& previous, FrameNumber first_frame,
@@ -203,6 +206,11 @@ class FlightController final
     void reset() noexcept;
 
   private:
+    // Only the computer may stage a copy of all control histories. Public
+    // callers cannot fork a running flight controller or bypass activation.
+    friend class FlightComputer;
+    FlightController& operator=(const FlightController&) = default;
+
     struct History {
         bool valid{};
         Microseconds navigation_us{}, air_us{}, readback_us{};

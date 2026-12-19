@@ -13,12 +13,14 @@ target_link_libraries(opentriplex_computer PUBLIC opentriplex_flight)
 install(TARGETS opentriplex_computer EXPORT FlightTargets ARCHIVE DESTINATION lib COMPONENT Flight)
 install(FILES
     engineering/navigation/FlightComputer.hpp engineering/navigation/NavigationLane.hpp
+    engineering/navigation/ActuatorMonitor.hpp engineering/navigation/FlightExecutive.hpp
     engineering/navigation/SensorAcquisition.hpp engineering/navigation/eskf.h
+    engineering/navigation/LocalProjection.hpp
     engineering/sensors/include/nav15.h engineering/sensors/include/sensors.h
     engineering/sensors/include/fcc.h
     DESTINATION include/opentriplex COMPONENT Flight)
 if(BUILD_TESTING)
-    foreach(name IN ITEMS acquisition navigation_lane computer)
+    foreach(name IN ITEMS acquisition navigation_lane computer actuator_monitor executive projection)
         add_executable(test_${name} engineering/navigation/test_${name}.cpp)
         target_link_libraries(test_${name} PRIVATE opentriplex_computer)
         add_test(NAME test_${name} COMMAND test_${name})

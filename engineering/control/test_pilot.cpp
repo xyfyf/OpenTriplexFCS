@@ -329,6 +329,15 @@ static void publication_guards(void)
     assert(f11_fly(&state, m, &t, &flight, &a) && a.wing.mode == OT_RELOAD);
     assert(f11_publication_ok(m, &flight, &a));
     F11Action broken = a;
+    broken.wing.track.yaw = NAN;
+    assert(!f11_publication_ok(m, &flight, &broken));
+    broken = a;
+    broken.wing.power_measured = INFINITY;
+    assert(!f11_publication_ok(m, &flight, &broken));
+    broken = a;
+    broken.wing.track.flags |= OT_NO_AUTHORITY;
+    assert(!f11_publication_ok(m, &flight, &broken));
+    broken = a;
     broken.pitch_ref = NAN;
     assert(!f11_publication_ok(m, &flight, &broken));
     broken = a;

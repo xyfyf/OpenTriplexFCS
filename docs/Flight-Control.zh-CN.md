@@ -18,12 +18,14 @@ cmake --build "$b/client"
 ctest --test-dir "$b/client" --output-on-failure
 "$b/client/flight_client"
 "$b/client/computer_client"
+"$b/client/executive_client"
 ```
 
 ```cmake
 find_package(OpenTriplex CONFIG REQUIRED)
 target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
+target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 ```
 
 该目标导出 `OT_RATE_PID=1` 布局并链接数学库。所有编译单元必须使用同一 ABI。禁止直接序列化结构体填充字节或混用历史头文件。Windows 上两次配置均可加上 [Zig 构建选项](../runtime/CMAKE.md)。
@@ -51,7 +53,14 @@ flowchart TD
     R --> A[Bounded thrust and surface allocation]
     A --> D[Independent effort reconstruction]
     D --> V[Vote on complete proposals]
-    V --> O[One accepted publication]
+    V --> D1[Accepted candidate]
+    D1 -->|direct API| O[Command output]
+    D1 -->|supervised API| K[Timing, permit and power checks]
+    K -->|published| O
+    K -->|inhibited| X[No new output]
+    O --> Y[Published command history]
+    Y --> Z[Actuator feedback check]
+    Z -->|eligible lanes| G
     O -->|previous publication| A
     A -->|signed residual| R
 ```
@@ -62,7 +71,7 @@ flowchart TD
 4. 各通道调用 [`f11_fly`](../runtime/src/tilt_law11.cpp)。只有物理量相容的[整套候选指令](../runtime/src/vote11.cpp)才能参与表决。被隔离通道需连续 20 帧同时匹配健康两路，含模式和控制权重。巡航掉帧后需要重新取得交接证据才能重入。重新取得资格不会清除真实保护锁存。
 5. 返回 `F11_PILOT_OK` 时，`action.command` 和新状态同时有效。其他返回值保持两个对象不变，也不授权重发旧命令。外部监控负责时限、总线交付、共因检测、功率限制和失效退出。航线库拒绝报告机体设备故障的通道。独立的软件在环任务另有失效研究。
 
-## 两种输入怎么选
+## 选择输入入口
 
 [FlightController](../engineering/control/FlightController.hpp) 接收三路已判定质量的估计值。先看 [main.cpp](../engineering/control/client/main.cpp)，再看 [update](../engineering/control/FlightController.cpp)。[FlightComputer](../engineering/navigation/FlightComputer.hpp) 还管理三套估计器及观测历史，从 [computer.cpp](../engineering/control/client/computer.cpp) 跟到[整帧提交](../engineering/navigation/FlightComputer.cpp)。示例用三份相同读数演示调用，不能据此判断传感器彼此独立。
 
@@ -77,6 +86,25 @@ flowchart TD
 IMU 中断超过 10 ms 后，被隔离通道需独立重新对准。航线中断超过 200 帧时，控制器可依据两条健康通道一致的航段、阶段和计时重建候选进度。重入通道的测量须与两路均相容。保护锁存、返转或意见分歧会阻止重建。禁止复制其他通道的滤波器或控制积分器，恢复后仍须经过表决观察期。估计器各轴位置范围是 ±5 km，比仅使用航线控制器的北向范围小。
 
 [寄存器到指令测试](../engineering/navigation/test_acquisition.cpp)使用固定寄存器字节。[导航测试](../engineering/navigation/test_navigation_lane.cpp)对比延迟与按时观测的状态和协方差。[整机软件入口测试](../engineering/navigation/test_computer.cpp)覆盖拒绝、重试和单路 IMU 中断。这些检查没有测量物理总线时序和最坏执行时间。
+
+## 一帧指令什么时候能发出去
+
+先看[带发布监督的完整示例](../engineering/control/client/executive.cpp)，输入是[一帧固定读数](../engineering/control/client/ExampleInputs.hpp)，无需机体模型。顺着 [FlightExecutive.cpp](../engineering/navigation/FlightExecutive.cpp) 的 `prepare` 和 `publish` 两个函数读。直接调用 `FlightComputer::update` 或 `FlightController::update` 会绕过这层监督。
+
+| 调用 | 这一步做什么 |
+|---|---|
+| `align` → 可选 `prime` → `start` | 提供共同的局部原点、非零启动代次、首帧编号与时基、上一条指令、航线和四个供电区的额定值。时钟、代次和许可来自外部。 |
+| `prepare` | 核对 [16 个执行器量](../engineering/navigation/ActuatorMonitor.cpp)，在备用内存中推进导航和控制。只交出票据和诊断，不交出指令。 |
+| `publish` | 复核时刻、票据、授权、投票通道、数据年龄、行程和[分区功率](../engineering/control/PowerBudget.cpp)。只有 `published()` 为真才能读取新指令。导航、控制、跟踪历史和短时功率余额同步更新。 |
+| `check_deadline` / `stop` | 即使没收到输入或许可，调用方也要主动检查时限。锁定后保留首个故障。外部重新启动须调用 `stop`、重新对准并递增代次。 |
+
+以名义采样时刻 5,000 µs 为例，发布窗口是 **[8,200, 8,500) µs**。采样抖动不会移动窗口。许可须在窗口内签发，覆盖全部投票通道，且年龄不超过 200 µs。票据不匹配、调用过早或许可时间不合格，可以在窗口内重试。时钟倒退、越过截止时刻、投票数据过期、明确拒绝授权、跟踪失败、失去多数或功率不足都会锁定。失败时输出缓冲区可能仍保留旧值，禁止转发。各调用须串行，实例放在周期任务栈外。32 位微秒时间的比较间隔须小于半个计数范围。
+
+[跟踪检查](../engineering/navigation/test_actuator_monitor.cpp)先比较各通道的整套读回，再按各轴滞后时间窗内已发布的指令上下界判断偏差。位 0–5 表示推力，6–11 表示倾转，12–15 表示舵面。默认需要四次连续同向越限，每次都要有两路新读数支持。重复读数不能增加证据。容差和滞后时间都是研究假设，三路一致仍可能存在共同偏差。
+
+[供电计算](../engineering/control/test_power_budget.cpp)使用上一指令、投票通道读回、候选指令与外部给定的轴向空速上界估算功率上界。超过持续额定功率时，超出的千瓦数乘持续秒数，得到消耗的千焦数。低于持续额定功率时，只按配置比例恢复余额。预留量覆盖到下一帧的最晚发布时间。[研究模型](../runtime/src/supply11.cpp)无法推断电池电量、电机温度或供电丢失后的安全动作。[软件提交](../engineering/navigation/test_executive.cpp)不能证明设备收到指令、认证许可来源、代替后台看门狗或保证锁定后飞机安全。
+
+[局部投影](../engineering/navigation/LocalProjection.cpp)使用固定的纬度比例、跨越 ±180° 的经度差和平均海平面高度。GNSS 与航线使用相同的局部坐标。组合入口拒绝对准原点不一致、航段或盘旋极值超出 ±5 公里以及新制动线终点越界的情况。可对照[跨经线和盘旋用例](../engineering/navigation/test_projection.cpp)。这些限制仅覆盖局部几何范围，跟踪误差与障碍物需另行检查。
 
 ## 固定翼选模
 
@@ -96,6 +124,8 @@ frame.selection = {
 ```
 
 有意保持的选择需在 40 帧（200 ms）内续期。用 `frame.selection = {}` 回到航线。读取 `selected_axes`、`rejoining_axes` 和 [selection_flags](../engineering/control/modes.h)。即使整帧有效，选模请求仍可能被拒绝。高度和速度参考值的变化率受限。返转请求优先，并从当前选定的参考值开始捕获。这些逻辑仅供局部制导研究，尚无避障与安全恢复走廊保证。可对照[固定输入与预期值](../engineering/control/test_modes.cpp)。
+
+转弯时，真空速选择按本帧可达航迹、侧风和垂直气流换算地速。若该风三角形无解，所有选定轴都从上一帧实际参考值开始回归航线。接近航段门限而强制回归后，须先释放全部选模才能再次启用。横向走廊保护触发后，须先释放横向选择。
 
 ## 飞行阶段与控制权
 
