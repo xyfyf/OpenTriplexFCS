@@ -1,0 +1,56 @@
+# 倾转过渡与固定翼控制
+[English](Transition.md) · [编译飞控库](Flight-Control.zh-CN.md) · [单帧调用示例](../engineering/control/client/executive.cpp)
+
+**按你要解决的问题找代码。** 本页门限是六倾转研究构型的假设，不能据此批准飞行、保证故障退出或认定通道独立。升级后应一起重编库和调用程序，机翼、选模和指令输出结构的大小有变化。
+
+| 要解决的问题 | 先读这里 | 要看的变量 |
+|---|---|---|
+| 风和速度是否允许按计划转弯？ | [CruiseReview.cpp](../engineering/control/CruiseReview.cpp) | `restricted_legs`、`min_ground_mps`、`max_ground_mps` |
+| 为什么拒绝选速或选航向？ | [FixedWingModes.cpp](../engineering/control/FixedWingModes.cpp) | `selected_axes`、`rejoining_axes`、`selection_flags` |
+| 短舱还能不能继续前倾？ | [RotorSupport.cpp](../engineering/control/RotorSupport.cpp) | `combined_support_fraction`、`tilt_ceiling_rad` |
+| 固定翼为何还没有完全接管？ | [conversion.cpp](../engineering/control/conversion.cpp) | `mode`、`protection_flags`、`energy_weight` |
+| 爬升后还剩多少升力用来转弯？ | [WingLoad.cpp](../engineering/control/WingLoad.cpp) | `forecast_lift_ratio`、`climb_limit_mps2`、`lateral_limit_mps2` |
+| 转弯为什么会改变推进需求？ | [energy.cpp](../engineering/control/energy.cpp) | `airspeed_feedforward_mps2`、`energy_rate_request_w_kg` |
+| 这些需求最终怎样变成执行器指令？ | [tilt_law11.cpp](../runtime/src/tilt_law11.cpp) | `longitudinal` → `attitude` → `allocate` |
+
+在 [FlightOutput](../engineering/control/FlightController.hpp) 和 `FlightOutput::wing` 中读取获选通道的诊断。它们描述本帧被接受的指令及估计量，实际执行情况需要独立反馈。
+
+## 不飞航线，先检查巡航段
+
+`review_cruise` 按指定的巡航地速逐段检查编译后的航线。假设风和密度恒定，并给出轴向空速与水平空速之比的下界。可以直接调用，也可以在 `start` 前填写 `ExecutiveConfig::cruise`，此时未通过航前检查就不能启动。省略该配置时监督器返回 `NotRequested`，实时保护仍然生效。
+
+```cpp
+using namespace opentriplex;
+FlightPlan route{.count = 2, .cruise_ground_speed_mps = 60.,
+                 .final_orbit_radius_m = 3000., .entry = Entry::Cruise};
+route.waypoints[0] = {.east_m = -3000., .height_m = 12.};
+route.waypoints[1] = {.north_m = 4200., .east_m = -3000., .height_m = 12.};
+const Aircraft aircraft{.mass_kg = 2400.};
+const CruiseConditions air{.wind_mps = {.north = -7.},
+                           .density_kg_m3 = 1.225, .axial_fraction = 1.};
+const CruiseReview review = review_cruise(aircraft, route, air);
+```
+
+[固定输入示例](../engineering/control/test_cruise_review.cpp)把气动检查和估计器地图范围分开。直线段通过。盘旋到顺风侧时，满足升力余量所需的最低地速超过了转弯半径允许的最高地速。`restricted_legs == 2` 表示第 1 位为真，即第二段受限。这个圆还越过组合飞控计算机 ±5 公里的地图边界。使用外部估计值的独立控制器允许更大的北向范围。各项检查需要分别满足。
+
+对每段圆弧，程序检查端点以及顺风分量和偏流需求在弧内的极值。只有末端盘旋才检查整圆。速度区间还考虑航线的五次爬升曲线和 77 米/秒的目标空速上限。该区间只对当前几何成立。改变巡航速度会移动加减速点，需要重新编译并检查。此检查不覆盖续航余量、地形、障碍物净空和旋翼承载航段。
+
+## 顺着一帧看交接判据
+
+1. **计算垂直承载。** 把六路实测推力向量分别投影到当地竖直向上方向，再加上独立输入的机翼承载比例。[旋翼检查](../engineering/control/test_rotor_support.cpp)分别改变俯仰、滚转、单台短舱滞后和上一帧推力。
+2. **限制前倾。** 每个健康站下一帧至多可请求 `min(7000, previous + 200)` 牛顿。按各站共同倾角计算，在这个推力上界下还能承担剩余重量的最大前倾角。抬头时，即使短舱水平，推力也可能有向上的分量。实际可用推力还受供电、响应速度和力矩分配限制。当前倾角已超出上限时按允许速率往回收。
+3. **判断承载不足。** 若上述推力上界下不存在能维持平飞的共同倾角，或总承载低于重量的 90% 且实际爬升率比指令低超过 0.5 米/秒，则置位 `OT_ROTOR_SHORTFALL`。前转加速或交接期间暂停继续前倾，连续 20 帧后请求返转。已进入固定翼的状态还有其他即时和持续退出条件。`reload` 期间指令不得继续前倾。
+4. **查看空速趋势。** 假设迎角与侧滑角暂时不变，按滤波后的负空速变化率向前推算 0.75 秒。正变化率不会提前增加可用升力。当前余量仍满足 1.08、预测值会跌破时置位 `OT_LIFT_FORECAST`。丢帧会重置导数。这种外推不能预测阵风。
+5. **分配升力。** 预测最大机翼升力除以质量，再除以 1.08，得到 `A`，单位为米/秒²。在实测坡度角 `φ` 下，向上加速度上限是 `clamp(A cos φ − g, 0, 2)`。先预留 `Z = g + max(0, a_up)`，剩余横向加速度受 `sqrt(max(0, A² − Z²))` 和制导上限共同约束。下降不能额外增加转弯余量。限幅后重新计算协调转弯偏航率。可对照[解析检查](../engineering/control/test_wing_load.cpp)。
+
+## 转弯为什么会改变空速需求
+
+风恒定时，单位质量动能的变化率等于空速向量和指令加速度的点积。下式各项单位为瓦/千克。`W_down` 向下为正，`climb` 和 `a_up` 向上为正。`a_turn` 来自有符号的计划曲率，短时修正航迹不会被当成持续转弯。
+
+```text
+d(V_air² / 2) / dt = (V_ground - W_along) * a_along
+                    - W_cross * a_turn
+                    + (climb + W_down) * a_up
+```
+
+[选模逻辑](../engineering/control/test_modes.cpp)同时检查目标值和本帧可达的航迹与速度。超出空速范围时，查看 `OT_SELECTION_LOW_AIRSPEED` 或 `OT_SELECTION_HIGH_AIRSPEED`。不合格的组合会释放全部选定轴，从上一次被接受的参考值开始回归。[发布检查](../runtime/src/publication11.cpp)再次核对升力分配、倾角与运动步长。它与控制器复用了一部分假设和代码，共同的建模错误可能通过两处检查。

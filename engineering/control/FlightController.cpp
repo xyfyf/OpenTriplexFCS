@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "FlightController.hpp"
+#include <cmath>
 
 namespace opentriplex
 {
@@ -125,6 +126,26 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
         .heading_weight = transfer.heading_blend,
         .residual_thrust_n = action.residual[0],
         .residual_torque_nm = {action.residual[1], action.residual[2], action.residual[3]},
+        .wing =
+            {
+                .lift_ratio = transfer.reserve,
+                .forecast_lift_ratio = transfer.load.forecast_reserve,
+                .forecast_axial_mps = transfer.load.forecast_axial_mps,
+                .available_lift_mps2 = transfer.load.available_mps2,
+                .climb_limit_mps2 = transfer.load.climb_limit_mps2,
+                .lateral_limit_mps2 = transfer.lateral_limit,
+                .min_true_airspeed_mps = transfer.load.tas_floor_mps,
+                .airspeed_feedforward_mps2 = transfer.load.tas_rate_feed_mps2,
+                .path_error_m = transfer.track.error,
+                .lateral_mps2 = transfer.track.lateral,
+                .yaw_rate_rad_s = transfer.rate_ff,
+                .energy_error_j_kg = transfer.energy,
+                .energy_rate_request_w_kg = transfer.power_sp,
+                .measured_rotor_fraction = transfer.rotor.measured_fraction,
+                .combined_support_fraction = transfer.rotor.combined_fraction,
+                .tilt_ceiling_rad = transfer.tilt_ceiling,
+                .level_support_possible = transfer.rotor.can_support != 0,
+            },
     };
 }
 } // namespace
@@ -135,6 +156,36 @@ bool Actuators::within_limits() const noexcept
     return f11_bounds(&raw);
 }
 
+bool WingDiagnostics::within_limits() const noexcept
+{
+    return in_range(lift_ratio, 0., 10.) && in_range(forecast_lift_ratio, 0., lift_ratio) &&
+           in_range(forecast_axial_mps, 0., 100.) && in_range(available_lift_mps2, 0., 80.) &&
+           in_range(climb_limit_mps2, 0., 2.) && in_range(lateral_limit_mps2, 0., 5.) &&
+           in_range(min_true_airspeed_mps, 0., 76.) &&
+           in_range(airspeed_feedforward_mps2, -3., 3.) &&
+           in_range(path_error_m, -200000., 200000.) && in_range(lateral_mps2, -5., 5.) &&
+           in_range(yaw_rate_rad_s, -.11, .11) && std::isfinite(energy_error_j_kg) &&
+           std::isfinite(energy_rate_request_w_kg) && in_range(measured_rotor_fraction, -3., 3.) &&
+           in_range(combined_support_fraction, -4., 5.) &&
+           in_range(tilt_ceiling_rad, 0., F11_HALF_PI);
+}
+
+bool FlightPlan::geometry(OtRoute& route) const noexcept
+{
+    if (count < 2 || count > waypoints.size() || (entry != Entry::Hover && entry != Entry::Cruise))
+        return false;
+    route = {};
+    route.count = count;
+    route.entry = entry == Entry::Hover ? OT_FROM_HOVER : OT_FROM_CRUISE;
+    route.speed = cruise_ground_speed_mps;
+    route.loiter_radius = final_orbit_radius_m;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto& fix = waypoints[i];
+        route.fix[i] = {fix.north_m, fix.east_m, fix.height_m, fix.turn_radius_m};
+    }
+    return true;
+}
+
 StartStatus FlightController::start(const Aircraft& aircraft, const FlightPlan& route,
                                     const Actuators& previous, FrameNumber first_frame,
                                     Microseconds first_release_us) noexcept
@@ -143,8 +194,8 @@ StartStatus FlightController::start(const Aircraft& aircraft, const FlightPlan& 
         return StartStatus::AlreadyActive;
     if (!valid_aircraft(aircraft))
         return StartStatus::InvalidAircraft;
-    if (route.count < 2 || route.count > route.waypoints.size() ||
-        (route.entry != Entry::Hover && route.entry != Entry::Cruise))
+    OtRoute geometry{};
+    if (!route.geometry(geometry))
         return StartStatus::InvalidRoute;
 
     const F11Actuators last = pack(previous);
@@ -155,15 +206,6 @@ StartStatus FlightController::start(const Aircraft& aircraft, const FlightPlan& 
             return StartStatus::InvalidPublication;
     }
 
-    OtRoute geometry{};
-    geometry.count = route.count;
-    geometry.entry = route.entry == Entry::Hover ? OT_FROM_HOVER : OT_FROM_CRUISE;
-    geometry.speed = route.cruise_ground_speed_mps;
-    geometry.loiter_radius = route.final_orbit_radius_m;
-    for (unsigned i = 0; i < route.count; ++i) {
-        const auto& fix = route.waypoints[i];
-        geometry.fix[i] = {fix.north_m, fix.east_m, fix.height_m, fix.turn_radius_m};
-    }
     if (f11_pilot_init(&pilot_, &geometry, &last, first_frame) != OT_PLAN_OK)
         return StartStatus::InvalidRoute;
 

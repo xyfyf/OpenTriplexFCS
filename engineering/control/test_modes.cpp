@@ -316,6 +316,65 @@ void wrapping()
     assert(f.report.flags & OT_SELECTION_EXPIRED);
 }
 
+void airspeed_restrictions()
+{
+    Fixture low;
+    low.input.min_tas_mps = 54.;
+    low.input.ground.wind_n = 4.;
+    low.input.selection = {.vertical = OT_ALTITUDE_SELECT,
+                           .speed_mode = OT_GROUND_SPEED,
+                           .height_m = 28.,
+                           .speed_mps = 55.};
+    low.update();
+    assert(low.report.flags == OT_SELECTION_LOW_AIRSPEED && low.report.selected == 0);
+    assert(low.target.altitude == 20. && low.target.climb == 0. && low.target.speed == 60.);
+    low.input.selection.speed_mps = 58.;
+    low.update();
+    assert(low.report.selected == (OT_SPEED_AXIS | OT_VERTICAL_AXIS));
+
+    Fixture high;
+    high.input.ground.wind_n = -10.;
+    high.input.selection = {.speed_mode = OT_GROUND_SPEED, .speed_mps = 68.};
+    high.update();
+    assert(high.report.flags == OT_SELECTION_HIGH_AIRSPEED && high.target.speed == 60.);
+    high.input.selection.speed_mps = 67.;
+    high.update();
+    assert(high.report.selected == OT_SPEED_AXIS);
+
+    // Destination is feasible. The current track would require 78 m/s
+    // while the speed target still has to decelerate from 60 m/s.
+    Fixture turning;
+    turning.input.ground.wind_n = -18.;
+    turning.input.selection = {.lateral = OT_TRACK_SELECT, .angle_rad = pi / 2.};
+    turning.update();
+    assert(turning.report.flags == OT_SELECTION_HIGH_AIRSPEED && !turning.report.selected);
+    assert(turning.target.request.path.kind == OT_LINE);
+}
+
+void lock_through_arc()
+{
+    Fixture f;
+    f.input.selection = {.speed_mode = OT_GROUND_SPEED, .speed_mps = 65.};
+    f.update();
+    assert(f.report.selected == OT_SPEED_AXIS);
+    f.input.distance_to_gate = 100.;
+    f.update();
+    assert(f.state.path_lock == OT_GATE_LOCK);
+    f.plan.request.path = {.kind = OT_ORBIT, .east = 3000., .radius = 3000.};
+    f.update();
+    assert(f.state.path_lock == OT_GATE_LOCK);
+    f.input.distance_to_gate = 4000.;
+    f.plan.request.path = {.kind = OT_LINE};
+    f.update();
+    assert(!f.report.selected && (f.report.flags & OT_GATE_APPROACH));
+    f.input.selection = {};
+    f.update();
+    assert(f.state.path_lock == OT_SELECTION_UNLOCKED);
+    f.input.selection = {.speed_mode = OT_GROUND_SPEED, .speed_mps = 65.};
+    f.update();
+    assert(f.report.selected == OT_SPEED_AXIS);
+}
+
 void through_controller()
 {
     using namespace opentriplex;
@@ -364,6 +423,14 @@ void through_controller()
     assert(result.selected_axes == 7 && result.mode == OT_WING);
     assert(result.target_course_rad > 0. && result.target_height_m > 20. &&
            result.target_ground_speed_mps > 60.);
+    assert(result.wing.lift_ratio > 1.18 && result.wing.min_true_airspeed_mps > 50.);
+    samples.selection.speed_mps = 45.;
+    tick();
+    assert(result.selected_axes == 0 && result.rejoining_axes == 7);
+    assert(result.selection_flags & OT_SELECTION_LOW_AIRSPEED);
+    samples.selection.speed_mps = 61.;
+    tick();
+    assert(result.selected_axes == 7);
     const FlightOutput accepted = result;
     samples.request_return = true;
     tick();
@@ -387,5 +454,7 @@ int main()
     vertical_braking_room();
     moving_handoff();
     wrapping();
+    airspeed_restrictions();
+    lock_through_arc();
     through_controller();
 }

@@ -35,6 +35,18 @@ bool geometry(const OtPath& p, const OtTrackSample& s, OtTrack& r)
     return true;
 }
 } // namespace
+
+// d(air heading)/dt = Vg * (Vg - wind_along) / Va^2 * d(course)/dt.
+// Recompute this after limiting bank. Scaling an already saturated
+// yaw rate would underestimate the yaw needed for the smaller bank.
+double coordinated_yaw_rate(const OtTrackSample& s, double lateral)
+{
+    const double an = s.vn - s.wind_n, ae = s.ve - s.wind_e;
+    const double speed = hypot(s.vn, s.ve);
+    const double projection = (s.vn * an + s.ve * ae) / fmax(1., speed);
+    const double ratio = fmax(0., projection) / fmax(225., an * an + ae * ae);
+    return clamp(lateral * ratio, -.09, .09);
+}
 } // namespace wing
 
 extern "C" bool ot_track(const OtPath *path, const OtTrackSample *sample, OtTrack *out)
@@ -77,16 +89,11 @@ extern "C" bool ot_track(const OtPath *path, const OtTrackSample *sample, OtTrac
     const double va = s.ground_speed - wa;
     r.speed_air = hypot(va, wc);
     const double crab = atan2(-wc, fmax(1., va));
-    r.crab = clamp(crab, -.34, .34);
+    r.crab = clamp(crab, -max_crab, max_crab);
     if (va < 5. || r.crab != crab)
         r.flags |= OT_WIND_LIMIT;
     r.yaw = wrap(r.bearing + r.crab);
-    // d(air heading)/dt = Vg * (Vg - wind_along) / Va^2 * d(course)/dt.
-    // With zero wind the result reduces to g*tan(bank)/Vg.
-    const double an = s.vn - s.wind_n, ae = s.ve - s.wind_e;
-    const double projection = (s.vn * an + s.ve * ae) / fmax(1., vg);
-    const double ratio = fmax(0., projection) / fmax(225., an * an + ae * ae);
-    r.yaw_rate = clamp(r.lateral * ratio, -.09, .09);
+    r.yaw_rate = coordinated_yaw_rate(s, r.lateral);
     *out = r;
     return true;
 }

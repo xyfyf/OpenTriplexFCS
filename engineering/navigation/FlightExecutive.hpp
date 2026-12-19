@@ -3,9 +3,11 @@
 // Both time readings and explicit authorization originate outside this library.
 #pragma once
 #include "ActuatorMonitor.hpp"
+#include "CruiseReview.hpp"
 #include "FlightComputer.hpp"
 #include "PowerBudget.hpp"
 #include <cstdint>
+#include <optional>
 
 namespace opentriplex
 {
@@ -17,7 +19,8 @@ enum class Activation {
     InvalidEpoch,
     InvalidPower,
     InvalidMonitor,
-    ControllerRejected
+    ControllerRejected,
+    CruiseRestricted
 };
 enum class ReleaseStatus {
     Inactive,
@@ -57,6 +60,8 @@ struct ExecutiveConfig {
     Microseconds first_release_us{};
     TrackingLimits tracking{};
     PowerConfiguration power{};
+    // If supplied, require a consistent cruise solution before activation.
+    std::optional<CruiseConditions> cruise{};
 };
 
 struct ReleasePermit {
@@ -121,6 +126,7 @@ class FlightExecutive final
     [[nodiscard]] FrameNumber expected_frame() const noexcept { return computer_.expected_frame(); }
     [[nodiscard]] const EkfState *estimate(unsigned lane) const noexcept;
     [[nodiscard]] const ZoneValues& credit_kj() const noexcept { return power_.credit_kj(); }
+    [[nodiscard]] const CruiseReview& cruise_review() const noexcept { return cruise_; }
     // External lifecycle action only. Retain the last epoch as a restart
     // guard. Starting a new session needs new alignment and a newer epoch.
     void stop() noexcept;
@@ -132,6 +138,7 @@ class FlightExecutive final
     FlightComputer computer_{};
     ActuatorMonitor committed_monitor_{}, tentative_monitor_{};
     PowerBudget power_{};
+    CruiseReview cruise_{};
     SensorFrame estimates_{};
     FlightOutput candidate_{};
     Actuators previous_{};

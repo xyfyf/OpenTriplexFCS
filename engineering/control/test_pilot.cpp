@@ -335,6 +335,12 @@ static void publication_guards(void)
     broken.wing.power_measured = INFINITY;
     assert(!f11_publication_ok(m, &flight, &broken));
     broken = a;
+    broken.wing.load.vertical_mps2 += .05;
+    assert(!f11_publication_ok(m, &flight, &broken));
+    broken = a;
+    broken.wing.load.forecast_reserve = broken.wing.reserve + .01;
+    assert(!f11_publication_ok(m, &flight, &broken));
+    broken = a;
     broken.wing.track.flags |= OT_NO_AUTHORITY;
     assert(!f11_publication_ok(m, &flight, &broken));
     broken = a;

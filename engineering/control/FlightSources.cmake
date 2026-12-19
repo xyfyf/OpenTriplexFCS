@@ -17,10 +17,13 @@ set(flight_sources
     engineering/control/attitude.cpp
     engineering/control/FlightController.cpp
     engineering/control/PowerBudget.cpp
+    engineering/control/CruiseReview.cpp
     engineering/control/plan.cpp
     engineering/control/route.cpp
     engineering/control/FixedWingModes.cpp
     engineering/control/conversion.cpp
+    engineering/control/WingLoad.cpp
+    engineering/control/RotorSupport.cpp
     engineering/control/energy.cpp
 )
 set(computer_sources

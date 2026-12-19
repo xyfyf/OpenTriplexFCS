@@ -30,7 +30,7 @@ def links(path):
 
 
 def documents():
-    for name in ("README", "hardware/README", "docs/Algorithms", "docs/Flight-Control",
+    for name in ("README", "hardware/README", "docs/Algorithms", "docs/Flight-Control", "docs/Transition",
                  "docs/v012/Guide", "docs/v012/Results",
                  "docs/v012/Assurance", "docs/references/Simulation-Ecosystem",
                  "simulation/README", "simulation/authority/README", "simulation/authority/Yaw",

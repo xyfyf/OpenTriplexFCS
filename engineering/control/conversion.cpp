@@ -22,6 +22,14 @@ bool state_ok(const OtWing& s)
 }
 bool sample_ok(const OtWingInput& x)
 {
+    const auto& rotor = x.rotor;
+    if (rotor.active > 1u ||
+        (rotor.active &&
+         (rotor.can_support > 1u || !bounded(rotor.measured_fraction, 3.) ||
+          !bounded(rotor.combined_fraction, 5.) || !ok(rotor.thrust_bound_n, 1200., 42000.) ||
+          !ok(rotor.tilt_ceiling, 0., half_pi) ||
+          fabs(rotor.combined_fraction - (x.support + rotor.measured_fraction)) > 1.e-9)))
+        return false;
     return x.request.intent <= OT_INHIBIT && ok(x.request.heading_limit, 0., pi) &&
            x.degraded <= 1u && ok(x.altitude, -100., 5000.) && bounded(x.climb, 30.) &&
            ok(x.airspeed, 0., 100.) && bounded(x.alpha, pi) && bounded(x.beta, half_pi) &&
@@ -52,51 +60,42 @@ static void coordinate(OtWing& s, const OtWingInput& x, OtWingCommand& y)
         clamp(s.heading_blend + clamp(heading - s.heading_blend, -2. * dt, .65 * dt), 0., s.blend);
     y.lateral_blend = s.lateral_blend;
     y.heading_blend = s.heading_blend;
-    // L*cos(bank) supports weight. Reserve 8 percent before spending
-    // the remaining lift on centripetal acceleration.
-    const double load = y.reserve / (cos(x.bank) * 1.08);
-    y.lateral_limit = fmin(x.track.lateral_budget, g * sqrt(fmax(0., load * load - 1.)));
-    if (y.lateral_blend > 0. && fabs(y.track.lateral) > y.lateral_limit) {
-        const double scale = y.lateral_limit / fabs(y.track.lateral);
-        y.track.lateral *= scale;
-        y.track.bank = atan2(y.track.lateral, g);
-        y.track.yaw_rate *= scale;
-        y.rate_ff = clamp(y.track.yaw_rate + clamp(.18 * x.beta, -.025, .025), -.11, .11);
-        y.flags |= OT_BANK_LIMIT;
-        y.track.flags |= OT_BANK_LIMIT;
-    }
+    reserve_turn_authority(x, y);
 }
 
 void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
 {
     const unsigned intent = x.request.intent;
     const bool depart = intent == OT_OUTBOUND || intent == OT_CRUISE;
-    const double bank_cos = cos(x.bank);
-    const double q_limit = .5 * x.density * area * cl_limit * bank_cos;
-    // Use axial dynamic pressure for load capability. Correct the TAS
-    // threshold for local incidence and slip only inside a bounded range.
-    const double projection = fmax(.70, cos(x.alpha) * cos(x.beta));
-    const double axial_min = sqrt(x.mass * g / q_limit);
-    y.min_tas = axial_min / projection;
-    y.reserve = x.airspeed * x.airspeed * q_limit / (x.mass * g);
+    predict_lift(s, x, y);
+    if (x.rotor.active) {
+        y.rotor = x.rotor;
+        const bool sinking = x.climb < x.climb_sp - .5;
+        const bool losing_support = x.rotor.combined_fraction < .90 && sinking;
+        if (!x.rotor.can_support || losing_support)
+            y.flags |= OT_ROTOR_SHORTFALL;
+    }
     const bool spread = x.tilt_max - x.tilt_min > .045;
     const bool lag = x.tilt_command - x.tilt_min > .12 || spread;
     const bool incidence = x.airspeed >= 25. && (x.alpha > .220 || x.alpha < -.12);
     if (x.support < .80)
         y.flags |= OT_LOW_LIFT;
-    if (y.reserve < 1.18)
+    if (y.reserve < acquisition_margin)
         y.flags |= OT_LOW_SPEED;
     if (incidence)
         y.flags |= OT_HIGH_ALPHA;
     if (lag)
         y.flags |= OT_TILT_LAG;
-    const bool unloaded = x.support >= .80 && x.support <= 1.22 && y.reserve >= 1.18 &&
-                          x.tilt_min >= 1.46 && !lag && fabs(x.beta) < .18 && !incidence &&
-                          fabs(x.climb) < 3. && x.track.ground_speed >= 30. &&
-                          !(y.flags & (OT_WIND_LIMIT | OT_OUTSIDE_PATH | OT_FRAME_GAP));
+    const bool unloaded =
+        x.support >= .80 && x.support <= 1.22 && y.reserve >= acquisition_margin &&
+        x.tilt_min >= 1.46 && !lag && fabs(x.beta) < .18 && !incidence && fabs(x.climb) < 3. &&
+        x.track.ground_speed >= 30. &&
+        !(y.flags & (OT_WIND_LIMIT | OT_OUTSIDE_PATH | OT_FRAME_GAP | OT_LIFT_FORECAST |
+                     OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL));
     const bool weak = x.support < .65 || y.reserve < 1.04 || x.tilt_min < 1.30 ||
                       fabs(x.beta) > .24 || incidence || spread ||
-                      (y.flags & (OT_WIND_LIMIT | OT_OUTSIDE_PATH)) != 0u;
+                      (y.flags & (OT_WIND_LIMIT | OT_OUTSIDE_PATH | OT_LIFT_FORECAST |
+                                  OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL)) != 0u;
     const bool vertical = x.tilt_max < .05 && hypot(x.track.vn, x.track.ve) < 5.;
     s.vertical = vertical ? increment(s.vertical, grounded) : 0u;
     if (x.degraded || intent == OT_INHIBIT) {
@@ -116,7 +115,8 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
                 x.tilt_max > .30 || x.support > .30 || s.blend > 0. ? OT_RELOAD : OT_DECELERATE;
         // Following any return or dropout an explicit hover request and
         // measured rotor-borne dwell are required to authorize a new sortie.
-        if (intent == OT_VERTICAL && s.vertical == grounded && s.blend == 0.)
+        if (intent == OT_VERTICAL && s.vertical == grounded && s.blend == 0. &&
+            !(y.flags & OT_ROTOR_SHORTFALL))
             release(s);
     } else {
         if (s.mode == OT_ROTOR)
@@ -134,7 +134,14 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
             s.mode = x.tilt_min > .45 && x.support > .28 && y.reserve > .55 ? OT_TRANSFER
                                                                             : OT_ACCELERATE;
             s.stable = unloaded ? increment(s.stable, acquisition) : 0u;
-            if (s.stable == acquisition) {
+            // Do not wait for the full outbound timeout if vertical
+            // support is persistently inadequate during load transfer.
+            s.poor = (y.flags & OT_ROTOR_SHORTFALL) ? increment(s.poor, dropout) : 0u;
+            if (s.poor == dropout) {
+                s.mode = OT_RELOAD;
+                s.returning = 1;
+                s.stable = 0;
+            } else if (s.stable == acquisition) {
                 s.mode = OT_WING;
                 s.poor = 0;
             } else if (s.elapsed == timeout) {
@@ -152,7 +159,14 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     // The previous tilt request is never a substitute for measured angles.
     const double capacity =
         ramp(y.reserve, .94, 1.24) * ramp(x.support, .60, .86) * ramp(x.tilt_min, .95, 1.46);
-    const double goal = s.mode == OT_WING ? 1. : s.mode == OT_TRANSFER ? .60 * capacity : 0.;
+    const bool hold_transfer =
+        (y.flags & (OT_LIFT_FORECAST | OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL)) != 0u;
+    double goal = s.mode == OT_WING ? 1. : s.mode == OT_TRANSFER ? .60 * capacity : 0.;
+    // A modelled lift shortfall blocks any increase. A signed allocation
+    // residual blocks full acquisition but retains bounded transfer control
+    // so a command in the corrective direction can unwind the integrators.
+    if ((y.flags & (OT_LIFT_FORECAST | OT_ROTOR_SHORTFALL)) || (hold_transfer && s.mode == OT_WING))
+        goal = fmin(goal, s.blend);
     s.blend = clamp(s.blend + clamp(goal - s.blend, -1.25 * dt, .75 * dt), 0., 1.);
     y.mode = s.mode;
     y.blend = s.blend;
@@ -162,13 +176,26 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
         // Do not continue increasing tilt against a lagged station.
         // Initial acceleration is possible at zero indicated airspeed.
         y.tilt_ceiling = .55 + (half_pi - .55) * ramp(y.reserve, .28, 1.04);
-        if (lag || s.returning || (incidence && x.tilt_min > .50))
+        if (lag || s.returning || ((incidence || hold_transfer) && x.tilt_min > .50))
             y.tilt_ceiling = fmin(y.tilt_ceiling, x.tilt_command);
         if (s.returning)
             y.tilt_ceiling = fmin(y.tilt_ceiling, 1.20);
     }
-    if (s.mode == OT_RELOAD)
+    if (s.mode != OT_FALLBACK && x.rotor.active) {
+        const double limit = (y.flags & OT_ROTOR_SHORTFALL)
+                                 ? fmin(x.tilt_command, x.rotor.tilt_ceiling)
+                                 : x.rotor.tilt_ceiling;
+        if (limit < y.tilt_ceiling) {
+            y.flags |= OT_TILT_SUPPORT_LIMIT;
+            y.tilt_ceiling = limit;
+        }
+    }
+    if (s.mode == OT_RELOAD) {
+        // Returning the load to the rotors must never command more
+        // forward tilt, even with a cruise trim solution in this frame.
+        y.tilt_ceiling = fmin(y.tilt_ceiling, x.tilt_command);
         y.tilt_rate = .30;
+    }
 }
 
 } // namespace wing
@@ -196,6 +223,7 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
             s.elapsed += elapsed - 1u < timeout - s.elapsed ? elapsed - 1u : timeout - s.elapsed;
         y.flags |= OT_FRAME_GAP;
     }
+    measure_airspeed(s, x, y, !s.started || gap);
     schedule(s, x, y);
     energy(s, x, y, !s.started || gap);
     if (s.mode == OT_RELOAD) {
@@ -208,8 +236,9 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
     coordinate(s, x, y);
     s.started = 1;
     s.frame = x.request.frame;
-    if (!state_ok(s) || !bounded(y.thrust_accel, 3.) || !bounded(y.vertical_accel, 2.) ||
-        !bounded(y.rate_ff, .12) || !ok(y.tilt_ceiling, 0., half_pi))
+    if (!state_ok(s) || !load_consistent(y) || !bounded(y.thrust_accel, 3.) ||
+        !bounded(y.vertical_accel, 2.) || !bounded(y.rate_ff, .12) ||
+        !ok(y.tilt_ceiling, 0., half_pi))
         return false;
     *state = s;
     *out = y;

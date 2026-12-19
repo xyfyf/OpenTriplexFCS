@@ -10,6 +10,8 @@ enum { F11_STATIONS = 6, F11_SURFACES = 4, F11_EFFECTORS = 10, F11_HZ = 200 };
 #define F11_HALF_PI 1.57079632679489661923
 #define F11_G 9.80665
 #define F11_DT .005
+#define F11_THRUST_STEP_N 200.
+#define F11_SURFACE_STEP_RAD .014
 typedef struct {
     double thrust[6], tilt[6], surface[4];
 } F11Actuators;

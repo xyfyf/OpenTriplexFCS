@@ -37,6 +37,8 @@ cmake --build "$b" --parallel 4
 ctest --test-dir "$b" -L controller --output-on-failure
 ```
 
+**Reading the control laws?** The [tilt and fixed-wing guide](docs/Transition.md) maps decisions to code and output fields. Start with why the wing may refuse a handover, how climb limits a turn or why a speed selection drops out.
+
 ## Optional aircraft simulation
 
 The reference aircraft has six tilting propulsors, a wing and four control surfaces. Watch it climb from hover, transfer lift to the wing, cruise, convert back, descend and hold a low hover. The simulation ends before touchdown.

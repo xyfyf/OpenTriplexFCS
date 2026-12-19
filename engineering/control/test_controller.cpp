@@ -66,6 +66,16 @@ void activation()
     assert(controller.update(sample, output).accepted());
     assert(output.voting_mask == 7 && !output.isolated_mask && output.target_height_m == 12.);
     assert(output.selected_lane < 3 && output.mode == OT_ACCELERATE);
+    assert(output.wing.within_limits());
+    auto invalid_report = output.wing;
+    invalid_report.forecast_lift_ratio = invalid_report.lift_ratio + .01;
+    assert(!invalid_report.within_limits());
+    invalid_report = output.wing;
+    invalid_report.airspeed_feedforward_mps2 = std::numeric_limits<double>::quiet_NaN();
+    assert(!invalid_report.within_limits());
+    invalid_report = output.wing;
+    invalid_report.yaw_rate_rad_s = .12;
+    assert(!invalid_report.within_limits());
     for (auto thrust : output.command.thrust_newtons)
         assert(thrust > 0. && thrust < 7000.);
     assert(controller.update(sample, output).status == FrameStatus::OutOfSequence);

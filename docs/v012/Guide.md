@@ -89,22 +89,22 @@ The [partition application](../../hardware/partition/app12.cpp) prepares a frame
 
 The [T10 hover restart exercise](../../assurance/simulation/Interfaces.md) checks each lane’s parameters before frame zero. Run `triplex_sil track --restart 2 confirmed confirmed tried` to reproduce P3 falling back to revision 1. Expect exit code 3 and empty CSV output.
 
-Use `python3 -B tools/source_count.py --files` to inspect the inventory. The checkout contains 171 `.cpp` files with **27,307 lines of code**. The [two standalone flight software libraries](../../engineering/control/FlightSources.cmake) use 33 of these files with **5,748 lines of code**. This subset excludes headers, tests, host examples, the aircraft model and Python.
+Use `python3 -B tools/source_count.py --files` to inspect the inventory. The checkout contains 177 `.cpp` files with **28,441 lines of code**. The [two standalone flight software libraries](../../engineering/control/FlightSources.cmake) use 36 of these files with **6,316 lines of code**. This subset excludes headers, tests, host examples, the aircraft model and Python.
 
-Including 57 `.h` files, 10 `.hpp` files and one `.inc` fragment gives 33,609 physical lines and 30,495 lines with code. The 15,777 lines outside tests and host tools still include [distributed simulation](../../simulation/distributed/README.md), models and interface definitions. Two Verilog files add 172 physical lines. The [counting method](../../tools/source_count.py) includes directives and braces on separate lines. Counts cannot establish installed size, coverage or assurance level.
+Including 57 `.h` files, 12 `.hpp` files and one `.inc` fragment gives 35,050 physical lines and 31,732 lines with code. The 16,448 lines outside tests and host tools still include [distributed simulation](../../simulation/distributed/README.md), models and interface definitions. Two Verilog files add 172 physical lines. The [counting method](../../tools/source_count.py) includes directives and braces on separate lines. Counts cannot establish installed size, coverage or assurance level.
 
 | C++ sources and headers | Lines with code | Contents |
 |---|---:|---|
-| Flight software | 4,500 | C++ APIs, estimation, guidance, attitude and energy |
-| Runtime | 6,327 | Mission, control, allocation, voting and models |
+| Flight software | 5,068 | C++ APIs, estimation, guidance, attitude and energy |
+| Runtime | 6,430 | Mission, control, allocation, voting and models |
 | Simulation | 1,928 | Scenario driver, workers, descent and virtual peripherals |
 | Sensors | 846 | Drivers, calibration, baseline navigation and interfaces |
 | Partition integration | 838 | APEX binding, startup and epoch checks |
 | Bench | 868 | Grants, transport, ten receivers and partition application |
 | Earlier controller and platform | 470 | Flight control, execution and supervision interfaces |
-| Host programs and tools | 4,596 | Entry points, probes and host APEX services |
-| Tests | 10,122 | Unit and integration checks |
+| Host programs and tools | 4,597 | Entry points, probes and host APEX services |
+| Tests | 10,687 | Unit and integration checks |
 
-Use `python3 -B tools/source_count.py --all` for separate Python, Verilog and combined counts. Build manifests, documentation, pages, drawings and data are excluded. Run `python3 -B tools/check_api.py --cxx g++` to link a temporary C11 client against 168 external C functions across 38 public headers and 74 C++ implementations in the default 24-PID build. Standalone installed examples exercise the C++ classes.
+Use `python3 -B tools/source_count.py --all` for separate Python, Verilog and combined counts. Build manifests, documentation, pages, drawings and data are excluded. Run `python3 -B tools/check_api.py --cxx g++` to link a temporary C11 client against 168 external C functions across 38 public headers and 77 C++ implementations in the default 24-PID build. Standalone installed examples exercise the C++ classes.
 
 Next, [reproduce the 42 bench cases and broader tilt study](Results.md) or [review unresolved hardware, sensing and integration questions](Assurance.md).

@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// 机翼升力分配 / One aerodynamic limit for climb and bank.
+// All loads below are accelerations. A rotor may carry part of the
+// aircraft in transition, but that never counts as additional wing lift.
+#include "wing_internal.h"
+
+namespace wing
+{
+namespace
+{
+constexpr double forecast_seconds = .75;
+
+double axial_projection(const OtWingInput& x)
+{
+    // Only a bounded conversion is meaningful at high incidence and in
+    // rotor flight. The transfer scheduler checks incidence separately.
+    return fmax(.70, cos(x.alpha) * cos(x.beta));
+}
+
+double scheduled_normal_acceleration(const OtWingInput& x, const OtTrack& track)
+{
+    const double v = x.track.ground_speed;
+    const double acceleration = v * v * track.curvature;
+    return clamp(acceleration, -x.track.lateral_budget, x.track.lateral_budget);
+}
+} // namespace
+
+void measure_airspeed(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh)
+{
+    // Use the same filtered true airspeed for energy feedback and
+    // handover. A gap starts a new derivative history.
+    const double v = x.airspeed / axial_projection(x);
+    const double previous = s.tas;
+    s.tas = fresh ? v : mix(previous, v, dt / (.10 + dt));
+    const double slope = clamp((s.tas - previous) / dt, -8., 8.);
+    s.accel = fresh ? 0. : mix(s.accel, slope, dt / (.25 + dt));
+    y.tas = s.tas;
+}
+
+void predict_lift(const OtWing& s, const OtWingInput& x, OtWingCommand& y)
+{
+    const double pressure_factor = .5 * x.density * area * cl_limit / x.mass;
+    const double bank_cos = cos(x.bank);
+    const double projection = axial_projection(x);
+    const double axial_min = sqrt(g / (pressure_factor * bank_cos));
+    y.min_tas = axial_min / projection;
+    y.reserve = x.airspeed * x.airspeed * pressure_factor * bank_cos / g;
+
+    // 只计减速风险，不预支尚未取得的动压。
+    // A positive trend cannot buy lift before it has been observed.
+    auto& load = y.load;
+    const double decay = fmin(0., s.accel) * projection * forecast_seconds;
+    const double axial = fmax(0., x.airspeed + decay);
+    load.forecast_axial_mps = axial;
+    load.forecast_reserve = axial * axial * pressure_factor * bank_cos / g;
+    load.available_mps2 = axial * axial * pressure_factor / lift_margin;
+    load.climb_limit_mps2 = clamp(load.available_mps2 * bank_cos - g, 0., 2.);
+    load.requested_turn_mps2 = scheduled_normal_acceleration(x, y.track);
+
+    // Crossing the protected boundary while still above it blocks
+    // acquisition. Actual low lift has its own flag and recovery logic.
+    if (y.reserve >= lift_margin && load.forecast_reserve < lift_margin)
+        y.flags |= OT_LIFT_FORECAST;
+    if (fabs(x.thrust_deficit) > 150. || fabs(x.pitch_deficit) > 150.)
+        y.flags |= OT_ALLOCATION_LIMIT;
+}
+
+void airspeed_reference(const OtWing& s, const OtWingInput& x, OtWingCommand& y)
+{
+    auto& load = y.load;
+    const double upward = g + fmax(0., x.climb_accel_sp);
+    // Allow for either a bank already present or the upcoming turn,
+    // without applying the same bank factor twice.
+    const double requested_load = hypot(upward, load.requested_turn_mps2);
+    const double relative = fmax(upward, requested_load * cos(x.bank)) / g;
+    const double protected_min = speed_margin * y.min_tas * sqrt(relative);
+    load.tas_floor_mps = s.returning ? 0. : fmin(max_tas_target - 1., protected_min);
+
+    const double vertical = x.climb_sp + x.wind_down;
+    const double air_goal = hypot(y.track.speed_air, vertical);
+    y.tas_sp = clamp(air_goal, load.tas_floor_mps, max_tas_target);
+    if (!s.returning && air_goal < protected_min)
+        y.flags |= OT_LOW_SPEED;
+    if (air_goal > max_tas_target)
+        y.flags |= OT_OVERSPEED;
+
+    // 恒定风场下对空速平方求导。转向顺风时，保持相同地速所需的空速降低。
+    // Differentiate |ground velocity - wind|^2 / 2. The lateral term
+    // uses planned curvature, so a large cross-track correction cannot
+    // masquerade as a sustained turn in the energy feed-forward.
+    const double c = cos(y.track.bearing), sn = sin(y.track.bearing);
+    const double along = x.track.wind_n * c + x.track.wind_e * sn;
+    const double cross = x.track.wind_e * c - x.track.wind_n * sn;
+    const double kinetic_rate = (x.track.ground_speed - along) * x.accel_sp -
+                                cross * load.requested_turn_mps2 + vertical * x.climb_accel_sp;
+    const double rate = clamp(kinetic_rate / fmax(10., air_goal), -3., 3.);
+    // Do not continue driving through an active speed limit.
+    load.tas_rate_feed_mps2 =
+        (rate < 0. && air_goal <= load.tas_floor_mps) || (rate > 0. && air_goal >= max_tas_target)
+            ? 0.
+            : rate;
+}
+
+void reserve_turn_authority(const OtWingInput& x, OtWingCommand& y)
+{
+    // Reserve climb first. A descent must never increase the available
+    // turning budget. Keep the rotor contribution outside this calculation.
+    auto& load = y.load;
+    load.vertical_mps2 = g + fmax(0., y.vertical_accel);
+    const double square =
+        (load.available_mps2 - load.vertical_mps2) * (load.available_mps2 + load.vertical_mps2);
+    y.lateral_limit = fmin(x.track.lateral_budget, sqrt(fmax(0., square)));
+    if (y.lateral_blend > 0. && fabs(y.track.lateral) > y.lateral_limit) {
+        y.track.lateral = copysign(y.lateral_limit, y.track.lateral);
+        y.track.yaw_rate = coordinated_yaw_rate(x.track, y.track.lateral);
+        y.flags |= OT_BANK_LIMIT;
+        y.track.flags |= OT_BANK_LIMIT;
+    }
+    y.track.bank = atan2(y.track.lateral, load.vertical_mps2);
+    // A reduction in bank also reduces coordinated yaw feed-forward.
+    // The sideslip damper has its own independent small limit.
+    y.rate_ff = clamp(y.track.yaw_rate + clamp(.18 * x.beta, -.025, .025), -.11, .11);
+}
+
+bool load_consistent(const OtWingCommand& y)
+{
+    const auto& m = y.load;
+    return ok(m.forecast_axial_mps, 0., 100.) && ok(m.forecast_reserve, 0., y.reserve) &&
+           ok(m.available_mps2, 0., 80.) && ok(m.climb_limit_mps2, 0., 2.) &&
+           ok(m.vertical_mps2, g, g + 2.) && bounded(m.requested_turn_mps2, 5.) &&
+           ok(m.tas_floor_mps, 0., max_tas_target - 1.) && bounded(m.tas_rate_feed_mps2, 3.) &&
+           ok(y.lateral_limit, 0., 5.) &&
+           (y.blend == 0. || y.vertical_accel <= m.climb_limit_mps2) &&
+           (y.lateral_blend == 0. || fabs(y.track.lateral) <= y.lateral_limit);
+}
+} // namespace wing

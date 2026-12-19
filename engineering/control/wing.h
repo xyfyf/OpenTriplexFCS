@@ -33,7 +33,12 @@ enum OtWingFlag {
     OT_FRAME_GAP = 4096u,
     OT_SINK = 8192u,
     OT_RETURN_LATCH = 16384u,
-    OT_OUTSIDE_PATH = 32768u
+    OT_OUTSIDE_PATH = 32768u,
+    OT_LIFT_FORECAST = 65536u,
+    OT_CLIMB_LIMIT = 131072u,
+    OT_ALLOCATION_LIMIT = 262144u,
+    OT_ROTOR_SHORTFALL = 524288u,
+    OT_TILT_SUPPORT_LIMIT = 1048576u
 };
 enum OtPathKind { OT_TANGENT, OT_LINE, OT_ORBIT };
 
@@ -60,6 +65,13 @@ typedef struct {
     unsigned flags;
 } OtTrack;
 
+/* Nominal, common-tilt geometry only. An upper bound on the next
+ * thrust request cannot establish delivered force or available power. */
+typedef struct {
+    unsigned active, can_support;
+    double measured_fraction, combined_fraction, thrust_bound_n, tilt_ceiling;
+} OtRotorSupport;
+
 /* Input has no truth, plant, fault-injection or simulation-time pointers.
  * residual is the previous signed request minus allocation in N and N m. */
 typedef struct {
@@ -70,6 +82,7 @@ typedef struct {
     double density, mass, support, tilt_min, tilt_max, tilt_command;
     double thrust_deficit, pitch_deficit;
     unsigned degraded;
+    OtRotorSupport rotor;
 } OtWingInput;
 
 typedef struct {
@@ -78,6 +91,14 @@ typedef struct {
     unsigned protection, recovery;
     double blend, lateral_blend, heading_blend, power_i, balance_i, tas, accel, yaw_offset;
 } OtWing;
+/* Predicted reserve is a short trend extrapolation, not a guarantee.
+ * Forces are normalized by mass. Positive climb acceleration is up. */
+typedef struct {
+    double forecast_axial_mps, forecast_reserve;
+    double available_mps2, climb_limit_mps2, vertical_mps2;
+    double requested_turn_mps2, tas_floor_mps, tas_rate_feed_mps2;
+} OtWingLoad;
+
 typedef struct {
     OtTrack track;
     unsigned mode, flags;
@@ -86,6 +107,8 @@ typedef struct {
     double lateral_limit;
     double energy, balance, power_sp, power_measured, climb_demand;
     double thrust_accel, vertical_accel, pitch_upper, rate_ff;
+    OtWingLoad load;
+    OtRotorSupport rotor;
 } OtWingCommand;
 
 typedef struct {

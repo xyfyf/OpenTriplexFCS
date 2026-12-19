@@ -116,6 +116,10 @@ struct FlightPlan {
     double cruise_ground_speed_mps{};
     double final_orbit_radius_m{}; // zero requests braking, positive turns clockwise
     Entry entry{Entry::Hover};
+
+    // Convert units and field names once for both review and activation.
+    // ot_plan validates lengths, turn radii, bounds and height profiles.
+    [[nodiscard]] bool geometry(OtRoute& route) const noexcept;
 };
 
 enum class StartStatus {
@@ -153,6 +157,22 @@ enum class FrameStatus {
     AuthorityExhausted
 };
 
+// Values from the lane whose entire command won the vote. Lift ratios
+// include current bank. The acceleration budget excludes rotor lift.
+struct WingDiagnostics {
+    double lift_ratio{}, forecast_lift_ratio{}, forecast_axial_mps{};
+    double available_lift_mps2{}, climb_limit_mps2{}, lateral_limit_mps2{};
+    double min_true_airspeed_mps{}, airspeed_feedforward_mps2{};
+    double path_error_m{}, lateral_mps2{}, yaw_rate_rad_s{};
+    double energy_error_j_kg{}, energy_rate_request_w_kg{};
+    double measured_rotor_fraction{}, combined_support_fraction{}, tilt_ceiling_rad{};
+    bool level_support_possible{};
+
+    // Scalar sanity and internal ordering only. The executive also
+    // compares the selected report against the sample and last command.
+    [[nodiscard]] bool within_limits() const noexcept;
+};
+
 struct FlightOutput {
     FrameNumber frame{};
     Actuators command{};
@@ -167,6 +187,7 @@ struct FlightOutput {
     double energy_weight{}, bank_weight{}, heading_weight{};
     double residual_thrust_n{};
     BodyAxes residual_torque_nm{};
+    WingDiagnostics wing{};
 };
 
 struct Decision {

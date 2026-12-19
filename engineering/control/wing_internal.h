@@ -38,7 +38,19 @@ inline unsigned increment(unsigned n, unsigned limit)
     return n < limit ? n + 1u : limit;
 }
 
+constexpr double lift_margin = 1.08, acquisition_margin = 1.18;
+constexpr double max_tas_target = 77., max_crab = .34;
+constexpr double speed_margin = 1.06;
+constexpr double height_slope_peak = 1.875, height_accel_bound = 5.774;
+constexpr double planned_turn_limit = 1.25; // leave part of 1.4 m/s^2 for capture
+
+void measure_airspeed(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh);
+void predict_lift(const OtWing& s, const OtWingInput& x, OtWingCommand& y);
 void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y);
+void airspeed_reference(const OtWing& s, const OtWingInput& x, OtWingCommand& y);
 void energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh);
+void reserve_turn_authority(const OtWingInput& x, OtWingCommand& y);
+bool load_consistent(const OtWingCommand& y);
+double coordinated_yaw_rate(const OtTrackSample& sample, double lateral);
 } // namespace wing
 #endif

@@ -8,14 +8,13 @@ namespace wing
 {
 namespace
 {
-constexpr double allowance = 1.25; // Preserve part of the 1.4 m/s^2 for capture.
 bool local(double n, double e)
 {
     return ok(n, -5000., 10000.) && bounded(e, 5000.);
 }
 bool radius_ok(double r, double speed)
 {
-    return ok(r, 50., 50000.) && speed * speed <= allowance * r;
+    return ok(r, 50., 50000.) && speed * speed <= planned_turn_limit * r;
 }
 
 unsigned append_line(OtPlan& p, const OtFix& a, const OtFix& b, double course, double begin,
@@ -40,7 +39,7 @@ unsigned append_line(OtPlan& p, const OtFix& a, const OtFix& b, double course, d
         return OT_PLAN_LENGTH;
     // Analytic peak velocity and acceleration of a quintic height blend.
     const double dh = fabs(b.height - a.height), seconds = room / p.speed;
-    if (dh * 1.875 > 2. * seconds || dh * 5.774 > .50 * seconds * seconds)
+    if (dh * height_slope_peak > 2. * seconds || dh * height_accel_bound > .50 * seconds * seconds)
         return OT_PLAN_VERTICAL;
     p.leg[p.count++] = leg;
     return OT_PLAN_OK;

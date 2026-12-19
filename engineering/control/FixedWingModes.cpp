@@ -68,10 +68,11 @@ bool valid_state(const OtModeState& s)
 bool valid_inputs(const OtModeInput& x, const OtSetpoint& route)
 {
     const auto& t = x.ground;
-    return x.established <= 1u && ok(x.distance_to_gate, -320000., 320000.) &&
-           bounded(x.wind_down, 30.) && bounded(t.wind_n, 30.) && bounded(t.wind_e, 30.) &&
-           bounded(t.north, 50000.) && bounded(t.east, 50000.) && bounded(t.vn, 100.) &&
-           bounded(t.ve, 100.) && route.phase <= OT_HOLD && route.request.intent <= OT_INHIBIT &&
+    return x.established <= 1u && ok(x.min_tas_mps, 0., 150.) &&
+           ok(x.distance_to_gate, -320000., 320000.) && bounded(x.wind_down, 30.) &&
+           bounded(t.wind_n, 30.) && bounded(t.wind_e, 30.) && bounded(t.north, 50000.) &&
+           bounded(t.east, 50000.) && bounded(t.vn, 100.) && bounded(t.ve, 100.) &&
+           route.phase <= OT_HOLD && route.request.intent <= OT_INHIBIT &&
            bounded(route.cross_track, 150.) && stoppable_height(route.altitude, route.climb) &&
            bounded(route.climb_accel, vertical_limit) && ok(route.speed, 0., 80.) &&
            bounded(route.acceleration, 3.);
@@ -106,7 +107,7 @@ bool resolve_wind(const OtSelection& s, const OtModeInput& x, const OtSetpoint& 
             return false;
         goal.course = wrap(direction + atan2(across, air + along));
         goal.ground_speed = hypot(air + along, across);
-        if (fabs(wrap(goal.course - direction)) > .34)
+        if (fabs(wrap(goal.course - direction)) > max_crab)
             return false;
     } else {
         if (tas) {
@@ -116,7 +117,7 @@ bool resolve_wind(const OtSelection& s, const OtModeInput& x, const OtSetpoint& 
             goal.ground_speed = along + sqrt(square);
         }
         const double forward = goal.ground_speed - along;
-        if (forward < 5. || fabs(atan2(across, forward)) > .34)
+        if (forward < 5. || fabs(atan2(across, forward)) > max_crab)
             return false;
     }
     return ok(goal.ground_speed, 40. - 1.e-9, 75. + 1.e-9);
@@ -238,15 +239,32 @@ void course_reference(OtModeState& state, unsigned selected, const OtTrack& nomi
     result.course_rad = state.course_rad;
 }
 
-bool shape_references(OtModeState& state, unsigned axes, const OtModeInput& input,
-                      const OtTrack& nominal, OtSetpoint& route, OtModeReport& result)
+unsigned speed_restriction(const OtModeInput& x, double course, double ground, double climb)
+{
+    const double north = ground * cos(course) - x.ground.wind_n;
+    const double east = ground * sin(course) - x.ground.wind_e;
+    const double tas = hypot(hypot(north, east), climb + x.wind_down);
+    if (tas < x.min_tas_mps - 1.e-9)
+        return OT_SELECTION_LOW_AIRSPEED;
+    if (tas > max_tas_target + 1.e-9)
+        return OT_SELECTION_HIGH_AIRSPEED;
+    return 0u;
+}
+
+unsigned shape_references(OtModeState& state, unsigned axes, const OtModeInput& input,
+                          const OtTrack& nominal, OtSetpoint& route, OtModeReport& result)
 {
     const auto& selection = input.selection;
     height_reference(state, axes, selection, route, result);
     WindSolution wind{};
-    if ((axes & (OT_LATERAL | OT_SPEED_AXIS)) &&
-        !resolve_wind(selection, input, route, nominal.bearing, wind))
-        return false;
+    if (axes) {
+        if (!resolve_wind(selection, input, route, nominal.bearing, wind))
+            return OT_WIND_UNREACHABLE;
+        const unsigned limit =
+            speed_restriction(input, wind.course, wind.ground_speed, route.climb);
+        if (limit)
+            return limit;
+    }
     course_reference(state, axes, nominal, input.ground, wind, route, result);
     // Validate the destination first, then use the current ground track
     // for TAS during a turn or a lateral rejoin. A heading selection has
@@ -257,11 +275,19 @@ bool shape_references(OtModeState& state, unsigned axes, const OtModeInput& inpu
         tangent.lateral = OT_TRACK_SELECT;
         tangent.angle_rad = result.course_rad;
         if (!resolve_wind(tangent, input, route, nominal.bearing, wind))
-            return false;
+            return OT_WIND_UNREACHABLE;
     }
     speed_reference(state, axes, wind, route, result);
+    if (axes) {
+        // An admissible destination can still require an inadmissible
+        // intermediate state while course, speed and height are slewing.
+        const unsigned limit =
+            speed_restriction(input, result.course_rad, route.speed, route.climb);
+        if (limit)
+            return limit;
+    }
     result.selected = axes;
-    return true;
+    return 0u;
 }
 
 unsigned admission(OtModeState& state, const OtModeInput& x, const OtSetpoint& route,
@@ -347,7 +373,13 @@ extern "C" bool ot_select_modes(OtModeState *state, const OtModeInput *input, Ot
             result.flags |= OT_SELECTION_INHIBITED;
         if (next.axes)
             result.flags |= OT_SELECTION_INTERRUPTED;
+        // A still-held selection must not re-enter on the next straight
+        // leg merely because an intervening arc cleared its shaping state.
+        const bool keep_lock =
+            requested(x.selection) && (next.axes || next.path_lock == OT_GATE_LOCK);
         next = {};
+        if (keep_lock)
+            next.path_lock = OT_GATE_LOCK;
     } else {
         if (!ok(route.speed, 40., 75.) || route.request.intent != OT_CRUISE)
             return false;
@@ -357,13 +389,14 @@ extern "C" bool ot_select_modes(OtModeState *state, const OtModeInput *input, Ot
             next.speed_mps = route.speed;
         const unsigned axes = admission(next, x, route, nominal, result);
         const auto before_selection = next;
-        if (!shape_references(next, axes, x, nominal, route, result)) {
+        const unsigned restriction = shape_references(next, axes, x, nominal, route, result);
+        if (restriction) {
             // Reject the selection as a unit. Resume from the last actual
             // output, never from a tentative height or course update.
             route = *target;
             next = before_selection;
-            result = {.flags = OT_WIND_UNREACHABLE};
-            if (!shape_references(next, 0, x, nominal, route, result))
+            result = {.flags = restriction};
+            if (shape_references(next, 0, x, nominal, route, result))
                 return false;
         }
         if (result.rejoining)

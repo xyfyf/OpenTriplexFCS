@@ -4,6 +4,7 @@
 #include "pilot11.h"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "vote11.h"
+#include "wing_internal.h"
 #include "tilt_internal.h"
 #include <string.h>
 
@@ -151,6 +152,22 @@ static bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n,
     }
     return true;
 }
+// Include the bank and air-vector projection of this lane. Never copy a
+// speed floor from another channel or substitute the selected ground speed.
+static double selection_floor(const F11Sense& measurement)
+{
+    double rpy[3];
+    euler11(measurement.nav.q, rpy);
+    const double north = measurement.nav.v[0] - measurement.wind[0];
+    const double east = measurement.nav.v[1] - measurement.wind[1];
+    const double down = measurement.nav.v[2] - measurement.wind[2];
+    const double speed = rm11_hypot(rm11_hypot(north, east), down);
+    const double projection = bound(measurement.speed / fmax(5., speed), .70, 1.);
+    const double lift =
+        .5 * measurement.density * wing::area * wing::cl_limit * fmax(.75, rm11_cos(rpy[0]));
+    return wing::speed_margin * sqrt(measurement.mass * F11_G / lift) / projection;
+}
+
 static bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned lane,
                   F11PilotLane& next, Candidate& candidate)
 {
@@ -169,6 +186,7 @@ static bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned la
         .wind_down = measurement.wind[2],
         .distance_to_gate = target.remaining - (last ? pilot.plan.braking_distance : 0.),
         .established = ready ? 1u : 0u,
+        .min_tas_mps = ready ? selection_floor(measurement) : 0.,
     };
     return ot_select_modes(&next.director, &data, &candidate.target, &candidate.guidance);
 }

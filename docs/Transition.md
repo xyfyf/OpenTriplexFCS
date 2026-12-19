@@ -1,0 +1,56 @@
+# Tilt conversion and fixed-wing control
+[简体中文](Transition.zh-CN.md) · [Build the flight libraries](Flight-Control.md) · [Single-frame example](../engineering/control/client/executive.cpp)
+
+**Start with the question that led you here.** All thresholds on this page are research assumptions for one six-tilt configuration. These calculations provide no flight clearance, guaranteed exit, fault independence or certified performance. Rebuild the library and caller together after updating. The public wing, selection and output structures have changed size.
+
+| Question | Read first | What to inspect |
+|---|---|---|
+| Does a planned turn fit the wind and speed limits? | [CruiseReview.cpp](../engineering/control/CruiseReview.cpp) | `restricted_legs`, `min_ground_mps`, `max_ground_mps` |
+| Why was a pilot selection refused? | [FixedWingModes.cpp](../engineering/control/FixedWingModes.cpp) | `selected_axes`, `rejoining_axes`, `selection_flags` |
+| Can the nacelles tilt farther forward? | [RotorSupport.cpp](../engineering/control/RotorSupport.cpp) | `combined_support_fraction`, `tilt_ceiling_rad` |
+| Why is wing acquisition paused? | [conversion.cpp](../engineering/control/conversion.cpp) | `mode`, `protection_flags`, `energy_weight` |
+| How much lift is left for a turn? | [WingLoad.cpp](../engineering/control/WingLoad.cpp) | `forecast_lift_ratio`, `climb_limit_mps2`, `lateral_limit_mps2` |
+| How does a turn change propulsion demand? | [energy.cpp](../engineering/control/energy.cpp) | `airspeed_feedforward_mps2`, `energy_rate_request_w_kg` |
+| What does the controller actually command? | [tilt_law11.cpp](../runtime/src/tilt_law11.cpp) | `longitudinal` → `attitude` → `allocate` |
+
+Read the selected lane's diagnostics in [FlightOutput](../engineering/control/FlightController.hpp) and `FlightOutput::wing`. They describe the accepted command and its estimates. A successful software publication cannot confirm actual motion.
+
+## Check a plan without running a trajectory
+
+`review_cruise` checks every compiled leg at the requested cruise speed. It assumes uniform wind, constant density and a lower bound on axial speed divided by horizontal airspeed. Call it directly, or set `ExecutiveConfig::cruise` before `start` to require a passing review. Without that option the supervisor reports `NotRequested`. Dynamic protections still run.
+
+```cpp
+using namespace opentriplex;
+FlightPlan route{.count = 2, .cruise_ground_speed_mps = 60.,
+                 .final_orbit_radius_m = 3000., .entry = Entry::Cruise};
+route.waypoints[0] = {.east_m = -3000., .height_m = 12.};
+route.waypoints[1] = {.north_m = 4200., .east_m = -3000., .height_m = 12.};
+const Aircraft aircraft{.mass_kg = 2400.};
+const CruiseConditions air{.wind_mps = {.north = -7.},
+                           .density_kg_m3 = 1.225, .axial_fraction = 1.};
+const CruiseReview review = review_cruise(aircraft, route, air);
+```
+
+The [fixed example](../engineering/control/test_cruise_review.cpp) isolates aerodynamic review from the estimator's map check. The straight leg passes. The circle fails because the downwind edge needs more lift than the model permits with its margin. The minimum speed for lift exceeds the speed allowed by the turn radius. `restricted_legs == 2` identifies bit 1. This circle also crosses the computer's ±5 km map boundary. A controller with externally supplied estimates has a larger north range. Passing one check never waives another.
+
+For each arc, the code checks both endpoints and the interior extrema of along-wind and drift demand. It considers the complete circumference only for a final orbit. The interval also accounts for the plan's quintic climb profile and the 77 m/s airspeed target ceiling. It is valid only for the compiled geometry. A speed change moves the acceleration and braking points, so compile and check the revised plan again. The check excludes energy reserves, terrain, obstacle clearance and rotor-borne segments.
+
+## Read one handover decision
+
+1. **Measure vertical support.** Project all six measured thrust vectors onto local up. Add the independently supplied wing fraction. The [rotor checks](../engineering/control/test_rotor_support.cpp) vary pitch, bank, individual tilt lag and the previous thrust command.
+2. **Bound forward tilt.** Each healthy station can request up to `min(7000, previous + 200)` N on the next tick. For a common angle, solve for the largest tilt that could support the remaining weight at this upper thrust bound. A nose-up attitude can contribute some vertical force even at full tilt. The actual force is also subject to electrical, rate and moment constraints. When the current angle already exceeds the ceiling, return toward it at the allowed rate.
+3. **Watch for a shortfall.** `OT_ROTOR_SHORTFALL` indicates that no common angle at this bound provides level support, or combined support is below 90% of weight while climb falls more than 0.5 m/s below its command. During outbound acceleration or transfer it holds forward tilt. Twenty consecutive such samples request reload. Established wing flight has additional immediate and persistent exit conditions. In `reload` the command cannot move farther forward.
+4. **Check the airspeed trend.** A filtered negative airspeed slope is projected 0.75 s ahead, with incidence and sideslip held constant. A positive trend earns no lift credit. `OT_LIFT_FORECAST` identifies a predicted crossing below 1.08 when current reserve still meets that limit. A frame gap resets the derivative. The extrapolation cannot predict a gust.
+5. **Share the lift.** Divide forecast maximum wing lift by mass and by 1.08 to obtain `A` in m/s². At the measured bank angle `φ`, the positive climb-acceleration limit is `clamp(A cos φ − g, 0, 2)`. Reserve `Z = g + max(0, a_up)`. The remaining lateral acceleration is bounded by `sqrt(max(0, A² − Z²))` and the guidance limit. A descent does not create extra turning credit. Recompute coordinated yaw rate after limiting the turn. See the [analytic checks](../engineering/control/test_wing_load.cpp).
+
+## Why speed can change in a turn
+
+With constant wind, the rate of change of kinetic energy per unit mass equals the dot product of air velocity and commanded acceleration. The terms below are in W/kg. `W_down` is positive down, while `climb` and `a_up` are positive up. `a_turn` comes from signed planned curvature. A brief path correction does not enter as a sustained turn.
+
+```text
+d(V_air² / 2) / dt = (V_ground - W_along) * a_along
+                    - W_cross * a_turn
+                    + (climb + W_down) * a_up
+```
+
+The [selection logic](../engineering/control/test_modes.cpp) checks the requested destination and the intermediate course and speed reachable this frame. If the speed is outside the allowed range, inspect `OT_SELECTION_LOW_AIRSPEED` or `OT_SELECTION_HIGH_AIRSPEED`. An invalid combination releases all selected axes and returns from the last accepted references. The [publication check](../runtime/src/publication11.cpp) rechecks the lift allocation, tilt and movement bounds. This check shares assumptions and code with the controller. A common modelling error may pass both.

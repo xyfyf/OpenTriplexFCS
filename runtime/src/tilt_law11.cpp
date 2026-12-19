@@ -2,6 +2,9 @@
  * Synthetic, local path-tracking transition. Only measured/estimated
  * variables and a reference enter this law. No fault-injection interface. */
 #include "tilt_internal.h"
+#if defined(OT_RATE_PID) && OT_RATE_PID
+#include "RotorSupport.hpp"
+#endif
 #include <stddef.h>
 
 static bool inputs(const F11Law *s, const F11Sense *m, const F11Target *r, bool managed)
@@ -107,6 +110,9 @@ static bool managed_reference(F11Law *s, const F11Sense *m, const AirframeEstima
     }
     x.thrust_deficit = s->residual[0];
     x.pitch_deficit = s->residual[2];
+    if (!x.degraded && flight->request.intent != OT_INHIBIT &&
+        !opentriplex::rotor_support(*m, flight->previous, x.rotor))
+        return false;
     if (!ot_wing_step(&s->wing, &x, &y->wing))
         return false;
     if (!x.degraded)
@@ -369,115 +375,174 @@ void longitudinal(F11Law& state, const F11Sense& sample, const F11Target& target
 }
 } // namespace
 
-static bool attitude(F11Law *s, const F11Sense *m, const F11Target *r, const AirframeEstimate *e,
-                     const F11Flight *flight, F11Action *y)
+namespace
 {
-    const double *om = m->nav.omega;
-    /* Signed cross-track coordinates in the tangent frame. The feed-forward
-     * acceleration follows the planned course, not the sensed yaw. */
-    double error = xt11(m->nav.p, r->path_n, r->path_e, r->course);
-    double drift = across11(m->nav.v, r->course);
-    double wind_perp = across11(m->wind, r->course);
-    double relative = r->speed - along11(m->wind, r->course);
-    /* Keep ground course and body yaw distinct. The correction is bounded
-     * and fades out in hover. Use the same 1.4 m/s^2 bank-authority limit. */
-    double goal = m->fixed_heading
-                      ? 0.
-                      : smooth(r->speed, 15., 35.) * rm11_atan2(-wind_perp, fmax(16., relative));
-    /* A crosswind toward the center of the turn can carry part of the
-     * required lateral acceleration. Estimate that side force for a
-     * track-aligned fuselage and limit the resulting intentional sideslip. */
-    double curvature = r->speed * r->course_rate;
-    if (curvature * wind_perp > 0.) {
-        double air = fmax(16., relative);
-        double assist = .5 * m->density * air * (.40 * 14. + 2.7) * fabs(wind_perp) / m->mass;
-        double keep =
-            fmin(.60, .45 * fabs(curvature) / (.10 + assist)) * smooth(fabs(curvature), .2, .85);
-        goal *= 1. - keep;
+// 横向链路 / All acceleration demands are in m/s^2 in the tangent frame.
+// Bearing is the ground path. Yaw is the direction of the nose.
+struct LateralReference {
+    double yaw_rad;
+    double yaw_rate_rad_s;
+    double bank_accel_mps2;
+    double vertical_mps2;
+    double side_force_mps2;
+};
+
+double rotor_crab_angle(const F11Sense& sample, const F11Target& target)
+{
+    const double crosswind = across11(sample.wind, target.course);
+    const double forward = target.speed - along11(sample.wind, target.course);
+    const double relative = fmax(16., forward);
+    double correction = sample.fixed_heading
+                            ? 0.
+                            : smooth(target.speed, 15., 35.) * rm11_atan2(-crosswind, relative);
+
+    // A crosswind into the turn can supply some of the required side
+    // force. Reduce the crab demand by a bounded fraction in that case.
+    const double turn = target.speed * target.course_rate;
+    if (turn * crosswind > 0.) {
+        const double assist =
+            .5 * sample.density * relative * (.40 * 14. + 2.7) * fabs(crosswind) / sample.mass;
+        const double keep =
+            fmin(.60, .45 * fabs(turn) / (.10 + assist)) * smooth(fabs(turn), .2, .85);
+        correction *= 1. - keep;
     }
+    return correction;
+}
+
+LateralReference rotor_reference(F11Law& state, const F11Sense& sample, const F11Target& target,
+                                 const AirframeEstimate& air)
+{
+    const double course = target.course;
+    const double error = xt11(sample.nav.p, target.path_n, target.path_e, course);
+    const double drift = across11(sample.nav.v, course);
+    double crab = rotor_crab_angle(sample, target);
 #if defined(OT_RATE_PID) && OT_RATE_PID
-    if (s->wing.started)
-        goal = bound(goal, -.18, .18);
+    if (state.wing.started)
+        crab = bound(crab, -.18, .18);
     else
 #endif
-        goal = bound(goal, fmax(-.18, -.64 - r->course), fmin(.18, .64 - r->course));
-    s->crab = rate_limit(s->crab, goal, .024);
-    y->yaw_ref = r->course + s->crab;
-    double slip = e->rpy[2] - r->course;
-    double side = e->side / m->mass + r->acceleration * rm11_sin(slip);
-    double lateral = bound(r->speed * r->course_rate - .36 * error - 1.1 * drift - side, -1.4, 1.4);
-    double yaw_dot = r->course_rate;
+        crab = bound(crab, fmax(-.18, -.64 - course), fmin(.18, .64 - course));
+    state.crab = rate_limit(state.crab, crab, .024);
+
+    const double slip = air.rpy[2] - course;
+    const double side = air.side / sample.mass + target.acceleration * rm11_sin(slip);
+    const double turn = target.speed * target.course_rate;
+    const double lateral = bound(turn - .36 * error - 1.1 * drift - side, -1.4, 1.4);
+    return {course + state.crab, target.course_rate, lateral, F11_G, side};
+}
+
 #if defined(OT_RATE_PID) && OT_RATE_PID
-    if (y->wing.blend > 0.) {
-        const double blend = y->wing.heading_blend;
-        double correction = m->fixed_heading ? 0. : s->wing.yaw_offset;
-        y->yaw_ref += blend * (correction - s->crab);
-        /* Subtract estimated lateral body force before requesting bank.
-         * The ground curvature and wind triangle already enter guidance. */
-        double limit = y->wing.lateral_limit;
-        double fixed = bound(y->wing.track.lateral - side, -limit, limit);
-        lateral += y->wing.lateral_blend * (fixed - lateral);
-        yaw_dot += blend * (y->wing.rate_ff - yaw_dot);
+void blend_lateral(const F11Law& state, const F11Sense& sample, const F11Flight *flight,
+                   OtWingCommand& wing, LateralReference& ref)
+{
+    // 航向与滚转分开交接。先扣除机身侧向力，再决定需要的坡度。
+    // Heading and bank transfer independently. The aerodynamic side
+    // force already acts on the aircraft and must be counted only once.
+    if (wing.blend > 0.) {
+        const double offset = sample.fixed_heading ? 0. : state.wing.yaw_offset;
+        ref.yaw_rad += wing.heading_blend * (offset - state.crab);
+        ref.yaw_rate_rad_s += wing.heading_blend * (wing.rate_ff - ref.yaw_rate_rad_s);
+        const double limit = wing.lateral_limit;
+        const double bank = bound(wing.track.lateral - ref.side_force_mps2, -limit, limit);
+        ref.bank_accel_mps2 += wing.lateral_blend * (bank - ref.bank_accel_mps2);
+        ref.vertical_mps2 += wing.lateral_blend * (wing.load.vertical_mps2 - F11_G);
     }
-    if (s->wing.started)
-        y->yaw_ref = rm11_atan2(rm11_sin(y->yaw_ref), rm11_cos(y->yaw_ref));
-    if (flight && flight->request.heading_limit > 0.) {
-        double limit = flight->request.heading_limit;
-        if (fabs(y->yaw_ref) > limit) {
-            y->wing.flags |= OT_WIND_LIMIT;
-            y->yaw_ref = bound(y->yaw_ref, -limit, limit);
-            if (yaw_dot * y->yaw_ref > 0.)
-                yaw_dot = 0.;
-        }
+    if (state.wing.started)
+        ref.yaw_rad = rm11_atan2(rm11_sin(ref.yaw_rad), rm11_cos(ref.yaw_rad));
+    if (!flight || flight->request.heading_limit <= 0.)
+        return;
+    const double limit = flight->request.heading_limit;
+    if (fabs(ref.yaw_rad) > limit) {
+        wing.flags |= OT_WIND_LIMIT;
+        ref.yaw_rad = bound(ref.yaw_rad, -limit, limit);
+        if (ref.yaw_rate_rad_s * ref.yaw_rad > 0.)
+            ref.yaw_rate_rad_s = 0.;
     }
-#else
-    (void)flight;
-#endif
-    s->roll_ref = rate_limit(s->roll_ref, rm11_atan2(lateral, F11_G), .30);
-    y->roll_ref = s->roll_ref;
-    double directional = smooth(m->speed, 12., 32.);
-    double rate = yaw_dot * rm11_cos(e->rpy[1]);
-#if defined(OT_RATE_PID) && OT_RATE_PID
-    /* Factor the original course-rate feed-forward and scheduled attitude
-     * term into FRD rate targets. Keep inertial coupling outside the PID. */
+}
+
+bool rate_demand(F11Law& state, const F11Sense& sample, const F11Action& action,
+                 const AirframeEstimate& air, const F11Flight *flight, double yaw_rate,
+                 double acceleration[3])
+{
+    const double directional = smooth(sample.speed, 12., 32.);
     const double kp[3] = {10., 10., 1.8 + 1.4 * directional};
-    double heading_error = y->yaw_ref - e->rpy[2];
-    if (s->wing.started)
-        heading_error = rm11_atan2(rm11_sin(heading_error), rm11_cos(heading_error));
-    double command[3] = {3.6 * (s->roll_ref - e->rpy[0]) - yaw_dot * rm11_sin(e->rpy[1]),
-                         3.6 * (s->pitch_ref - e->rpy[1]) + rate * rm11_sin(e->rpy[0]),
-                         (1.08 + 2.72 * directional) / kp[2] * heading_error +
-                             rate * rm11_cos(e->rpy[0])};
-    if (flight && y->wing.mode != OT_FALLBACK) {
-        OtAttitudeInput goal_attitude = {.roll = s->roll_ref,
-                                         .pitch = s->pitch_ref,
-                                         .yaw = y->yaw_ref,
-                                         .yaw_rate = yaw_dot,
-                                         .heading_gain = (1.08 + 2.72 * directional) / kp[2]};
-        for (unsigned j = 0; j < 4; ++j)
-            goal_attitude.q[j] = m->nav.q[j];
-        OtAttitude geometric;
-        if (!ot_attitude(&goal_attitude, &geometric))
+    const double heading_gain = (1.08 + 2.72 * directional) / kp[2];
+    double command[3]{};
+    if (flight && action.wing.mode != OT_FALLBACK) {
+        OtAttitudeInput desired = {.roll = state.roll_ref,
+                                   .pitch = state.pitch_ref,
+                                   .yaw = action.yaw_ref,
+                                   .yaw_rate = yaw_rate,
+                                   .heading_gain = heading_gain};
+        for (unsigned i = 0; i < 4; ++i)
+            desired.q[i] = sample.nav.q[i];
+        OtAttitude geometric{};
+        if (!ot_attitude(&desired, &geometric))
             return false;
-        for (unsigned j = 0; j < 3; ++j)
-            command[j] = geometric.body_rate[j];
+        for (unsigned i = 0; i < 3; ++i)
+            command[i] = geometric.body_rate[i];
+    } else {
+        // Preserve the separately bounded fallback and historical path.
+        const double projected = yaw_rate * rm11_cos(air.rpy[1]);
+        double error = action.yaw_ref - air.rpy[2];
+        if (state.wing.started)
+            error = rm11_atan2(rm11_sin(error), rm11_cos(error));
+        command[0] = 3.6 * (state.roll_ref - air.rpy[0]) - yaw_rate * rm11_sin(air.rpy[1]);
+        command[1] = 3.6 * (state.pitch_ref - air.rpy[1]) + projected * rm11_sin(air.rpy[0]);
+        command[2] = heading_gain * error + projected * rm11_cos(air.rpy[0]);
     }
-    double accel[3];
-    if (!ot_rate_step(&s->rate, OT_CONVERSION_RATE, command, om, kp, accel))
+    return ot_rate_step(&state.rate, OT_CONVERSION_RATE, command, sample.nav.omega, kp,
+                        acceleration);
+}
+#else
+void historical_rate_demand(const F11Law& state, const F11Sense& sample, const F11Action& action,
+                            const AirframeEstimate& air, double yaw_rate, double accel[3])
+{
+    const auto& omega = sample.nav.omega;
+    const double directional = smooth(sample.speed, 12., 32.);
+    const double projected = yaw_rate * rm11_cos(air.rpy[1]);
+    accel[0] =
+        36. * (state.roll_ref - air.rpy[0]) - 10. * (omega[0] + yaw_rate * rm11_sin(air.rpy[1]));
+    accel[1] =
+        36. * (state.pitch_ref - air.rpy[1]) - 10. * (omega[1] - projected * rm11_sin(air.rpy[0]));
+    accel[2] = (1.08 + 2.72 * directional) * (action.yaw_ref - air.rpy[2]) -
+               (1.8 + 1.4 * directional) * (omega[2] - projected * rm11_cos(air.rpy[0]));
+}
+#endif
+
+bool attitude(F11Law& state, const F11Sense& sample, const F11Target& target,
+              const AirframeEstimate& air, [[maybe_unused]] const F11Flight *flight,
+              F11Action& action)
+{
+    // 1. Build a ground-track reference, then transfer heading and bank.
+    auto ref = rotor_reference(state, sample, target, air);
+#if defined(OT_RATE_PID) && OT_RATE_PID
+    blend_lateral(state, sample, flight, action.wing, ref);
+#endif
+    action.yaw_ref = ref.yaw_rad;
+    const double bank = rm11_atan2(ref.bank_accel_mps2, ref.vertical_mps2);
+    state.roll_ref = rate_limit(state.roll_ref, bank, .30);
+    action.roll_ref = state.roll_ref;
+
+    // 2. Convert the attitude request to angular acceleration.
+    double accel[3]{};
+#if defined(OT_RATE_PID) && OT_RATE_PID
+    if (!rate_demand(state, sample, action, air, flight, ref.yaw_rate_rad_s, accel))
         return false;
 #else
-    double accel[3] = {
-        36. * (s->roll_ref - e->rpy[0]) - 10. * (om[0] + r->course_rate * rm11_sin(e->rpy[1])),
-        36. * (s->pitch_ref - e->rpy[1]) - 10. * (om[1] - rate * rm11_sin(e->rpy[0])),
-        -(1.08 + 2.72 * directional) * (e->rpy[2] - y->yaw_ref) -
-            (1.8 + 1.4 * directional) * (om[2] - rate * rm11_cos(e->rpy[0]))};
+    historical_rate_demand(state, sample, action, air, ref.yaw_rate_rad_s, accel);
 #endif
-    for (unsigned i = 0; i < 3; i++) {
-        unsigned j = (i + 1) % 3, k = (i + 2) % 3;
-        y->demand[i + 1] = inertia[i] * accel[i] + (inertia[k] - inertia[j]) * om[j] * om[k];
+
+    // 3. Apply rigid-body coupling exactly once before allocation.
+    const auto& omega = sample.nav.omega;
+    for (unsigned i = 0; i < 3; ++i) {
+        const unsigned j = (i + 1) % 3, k = (i + 2) % 3;
+        action.demand[i + 1] =
+            inertia[i] * accel[i] + (inertia[k] - inertia[j]) * omega[j] * omega[k];
     }
     return true;
 }
+} // namespace
 static bool allocate(const F11Sense *m, const AirframeEstimate *e, const F11Effort *request,
                      const F11Flight *flight, F11Action *y)
 {
@@ -625,7 +690,7 @@ static bool control(F11Law *state, const F11Sense *m, const F11Target *target, d
         result.force_goal = request->demand[0];
     } else {
         longitudinal(next, *m, *target, e, climb_accel, result);
-        if (!attitude(&next, m, target, &e, flight, &result))
+        if (!attitude(next, *m, *target, e, flight, result))
             return false;
     }
     if (!allocate(m, &e, request, flight, &result))

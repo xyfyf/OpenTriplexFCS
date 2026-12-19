@@ -21,7 +21,9 @@ enum OtModeFlag {
     OT_REJOINING = 128u,
     OT_SELECTION_INTERRUPTED = 256u,
     OT_COURSE_LIMITED = 512u,
-    OT_SPEED_LIMITED = 1024u
+    OT_SPEED_LIMITED = 1024u,
+    OT_SELECTION_LOW_AIRSPEED = 2048u,
+    OT_SELECTION_HIGH_AIRSPEED = 4096u
 };
 enum { OT_SELECTION_MAX_AGE = 40 };
 
@@ -39,6 +41,9 @@ typedef struct {
     OtTrackSample ground;
     double wind_down, distance_to_gate;
     unsigned established; /* acquired wing authority, no active protection */
+    /* The triplex pilot supplies a lane-specific lift floor. A zero
+     * value keeps the standalone kinematic director's lower limit off. */
+    double min_tas_mps;
 } OtModeInput;
 
 typedef struct {

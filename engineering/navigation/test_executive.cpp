@@ -74,6 +74,24 @@ void lifecycle()
     assert(executive.expected_frame() == 0);
 }
 
+void require_cruise_review()
+{
+    static FlightExecutive executive;
+    Alignments initial{};
+    initial.fill(alignment());
+    assert(executive.align(initial));
+    auto config = configuration();
+    config.cruise = CruiseConditions{.wind_mps = {.north = 12.}, .density_kg_m3 = 1.225};
+    assert(executive.start(config, aircraft, plan(), hover()) == Activation::CruiseRestricted);
+    assert(executive.cruise_review().legs[0].has(CruiseLimit::LowLift));
+    assert(executive.phase() == ExecutivePhase::Aligned);
+    config.cruise->wind_mps = {};
+    assert(executive.start(config, aircraft, plan(), hover()) == Activation::Ready);
+    assert(executive.cruise_review().accepted());
+    executive.stop();
+    assert(executive.cruise_review().status == ReviewStatus::NotRequested);
+}
+
 void staged_commit()
 {
     static FlightExecutive executive;
@@ -244,6 +262,7 @@ void wrap_and_jitter()
 int main()
 {
     lifecycle();
+    require_cruise_review();
     staged_commit();
     rejection_is_atomic();
     feedback_and_navigation();

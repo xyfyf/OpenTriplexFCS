@@ -2,6 +2,9 @@
  * Research actuator movement limits. The QP and its independent physical
  * check see the same publication. No post-allocation clipping. */
 #include "tilt_internal.h"
+#if defined(OT_RATE_PID) && OT_RATE_PID
+#include "RotorSupport.hpp"
+#endif
 
 bool f11_bounds(const F11Actuators *a)
 {
@@ -19,7 +22,7 @@ bool f11_bounds(const F11Actuators *a)
 #if defined(OT_RATE_PID) && OT_RATE_PID
 /* Up to 40 kN/s per healthy station and 2.8 rad/s per free surface.
  * A newly lost station or reduced power cap overrides the downward step. */
-static const double thrust_step = 200., surface_step = .014;
+static constexpr double thrust_step = F11_THRUST_STEP_N, surface_step = F11_SURFACE_STEP_RAD;
 void f11_reacquire(F11Law *s, unsigned intent, uint32_t frame)
 {
     OtWing *w = &s->wing;
@@ -95,7 +98,24 @@ static bool credible_guidance(const OtWingCommand& wing)
     const auto& track = wing.track;
     const double pi = 2. * F11_HALF_PI;
     const unsigned track_flags = OT_BANK_LIMIT | OT_WIND_LIMIT | OT_OUTSIDE_PATH;
-    if ((track.flags & ~track_flags) || (track.flags & ~wing.flags) || (wing.flags & ~65535u))
+    if ((track.flags & ~track_flags) || (track.flags & ~wing.flags) ||
+        (wing.flags &
+         ~static_cast<unsigned>(65535u | OT_LIFT_FORECAST | OT_CLIMB_LIMIT | OT_ALLOCATION_LIMIT |
+                                OT_ROTOR_SHORTFALL | OT_TILT_SUPPORT_LIMIT)))
+        return false;
+    // Recheck load sharing without the scheduler's pressure calculation.
+    // Positive vertical acceleration cannot be counted twice as bank margin.
+    const auto& load = wing.load;
+    if (!valid(load.forecast_axial_mps, 0., 100.) ||
+        !valid(load.forecast_reserve, 0., wing.reserve) || !valid(load.available_mps2, 0., 80.) ||
+        !valid(load.climb_limit_mps2, 0., 2.) || !valid(load.vertical_mps2, F11_G, F11_G + 2.) ||
+        !valid(load.requested_turn_mps2, -5., 5.) || !valid(load.tas_floor_mps, 0., 76.) ||
+        !valid(load.tas_rate_feed_mps2, -3., 3.) ||
+        load.vertical_mps2 != F11_G + fmax(0., wing.vertical_accel) ||
+        (wing.blend > 0. && wing.vertical_accel > load.climb_limit_mps2) ||
+        (wing.lateral_blend > 0. && fabs(track.lateral) > wing.lateral_limit) ||
+        (wing.lateral_limit > 0. &&
+         rm11_hypot(load.vertical_mps2, wing.lateral_limit) > load.available_mps2 + 1.e-9))
         return false;
     return valid(track.course, -pi, pi) && valid(track.bearing, -pi, pi) &&
            valid(track.yaw, -pi, pi) && valid(track.curvature, -.02, .02) &&
@@ -171,6 +191,20 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
         return false;
     if (degraded)
         return !y->slew_mask && y->wing.blend == 0.;
+    // The scheduler cannot loosen its own ceiling after the vote. Rebuild
+    // the support estimate from the original sample and publication.
+    OtRotorSupport expected{};
+    const auto& reported = y->wing.rotor;
+    if (!opentriplex::rotor_support(*m, *last, expected) || reported.active != 1u ||
+        reported.can_support != expected.can_support ||
+        reported.tilt_ceiling != expected.tilt_ceiling ||
+        reported.measured_fraction != expected.measured_fraction ||
+        reported.combined_fraction != expected.combined_fraction ||
+        reported.thrust_bound_n != expected.thrust_bound_n ||
+        y->wing.tilt_ceiling > expected.tilt_ceiling ||
+        (y->wing.mode == OT_RELOAD && y->wing.tilt_ceiling > last->tilt[0]) ||
+        (!expected.can_support && !(y->wing.flags & OT_ROTOR_SHORTFALL)))
+        return false;
     const double rate = y->wing.mode == OT_RELOAD ? .30 : .34;
     const double step = rate * F11_DT;
     if (y->wing.tilt_rate != rate)

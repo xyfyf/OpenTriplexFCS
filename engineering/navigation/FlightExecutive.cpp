@@ -44,13 +44,13 @@ bool valid_movement(const Actuators& before, const Actuators& next, unsigned mod
         const double thrust = next.thrust_newtons[i];
         const double tilt = next.tilt_radians[i];
         if (tilt != next.tilt_radians[0] ||
-            std::abs(thrust - before.thrust_newtons[i]) > 200. + 1.e-9 ||
+            std::abs(thrust - before.thrust_newtons[i]) > F11_THRUST_STEP_N + 1.e-9 ||
             std::abs(tilt - before.tilt_radians[i]) > max_tilt_change + 1.e-12)
             return false;
     }
     for (unsigned i = 0; i < F11_SURFACES; ++i) {
         const double angle = next.surface_radians[i];
-        if (std::abs(angle - before.surface_radians[i]) > .014 + 1.e-12)
+        if (std::abs(angle - before.surface_radians[i]) > F11_SURFACE_STEP_RAD + 1.e-12)
             return false;
     }
     return true;
@@ -78,11 +78,17 @@ Activation FlightExecutive::start(const ExecutiveConfig& config, const Aircraft&
 {
     if (phase_ != ExecutivePhase::Aligned)
         return Activation::NotAligned;
+    cruise_ = {};
     if (!config.epoch ||
         (last_epoch_ && (config.epoch == last_epoch_ || config.epoch - last_epoch_ >= 0x80000000u)))
         return Activation::InvalidEpoch;
 
     // Only consume an epoch after all components have been initialized.
+    if (config.cruise) {
+        cruise_ = review_cruise(aircraft, route, *config.cruise);
+        if (!cruise_.accepted())
+            return Activation::CruiseRestricted;
+    }
     PowerBudget power{};
     if (!power.start(config.power, previous, config.first_release_us))
         return Activation::InvalidPower;
@@ -139,9 +145,13 @@ bool FlightExecutive::valid_proposal() const noexcept
         if (!sample.qualified || sample.frame != out.frame)
             return false;
     }
-    if (out.mode >= OT_FALLBACK || out.route_phase > OT_HOLD ||
-        (out.protection_flags & OT_NO_AUTHORITY) || !in_range(out.energy_weight, 0., 1.) ||
-        !in_range(out.bank_weight, 0., out.energy_weight) ||
+    if (out.mode >= OT_FALLBACK || out.route_phase > OT_HOLD || out.leg >= OT_MAX_LEGS ||
+        (out.selected_axes | out.rejoining_axes) > 7u || (out.selected_axes & out.rejoining_axes) ||
+        out.slew_mask >= (1u << F11_EFFECTORS) || !std::isfinite(out.residual_thrust_n) ||
+        !std::isfinite(out.residual_torque_nm.forward) ||
+        !std::isfinite(out.residual_torque_nm.right) ||
+        !std::isfinite(out.residual_torque_nm.down) || (out.protection_flags & OT_NO_AUTHORITY) ||
+        !in_range(out.energy_weight, 0., 1.) || !in_range(out.bank_weight, 0., out.energy_weight) ||
         !in_range(out.heading_weight, 0., out.energy_weight) ||
         !in_range(out.target_height_m, 2., 80.) ||
         !in_range(out.target_ground_speed_mps, 0., 80.) ||
@@ -150,6 +160,20 @@ bool FlightExecutive::valid_proposal() const noexcept
         !in_range(out.target_true_airspeed_mps, 0., 77.) || !in_range(out.roll_rad, -.24, .24) ||
         !in_range(out.pitch_rad, -.24, .24) ||
         !in_range(out.yaw_rad, -2. * F11_HALF_PI, 2. * F11_HALF_PI))
+        return false;
+    const auto& performance = out.wing;
+    const auto& air = estimates_.lanes[out.selected_lane].air;
+    const double step = (out.mode == OT_RELOAD ? .30 : .34) * F11_DT;
+    const double ceiling = std::max(performance.tilt_ceiling_rad, previous_.tilt_radians[0] - step);
+    if (!performance.within_limits() || performance.forecast_axial_mps > air.axial_speed_mps ||
+        performance.combined_support_fraction !=
+            air.wing_support_fraction + performance.measured_rotor_fraction ||
+        (!performance.level_support_possible && !(out.protection_flags & OT_ROTOR_SHORTFALL)) ||
+        out.target_true_airspeed_mps < performance.min_true_airspeed_mps ||
+        (out.bank_weight > 0. &&
+         std::abs(performance.lateral_mps2) > performance.lateral_limit_mps2) ||
+        out.command.tilt_radians[0] > ceiling + 1.e-12 ||
+        (out.mode == OT_RELOAD && out.command.tilt_radians[0] > previous_.tilt_radians[0]))
         return false;
     return valid_movement(previous_, out.command, out.mode);
 }
@@ -282,6 +306,7 @@ void FlightExecutive::stop() noexcept
     estimates_ = {};
     pending_ = {};
     power_ = {};
+    cruise_ = {};
     previous_ = {};
     nominal_us_ = last_clock_us_ = 0;
     remaining_age_us_ = {};

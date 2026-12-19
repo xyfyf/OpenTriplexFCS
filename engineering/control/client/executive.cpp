@@ -17,6 +17,8 @@ int main()
                              .capacity_kj = 20.,
                              .initial_credit_kj = 10.,
                              .recharge_fraction = .50});
+    // Optional preflight check for the planned wing-borne segments.
+    config.cruise = CruiseConditions{.density_kg_m3 = 1.225};
     if (!executive.align(example::initial_alignment()))
         return 1;
     if (executive.start(config, example::aircraft, example::local_route(), example::hover()) !=

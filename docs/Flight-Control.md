@@ -129,6 +129,8 @@ During a turn, true airspeed selection uses the course reachable on this tick, i
 
 ## Flight phases and authority
 
+The [tilt and fixed-wing guide](Transition.md) walks through a cruise review, rotor support, airspeed prediction, the shared lift budget and the reasons for refusing a selection. Rebuild library and clients together after changes to the public structures.
+
 The route describes the requested maneuver. Measured lift and control authority determine which law can act on each axis. The following limits describe the local research model.
 
 | [Mode](../engineering/control/conversion.cpp) | Decision and output |
