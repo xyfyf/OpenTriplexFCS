@@ -34,6 +34,11 @@ struct Actuators {
     // Shared numeric and travel limits for commands and measured feedback.
     // Agreement, freshness and allowed movement require separate checks.
     [[nodiscard]] bool within_limits() const noexcept;
+    [[nodiscard]] bool valid_command() const noexcept;
+
+    // 仅用于相邻两帧的指令。实测角度允许各站不同。
+    // Check one 5 ms command step. Feedback can have unequal tilt angles.
+    [[nodiscard]] bool follows(const Actuators& previous, unsigned mode) const noexcept;
 };
 
 struct Aircraft {

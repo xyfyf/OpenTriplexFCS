@@ -19,6 +19,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/flight_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
+"$b/client/link_client"
 ```
 
 ```cmake
@@ -26,6 +27,7 @@ find_package(OpenTriplex CONFIG REQUIRED)
 target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
+target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
 ```
 
 该目标导出 `OT_RATE_PID=1` 布局并链接数学库。所有编译单元必须使用同一 ABI。禁止直接序列化结构体填充字节或混用历史头文件。Windows 上两次配置均可加上 [Zig 构建选项](../runtime/CMAKE.md)。
@@ -60,6 +62,10 @@ flowchart TD
     K -->|published| O
     K -->|inhibited| X[No new output]
     O --> Y[Published command history]
+    O -->|optional A and B| RX[Compare complete command copies]
+    RX -->|take once| ACT[External application and observation]
+    ACT --> FB[Pair measured readbacks by ticket and time]
+    FB -->|next sample| Z
     Y --> Z[Actuator feedback check]
     Z -->|eligible lanes| G
     O -->|previous publication| A
@@ -153,6 +159,25 @@ if (suite.initialize(bus, config) == S_OK) {
 [供电计算](../engineering/control/test_power_budget.cpp)使用上一指令、投票通道读回、候选指令与外部给定的轴向空速上界估算功率上界。超过持续额定功率时，超出的千瓦数乘持续秒数，得到消耗的千焦数。低于持续额定功率时，只按配置比例恢复余额。预留量覆盖到下一帧的最晚发布时间。[研究模型](../runtime/src/supply11.cpp)无法推断电池电量、电机温度或供电丢失后的安全动作。[软件提交](../engineering/navigation/test_executive.cpp)不能证明设备收到指令、认证许可来源、代替后台看门狗或保证锁定后飞机安全。
 
 [局部投影](../engineering/navigation/LocalProjection.cpp)使用固定的纬度比例、跨越 ±180° 的经度差和平均海平面高度。GNSS 与航线使用相同的局部坐标。组合入口拒绝对准原点不一致、航段或盘旋极值超出 ±5 公里以及新制动线终点越界的情况。可对照[跨经线和盘旋用例](../engineering/navigation/test_projection.cpp)。这些限制仅覆盖局部几何范围，跟踪误差与障碍物需另行检查。
+
+### 怎样区分已送达和已测到动作
+
+运行 [`link_client`](../engineering/control/client/link.cpp) 可读到两帧固定输入。首帧由外部提供初始读数，第二帧接收关联上一条指令的测量。下面采用示例逻辑时钟，单位为微秒，通道掩码 `7` 表示三路都参与。
+
+```text
+published_us=8300 delivered_us=8410 readback_lanes=7 tracking_lanes=7 next_frame=1
+```
+
+| 步骤 | 关键判断 |
+|---|---|
+| [编码](../engineering/navigation/ActuatorPackets.cpp) | 只有发布成功才把 `Publication` 交给 `expect` 和 `encode_command`。两条路径各携带整套指令。编码器检查字段，无法验证调用者身份和许可来源。 |
+| [接收](../engineering/navigation/CommandReceiver.cpp) | 用实际路径和到达时刻调用 `receive`。接收端复查跨帧运动限制，两路一致后 `take` 只交付一次。两路都没消息也要轮询。有效报文冲突、时钟倒退或超时会锁定，须用新代次重启。 |
+| [读回](../engineering/navigation/ReadbackCollector.cpp) | 每个来源提供实测值、已执行指令标识、共同的执行时刻和各自的采样时刻。另行提供采样时对应的机翼承载和风。`attach` 需要每个来源的 A、B 两路相符，且至少两个来源确认同一次执行。 |
+| [核对](../engineering/navigation/ActuatorMonitor.cpp) | 只有 `attached()` 为真才能继续下一次 `prepare`。随后对整组实测向量做一致性和跟踪检查。调用失败时缓冲区可能仍有旧数据，禁止继续转发。 |
+
+[接口](../engineering/navigation/ActuatorLink.hpp)假定从发布到交付和执行最多 500 µs，最晚必须早于名义采样后 4,000 µs，下一次采样为 5,000 ± 1,000 µs。按同一可回绕时钟顺序调用，重复使用帧号前要开启新的非零代次。单条指令路径丢失会阻止交付，读回端则可以排除一个异常来源。这些是主机研究假设，尚未验证实际总线、执行器锁存、物理隔离或故障后的安全飞行。
+
+[OTAL v1](../engineering/navigation/test_actuator_link.cpp) 采用 164 字节大端报文。0–7 字节存放 `OTAL`、版本、类型、路径和来源。8–19 字节存放代次、帧号和发布或采样时刻。指令用 20–22 字节携带表决掩码、隔离掩码和模式。读回用 20–31 字节携带执行时刻、按 A 路计算的指令 CRC 和观测故障掩码。未用字段置零。32–159 字节按顺序保存 6 个推力、6 个倾转角和 4 个舵角，均为 binary64。末尾 CRC-32C 覆盖前 160 字节。已有[台架协议](../hardware/sil/transport12.h)传输表决前的提案，两种格式不兼容。
 
 ## 空中悬停出发与到达
 

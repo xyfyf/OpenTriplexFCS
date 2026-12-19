@@ -47,5 +47,8 @@ set(computer_sources
     engineering/navigation/NavigationLane.cpp
     engineering/navigation/FlightComputer.cpp
     engineering/navigation/ActuatorMonitor.cpp
+    engineering/navigation/ActuatorPackets.cpp
+    engineering/navigation/CommandReceiver.cpp
+    engineering/navigation/ReadbackCollector.cpp
     engineering/navigation/FlightExecutive.cpp
 )

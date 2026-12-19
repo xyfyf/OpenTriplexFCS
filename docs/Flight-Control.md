@@ -19,6 +19,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/flight_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
+"$b/client/link_client"
 ```
 
 ```cmake
@@ -26,6 +27,7 @@ find_package(OpenTriplex CONFIG REQUIRED)
 target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
+target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
 ```
 
 The target exports the `OT_RATE_PID=1` layout and links the math library. Keep all translation units on the same ABI. Do not serialize struct padding or mix historical and current headers. For Windows builds add the [Zig flags](../runtime/CMAKE.md) to both configure commands.
@@ -60,6 +62,10 @@ flowchart TD
     K -->|published| O
     K -->|inhibited| X[No new output]
     O --> Y[Published command history]
+    O -->|optional A and B| RX[Compare complete command copies]
+    RX -->|take once| ACT[External application and observation]
+    ACT --> FB[Pair measured readbacks by ticket and time]
+    FB -->|next sample| Z
     Y --> Z[Actuator feedback check]
     Z -->|eligible lanes| G
     O -->|previous publication| A
@@ -153,6 +159,25 @@ For a nominal sample at 5,000 µs the permitted publication interval is **[8,200
 [Power accounting](../engineering/control/test_power_budget.cpp) bounds the load using the previous vector, voting readbacks, the proposal and a supplied upper bound on axial speed. Above the continuous rating, excess kW times elapsed seconds consumes kJ. Below it, only the configured fraction of unused power restores credit. The check covers the next frame's deadline. The [synthetic model](../runtime/src/supply11.cpp) cannot infer battery state, motor temperature or a safe response to a failed supply. The [software transaction](../engineering/navigation/test_executive.cpp) cannot acknowledge device delivery, authenticate a permit, run a watchdog in the background or guarantee a safe aircraft state after an inhibit.
 
 The [local projection](../engineering/navigation/LocalProjection.cpp) uses a fixed latitude scale, wrapped longitude and mean sea level heights. GNSS and the route use the same local axes. The computer rejects mismatched alignment origins, legs or orbit extrema outside ±5 km and a new braking line ending outside that chart. See the [dateline and orbit cases](../engineering/navigation/test_projection.cpp). These are local geometric limits. Tracking errors and obstacles require separate checks.
+
+### How delivery and feedback differ
+
+Run [`link_client`](../engineering/control/client/link.cpp) with two fixed input frames. The first uses independent bootstrap readings. The second consumes observations associated with its predecessor. The result uses the example clock in microseconds. A lane mask of `7` means all three lanes.
+
+```text
+published_us=8300 delivered_us=8410 readback_lanes=7 tracking_lanes=7 next_frame=1
+```
+
+| Step | What to check |
+|---|---|
+| [Encode](../engineering/navigation/ActuatorPackets.cpp) | Pass a successful `Publication` to `expect` and `encode_command`. Both paths carry the entire vector. The encoder checks fields but cannot authenticate a caller or prove permission. |
+| [Receive](../engineering/navigation/CommandReceiver.cpp) | Call `receive` with the actual arrival path and time. The receiver checks motion on receipt. Once the two payloads agree, `take` returns the vector once. Poll even if both paths are silent. A mismatch, clock reversal or missed deadline inhibits further delivery until a new epoch. |
+| [Read back](../engineering/navigation/ReadbackCollector.cpp) | Each source supplies actual measured values, the applied command stamp, a shared application time and its own sample time. Supply wing load and wind separately at the sample time. `attach` needs both paths per source and at least two sources matching the same application event. |
+| [Inspect](../engineering/navigation/ActuatorMonitor.cpp) | Call the next `prepare` only after `attached()`. The monitor compares complete measured vectors and checks tracking. A refused call can leave old data in its destination. Do not forward them. |
+
+The [interface](../engineering/navigation/ActuatorLink.hpp) assumes a delivery and application budget of 500 µs from publication, with a hard cutoff 4,000 µs after nominal sampling. The next sample is due at 5,000 ± 1,000 µs. Calls use one serial, wrapping clock. Start a new nonzero epoch before reusing a frame number. Losing one command path blocks this receiver. A collector may exclude a single failed observation source. These assumptions are for host research. No physical bus, actuator latch, fault isolation or safe continuation is demonstrated.
+
+[OTAL v1](../engineering/navigation/test_actuator_link.cpp) uses 164 bytes in network byte order. Bytes 0–7 hold `OTAL`, version, kind, path and source. Bytes 8–19 hold epoch, frame and publication or sample time. The command uses bytes 20–22 for voters, isolation mask and mode. The readback uses bytes 20–31 for application time, command CRC normalized to path A and observation fault mask. Unused fields are zero. Bytes 32–159 contain 6 thrust, 6 tilt and 4 surface values as binary64. CRC-32C covers the first 160 bytes. The separate [bench protocol](../hardware/sil/transport12.h) carries pre-vote offers and has a different layout.
 
 ## Airborne departure and arrival
 

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A single supervised frame. No sleep, hardware driver or vehicle model.
-#include "ExampleInputs.hpp"
-#include <FlightExecutive.hpp>
+#include "ExampleExecutive.hpp"
 #include <cstdio>
 
 using namespace opentriplex;
@@ -11,14 +10,7 @@ int main()
     // 1. Supply an explicit boot epoch, a common time base and example
     // electrical ratings. Zero-initialized ratings cannot enable output.
     static FlightExecutive executive;
-    ExecutiveConfig config{.epoch = 1, .first_frame = 0, .first_release_us = example::tick_us};
-    config.power.zones.fill({.continuous_kw = 400.,
-                             .peak_kw = 600.,
-                             .capacity_kj = 20.,
-                             .initial_credit_kj = 10.,
-                             .recharge_fraction = .50});
-    // Optional preflight check for the planned wing-borne segments.
-    config.cruise = CruiseConditions{.density_kg_m3 = 1.225};
+    const auto config = example::configuration();
     // Start at 12 m airborne. Hold until commanded to climb to the
     // 18 m departure fix. The optional arrival ends in a 4 m hover.
     auto route = example::local_route();
@@ -42,13 +34,7 @@ int main()
     // 3. In this example only, fixed data stand in for an outside grant,
     // supply monitor and clock. A ticket alone never grants permission.
     const auto opened = config.first_release_us + FlightExecutive::opens_us;
-    const ReleasePermit permit{.ticket = pending.ticket,
-                               .issued_us = opened,
-                               .authorized = true,
-                               .permitted_lanes = 7,
-                               .supply = {.available_kw = {600., 600., 600., 600.},
-                                          .powered_mask = 15,
-                                          .axial_speed_upper_mps = 5.}};
+    const auto permit = example::permit(pending.ticket, opened);
     Publication output{};
     const ReleaseReport report = executive.publish(permit, opened + 100, output);
     if (!report.published())

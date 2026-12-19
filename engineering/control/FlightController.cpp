@@ -161,6 +161,34 @@ bool Actuators::within_limits() const noexcept
     return f11_bounds(&raw);
 }
 
+bool Actuators::valid_command() const noexcept
+{
+    if (!within_limits())
+        return false;
+    for (double angle : tilt_radians)
+        if (angle != tilt_radians[0])
+            return false;
+    return true;
+}
+
+bool Actuators::follows(const Actuators& previous, unsigned mode) const noexcept
+{
+    if (mode >= OT_FALLBACK || !valid_command() || !previous.valid_command())
+        return false;
+    const double max_tilt_step = (mode == OT_RELOAD ? .30 : .34) * F11_DT;
+    for (unsigned i = 0; i < F11_STATIONS; ++i) {
+        const double change = tilt_radians[i] - previous.tilt_radians[i];
+        if ((mode == OT_RELOAD && change > 0.) || std::abs(change) > max_tilt_step + 1.e-12 ||
+            std::abs(thrust_newtons[i] - previous.thrust_newtons[i]) > F11_THRUST_STEP_N + 1.e-9)
+            return false;
+    }
+    for (unsigned i = 0; i < F11_SURFACES; ++i)
+        if (std::abs(surface_radians[i] - previous.surface_radians[i]) >
+            F11_SURFACE_STEP_RAD + 1.e-12)
+            return false;
+    return true;
+}
+
 bool WingDiagnostics::within_limits() const noexcept
 {
     return in_range(lift_ratio, 0., 10.) && in_range(forecast_lift_ratio, 0., lift_ratio) &&
@@ -207,14 +235,12 @@ StartStatus FlightController::start(const Aircraft& aircraft, const FlightPlan& 
     if (!route.geometry(geometry))
         return StartStatus::InvalidRoute;
 
-    const F11Actuators last = pack(previous);
-    if (!f11_bounds(&last))
+    const double starting_angle = previous.tilt_radians[0];
+    if (!previous.valid_command() ||
+        (route.entry == Entry::Hover ? starting_angle > .05 : starting_angle < 1.46))
         return StartStatus::InvalidPublication;
-    for (double angle : last.tilt) {
-        if (angle != last.tilt[0] || (route.entry == Entry::Hover ? angle > .05 : angle < 1.46))
-            return StartStatus::InvalidPublication;
-    }
 
+    const F11Actuators last = pack(previous);
     F11Pilot pilot{};
     if (f11_pilot_init(&pilot, &geometry, &last, first_frame) != OT_PLAN_OK)
         return StartStatus::InvalidRoute;

@@ -26,6 +26,8 @@ The project uses C++20. Choose the example that matches your input. Each returns
 | Calibrated inertial, pressure, magnetic and GNSS measurements plus independent feedback | [Sensor to command](engineering/control/client/computer.cpp) | [FlightComputer](engineering/navigation/FlightComputer.cpp) |
 | Calibrated measurements, actuator readback, an external permit and four available power limits | [Supervised publication](engineering/control/client/executive.cpp) | [FlightExecutive](engineering/navigation/FlightExecutive.cpp) |
 
+Follow the published vector in the [two-path example](engineering/control/client/link.cpp). It sends the same command over in-memory paths A and B and collects three separately supplied readbacks for the next frame.
+
 Follow the [control flow and operating limits](docs/Flight-Control.md) from the three estimates through [wing handover](engineering/control/conversion.cpp), [fixed-wing modes](engineering/control/FixedWingModes.cpp) and [voting](runtime/src/pilot11.cpp). The [build guide](runtime/CMAKE.md) covers Windows and Linux. The commands below build just the two libraries and test fixed inputs.
 
 ```sh

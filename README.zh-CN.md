@@ -26,6 +26,8 @@
 | 标定后的惯性、气压、磁场和 GNSS 测量，加独立读回 | [从测量到指令](engineering/control/client/computer.cpp) | [FlightComputer](engineering/navigation/FlightComputer.cpp) |
 | 上述测量、外部许可和四个供电区的可用功率 | [检查后发布](engineering/control/client/executive.cpp) | [FlightExecutive](engineering/navigation/FlightExecutive.cpp) |
 
+想继续追踪指令的去向，可以读[双路收发示例](engineering/control/client/link.cpp)。它将同一条已发布指令送入 A、B 两条内存路径，收集三路独立给定的读回，再交给下一帧检查。
+
 按[飞控逻辑图和使用边界](docs/Flight-Control.zh-CN.md)顺着三路估计读到[倾转交接](engineering/control/conversion.cpp)、[固定翼飞行模式](engineering/control/FixedWingModes.cpp)和[三路表决](runtime/src/pilot11.cpp)。[构建指南](runtime/CMAKE.md)包含 Windows 和 Linux 步骤。下面的命令只编译两个库并检查固定输入。
 
 ```sh

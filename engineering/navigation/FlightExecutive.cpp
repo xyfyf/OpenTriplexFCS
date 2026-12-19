@@ -64,26 +64,6 @@ bool valid_vertical_guidance(const FlightOutput& output) noexcept
            in_range(r.reference_acceleration_mps2, -.5, .5);
 }
 
-bool valid_movement(const Actuators& before, const Actuators& next, unsigned mode) noexcept
-{
-    if (!next.within_limits())
-        return false;
-    const double max_tilt_change = (mode == OT_RELOAD ? .30 : .34) * F11_DT;
-    for (unsigned i = 0; i < F11_STATIONS; ++i) {
-        const double thrust = next.thrust_newtons[i];
-        const double tilt = next.tilt_radians[i];
-        if (tilt != next.tilt_radians[0] ||
-            std::abs(thrust - before.thrust_newtons[i]) > F11_THRUST_STEP_N + 1.e-9 ||
-            std::abs(tilt - before.tilt_radians[i]) > max_tilt_change + 1.e-12)
-            return false;
-    }
-    for (unsigned i = 0; i < F11_SURFACES; ++i) {
-        const double angle = next.surface_radians[i];
-        if (std::abs(angle - before.surface_radians[i]) > F11_SURFACE_STEP_RAD + 1.e-12)
-            return false;
-    }
-    return true;
-}
 } // namespace
 
 bool FlightExecutive::align(const Alignments& initial) noexcept
@@ -204,10 +184,9 @@ bool FlightExecutive::valid_proposal() const noexcept
         out.target_true_airspeed_mps < performance.min_true_airspeed_mps ||
         (out.bank_weight > 0. &&
          std::abs(performance.lateral_mps2) > performance.lateral_limit_mps2) ||
-        out.command.tilt_radians[0] > ceiling + 1.e-12 ||
-        (out.mode == OT_RELOAD && out.command.tilt_radians[0] > previous_.tilt_radians[0]))
+        out.command.tilt_radians[0] > ceiling + 1.e-12)
         return false;
-    return valid_movement(previous_, out.command, out.mode);
+    return out.command.follows(previous_, out.mode);
 }
 
 Preparation FlightExecutive::prepare(const MeasurementFrame& frame) noexcept
