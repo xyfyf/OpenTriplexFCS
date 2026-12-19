@@ -111,6 +111,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
         .protection_flags = transfer.flags,
         .slew_mask = action.slew_mask,
         .returning = result.brake != 0,
+        .diverted = result.target.diverted != 0,
         .target_height_m = result.target.altitude,
         .target_ground_speed_mps = result.target.speed,
         .target_climb_mps = result.target.climb,
@@ -153,6 +154,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
                 .level_support_possible = transfer.rotor.can_support != 0,
                 .flow = transfer.flow,
             },
+        .approach = result.target.approach,
     };
 }
 } // namespace
@@ -217,6 +219,7 @@ bool FlightPlan::geometry(OtRoute& route) const noexcept
         return false;
     route = {};
     route.count = count;
+    route.approach = approach;
     route.entry = entry == Entry::Hover ? OT_FROM_HOVER : OT_FROM_CRUISE;
     route.speed = cruise_ground_speed_mps;
     route.loiter_radius = final_orbit_radius_m;

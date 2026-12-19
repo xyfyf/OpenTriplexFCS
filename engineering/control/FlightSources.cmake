@@ -22,6 +22,8 @@ set(flight_sources
     engineering/control/CruiseReview.cpp
     engineering/control/plan.cpp
     engineering/control/route.cpp
+    engineering/control/StoppingDistance.cpp
+    engineering/control/FinalApproach.cpp
     engineering/control/FixedWingModes.cpp
     engineering/control/ReferenceProfile.cpp
     engineering/control/RotorDirector.cpp

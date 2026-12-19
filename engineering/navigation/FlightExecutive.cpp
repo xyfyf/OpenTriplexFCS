@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // 单帧发布事务 / A staged command is private until every release check passes.
 #include "FlightExecutive.hpp"
+#include "FinalApproach.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -156,6 +157,17 @@ bool FlightExecutive::valid_proposal() const noexcept
     }
     if (!valid_vertical_guidance(out))
         return false;
+    if (!valid_approach_report(out.approach) ||
+        (out.diverted &&
+         (out.approach.flags || out.route_phase < OT_BRAKE || out.rotor.clearance_lanes)))
+        return false;
+    if (out.approach.flags & OT_APPROACH_ACTIVE) {
+        if (out.route_phase < OT_BRAKE ||
+            out.target_ground_speed_mps != out.approach.reference_speed_mps || out.selected_axes ||
+            (out.route_phase == OT_HOLD && out.target_ground_speed_mps != 0.) ||
+            ((out.approach.flags & OT_APPROACH_RESTRICTED) && out.rotor.clearance_lanes))
+            return false;
+    }
     if (out.mode >= OT_FALLBACK || out.route_phase > OT_HOLD || out.leg >= OT_MAX_LEGS ||
         (out.selected_axes | out.rejoining_axes) > 7u || (out.selected_axes & out.rejoining_axes) ||
         out.slew_mask >= (1u << F11_EFFECTORS) || !std::isfinite(out.residual_thrust_n) ||

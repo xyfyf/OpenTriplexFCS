@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Controller-only input fixtures. No vehicle equations or fake timebase. */
 #include "pilot11.h"
+#include "FinalApproach.hpp"
 #include "vote11.h"
 #include <assert.h>
 #include <math.h>
@@ -395,8 +396,93 @@ static void flow_vote()
     }
 }
 
+static void terminal_pair()
+{
+    start(OT_FROM_HOVER, 0);
+    auto r = route(OT_FROM_HOVER);
+    r.approach = opentriplex::example_approach;
+    assert(f11_pilot_init(&pilot, &r, &in.lane[0].feedback, 0) == OT_PLAN_OK);
+    in.valid = 3;
+    accept();
+    for (unsigned i = 0; i < 2; ++i) {
+        pilot.lane[i].route = {.frame = 0,
+                               .started = 1,
+                               .phase = OT_BRAKE,
+                               .height = 12.,
+                               .entry_speed = 60.,
+                               .approach = {.active = 1}};
+        in.lane[i].nav.p[0] = 4199.8;
+        in.lane[i].nav.v[0] = i ? 1.26 : 1.24;
+        in.lane[i].speed = in.lane[i].nav.v[0];
+    }
+    accept();
+    assert(out.votes == 3 && out.target.phase == OT_BRAKE);
+    assert(out.gate_rule == F11_GATE_TERMINAL && out.realigned == 1);
+    in.lane[1].nav.v[0] = 1.24;
+    accept();
+    assert(out.target.phase == OT_HOLD && !out.realigned);
+    in.lane[0].nav.p[0] = 4203.01;
+    in.lane[1].nav.p[0] = 4202.99;
+    accept();
+    assert(out.gate_rule == F11_GATE_TERMINAL && out.realigned == 2);
+    assert(out.votes == 3 && (out.target.approach.flags & OT_APPROACH_RESTRICTED));
+    in.lane[0].nav.p[0] = in.lane[1].nav.p[0] = 4200.;
+    accept();
+    assert(out.target.approach.flags & OT_APPROACH_RESTRICTED);
+}
+
+static void final_gate()
+{
+    // Two healthy channels straddle the computed gate at identical
+    // positions. Only the gate changes. Neither measured speed is copied.
+    for (unsigned lanes : {3u, 7u}) {
+        start(OT_FROM_CRUISE, 0);
+        auto r = route(OT_FROM_CRUISE);
+        r.approach = opentriplex::example_approach;
+        assert(f11_pilot_init(&pilot, &r, &in.lane[0].feedback, 0) == OT_PLAN_OK);
+        in.valid = lanes;
+        accept();
+        for (unsigned i = 0; i < 3; ++i) {
+            in.lane[i].nav.p[0] = 2578.;
+            in.lane[i].nav.v[0] = i ? 60.05 : 60.;
+        }
+        accept();
+        assert(out.votes == lanes && out.target.phase == OT_BRAKE);
+        assert(out.gate_rule == F11_GATE_TERMINAL && out.realigned == 1);
+        assert(pilot.lane[0].route.approach.last_along_mps == 60.);
+        assert(pilot.lane[1].route.approach.last_along_mps == 60.05);
+    }
+
+    // The selected reference is not allowed to jump to the plan speed
+    // if an early, speed-dependent gate overtakes its rejoin.
+    start(OT_FROM_CRUISE, 0);
+    auto r = route(OT_FROM_CRUISE);
+    r.approach = opentriplex::example_approach;
+    assert(f11_pilot_init(&pilot, &r, &in.lane[0].feedback, 0) == OT_PLAN_OK);
+    accept();
+    for (unsigned i = 0; i < 3; ++i) {
+        auto& lane = pilot.lane[i];
+        lane.director = {.frame = 0,
+                         .axes = OT_SPEED_AXIS,
+                         .height_m = 12.,
+                         .speed_mps = 62.,
+                         .acceleration_mps2 = .2};
+        in.lane[i].nav.p[0] = 2500.;
+        in.lane[i].nav.v[0] = 62.;
+        in.lane[i].speed = 62. * cos(.13);
+    }
+    accept();
+    assert(out.target.diverted && !out.target.approach.flags && out.target.phase == OT_BRAKE);
+    assert(out.target.speed == 62. && out.target.acceleration == .2);
+    assert(out.guidance.flags & OT_SELECTION_INTERRUPTED);
+    accept();
+    assert(out.target.diverted && out.target.speed > 62.);
+}
+
 int main(void)
 {
+    terminal_pair();
+    final_gate();
     flow_vote();
     quarantine();
     bad_inputs();

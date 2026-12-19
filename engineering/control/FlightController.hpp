@@ -21,6 +21,7 @@ struct FlightPlan {
     double final_orbit_radius_m{}; // zero requests braking, positive turns clockwise
     Entry entry{Entry::Hover};
     RotorProcedure rotor{};
+    OtApproachLimits approach{}; // optional final straight, zero disables
 
     // Convert units and field names once for both review and activation.
     // ot_plan validates lengths, turn radii, bounds and height profiles.
@@ -92,6 +93,7 @@ struct FlightOutput {
     unsigned crossing_rule{}, realigned_mask{}, resynchronized_mask{};
     unsigned leg{}, route_phase{}, mode{}, protection_flags{}, slew_mask{};
     bool returning{};
+    bool diverted{}; // the early stop does not qualify for a planned arrival
     double target_height_m{}, target_ground_speed_mps{}, target_climb_mps{};
     double target_course_rad{}, target_true_airspeed_mps{};
     unsigned selected_axes{}, rejoining_axes{}, selection_flags{};
@@ -101,6 +103,7 @@ struct FlightOutput {
     BodyAxes residual_torque_nm{};
     WingDiagnostics wing{};
     RotorReport rotor{};
+    OtApproachReport approach{};
 };
 
 struct Decision {

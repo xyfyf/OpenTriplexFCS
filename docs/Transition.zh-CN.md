@@ -67,6 +67,28 @@ const CruiseReview review = review_cruise(aircraft, route, air);
 [WingLoad.cpp](../engineering/control/WingLoad.cpp)在竖直需求不变的假设下求计划坡度角的导数。控制权、航迹偏差和当前限幅会减小或抑制 `roll_feedforward_rad_s`。[姿态控制器](../engineering/control/attitude.cpp)把目标滚转轴转换到实测机体系。[解析用例](../engineering/control/test_turn_preview.cpp)核对左右转弯、短弧和盘旋跨圈时的公式。实际飞行表现仍待验证。
 
 
+## 从哪里开始减速返转
+
+[FinalApproach.cpp](../engineering/control/FinalApproach.cpp)根据**沿最后一段直线的实测地速**和距终点的有符号距离决定何时开始减速。编译航线前显式启用。参数全部为零时沿用按时间减速的路径。末端盘旋没有计划停车点。
+
+```cpp
+#include "FlightController.hpp"
+#include "FinalApproach.hpp"
+using namespace opentriplex;
+FlightPlan route{.count = 2, .cruise_ground_speed_mps = 60.,
+                 .entry = Entry::Cruise, .approach = example_approach};
+route.waypoints[0].height_m = 12.;
+route.waypoints[1] = {.north_m = 4200., .height_m = 12.};
+```
+
+示例中，地速为 60 米/秒，减速度在 3 秒内增至 1.2 米/秒²，保持 47 秒，再用 3 秒退回零。[StoppingDistance.cpp](../engineering/control/StoppingDistance.cpp)对三段分别解析积分，低速时使用没有匀减速段的三角形曲线。运动距离 1,590 米，加上 0.5 秒响应预留的 30 米和悬停捕获的 1 米，**在终点前 1,621 米触发**。航前检查按 64 米/秒预留更长的末段直线。数值均为研究假设，不能用来证明真实飞行器的制动能力。
+
+1. 看 `output.approach.gate_m` 获取触发距离。`margin_m` 为剩余距离减去含响应时间的估计减速距离。只有实测减速能缩短估计距离，计入的减速度不得超过指令值及能在停车前退出的上限。采样间隔超过 25 毫秒就取消这项抵扣。
+2. 每帧最多二分 18 次调整减速度。减速期间速度参考不再增加。参考归零且实测水平速度降到 1.25 米/秒及以下才进入 `OT_HOLD`。减速度刚退到零的那一帧，悬停位置环不能再使用一次加加速度余量。
+3. 两路相容通道跨越减速门的时刻不同时，取较早的减速时刻，转悬停则等两路都达标。三路按多数判断。各通道保留自己的地速和控制历史。若选模尚未交回控制权，就沿最后接受的切线减速并置位 `diverted`。
+4. 入口处剩余距离不足以完成减速、进入后地速超过预留上限、过快冲过终点或越过终点 3 米以上，都会锁存 `OT_APPROACH_RESTRICTED`，禁止原计划下降。已经下降时若丢失位置保持条件，则转入复飞。主动提前返转单独使用 `ot_brake`。可直接读[减速算例](../engineering/control/test_final_approach.cpp)、[三路表决](../engineering/control/test_pilot.cpp)和[垂直程序](../engineering/control/test_rotor_director.cpp)。
+
+
 ## 转弯为什么会改变空速需求
 
 风恒定时，单位质量动能的变化率等于空速向量和指令加速度的点积。下式各项单位为瓦/千克。`W_down` 向下为正，`climb` 和 `a_up` 向上为正。`a_turn` 来自有符号的计划曲率，短时修正航迹不会被当成持续转弯。

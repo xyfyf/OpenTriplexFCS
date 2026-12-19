@@ -255,9 +255,19 @@ void RotorDirector::observe(const F11PilotOutput& accepted) noexcept
     for (unsigned i = 0; i < lane_count; ++i)
         if (!(accepted.votes & (1u << i)))
             evidence_[i].count = 0;
-    if (phase_ != RotorPhase::OnRoute || !procedure_.arrival)
+    if (!procedure_.arrival)
         return;
     const auto& target = accepted.target;
+    // A disturbed stop must never be silently promoted to an authorized
+    // arrival just because its final hover is close to the destination.
+    if (target.diverted || (target.approach.flags & OT_APPROACH_RESTRICTED)) {
+        diverted_ = true;
+        if (phase_ == RotorPhase::ArrivalHold || phase_ == RotorPhase::Descending ||
+            phase_ == RotorPhase::FinalHover)
+            phase_ = approach_started_ ? RotorPhase::GoAround : RotorPhase::DivertedHold;
+    }
+    if (phase_ != RotorPhase::OnRoute)
+        return;
     if (target.phase < OT_BRAKE && accepted.brake)
         diverted_ = true;
     if (target.phase != OT_HOLD)

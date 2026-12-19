@@ -21,10 +21,36 @@ enum OtPlanResult {
 typedef struct {
     double north, east, height, radius; /* turn radius at this fix, unsigned */
 } OtFix;
+/* Optional distance-based terminal deceleration. An all-zero record
+ * selects the original clock-based profile. Positive braking opposes travel. */
+typedef struct {
+    double deceleration_mps2, jerk_mps3, response_s, speed_margin_mps;
+} OtApproachLimits;
+enum OtApproachFlag {
+    OT_APPROACH_MONITORING = 1u,
+    OT_APPROACH_ACTIVE = 2u,
+    OT_APPROACH_FAST = 4u,
+    OT_APPROACH_RESERVE_USED = 8u,
+    OT_APPROACH_MAX_BRAKE = 16u,
+    OT_APPROACH_OVERRUN = 32u,
+    OT_APPROACH_RESTRICTED = 64u
+};
+typedef struct {
+    unsigned active, restricted;
+    double speed_mps, braking_mps2;
+    double last_along_mps, measured_braking_mps2;
+    double hold_acceleration_mps2;
+} OtApproachState;
+typedef struct {
+    unsigned flags;
+    double along_mps, remaining_m, gate_m, stopping_m, margin_m;
+    double reference_speed_mps, braking_mps2, jerk_mps3, measured_braking_mps2;
+} OtApproachReport;
 typedef struct {
     OtFix fix[OT_MAX_FIXES];
     unsigned count, entry;
     double speed, loiter_radius; /* signed metres, zero selects final braking */
+    OtApproachLimits approach;
 } OtRoute;
 typedef struct {
     OtPath path;
@@ -35,6 +61,7 @@ typedef struct {
     OtLeg leg[OT_MAX_LEGS];
     unsigned count, entry;
     double speed, takeoff_distance, braking_distance, loiter_radius;
+    OtApproachLimits approach;
 } OtPlan;
 typedef struct {
     uint32_t frame;
@@ -43,6 +70,8 @@ typedef struct {
     double heading, anchor_n, anchor_e, height, entry_speed, entry_accel;
     double entry_climb;
     unsigned established_orbit; /* suppress entry blending on later laps */
+    OtApproachState approach;
+    unsigned diverted; /* tangent return, never release a planned descent */
 } OtCursor;
 typedef struct {
     uint32_t frame;
@@ -54,6 +83,8 @@ typedef struct {
     unsigned leg, phase;
     double altitude, climb, climb_accel, speed, acceleration;
     double progress, remaining, cross_track;
+    OtApproachReport approach;
+    unsigned diverted;
 } OtSetpoint;
 typedef struct {
     double speed, acceleration, distance, stop_distance;

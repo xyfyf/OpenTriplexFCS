@@ -161,7 +161,8 @@ static bool departure_hold(const F11Pilot& pilot, const F11Sense& sample,
 }
 
 static bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, OtSetpoint *target,
-                          unsigned brake, const F11RotorReference& rotor)
+                          unsigned brake, const F11RotorReference& rotor,
+                          wing::ApproachCrossing crossing = wing::ApproachCrossing::Local)
 {
     if (!n->route.started) {
         double rpy[3];
@@ -193,7 +194,7 @@ static bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n,
         return !n->route.started && departure_hold(*s, *m, rotor, *target);
     const OtPosition position = {s->next,     m->nav.p[0],  m->nav.p[1], m->nav.v[0],
                                  m->nav.v[1], -m->nav.p[2], brake};
-    if (!ot_follow(&s->plan, &n->route, &position, target))
+    if (!wing::follow(&s->plan, &n->route, &position, target, crossing))
         return false;
     if (rotor.stage == F11_TERMINAL_HOLD) {
         if (target->phase != OT_HOLD || target->leg + 1u != s->plan.count ||
@@ -202,9 +203,12 @@ static bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n,
         apply_vertical(rotor, *target);
     }
     const auto& selection = n->director;
-    if (brake && n->route.phase == OT_BRAKE && n->route.clock == 0u && selection.axes) {
+    if (n->route.phase == OT_BRAKE && n->route.clock == 0u && selection.axes) {
         // Capture the active reference before relinquishing selected modes.
         // A direct jump to nominal cruise would demand a speed or height step.
+        // If a rapidly advancing automatic gate interrupted rejoin, leave
+        // the planned arrival and stop on the last accepted tangent.
+        n->route.approach = {};
         return ot_capture_return(&n->route, &position, selection.course_rad, selection.speed_mps,
                                  selection.acceleration_mps2, selection.height_m,
                                  selection.climb_mps, target);
@@ -244,7 +248,8 @@ static bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned la
                    measurement.nav.v[1], measurement.wind[0], measurement.wind[1], target.speed,
                    1.4},
         .wind_down = measurement.wind[2],
-        .distance_to_gate = target.remaining - (last ? pilot.plan.braking_distance : 0.),
+        .distance_to_gate = target.remaining -
+                            (last ? fmax(pilot.plan.braking_distance, target.approach.gate_m) : 0.),
         .established = ready ? 1u : 0u,
         .min_tas_mps = ready ? selection_floor(measurement) : 0.,
     };
@@ -268,7 +273,66 @@ static bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candi
 }
 static bool same_segment(const OtSetpoint *a, const OtSetpoint *b)
 {
-    return a->leg == b->leg && a->phase == b->phase;
+    return a->leg == b->leg && a->phase == b->phase && a->diverted == b->diverted;
+}
+
+// Position alone cannot reconcile a split when the stopping distance
+// also depends on measured speed. Keep all observations lane-local.
+// Two compatible channels start at the earlier gate and wait for both
+// to finish. With three, an outlier cannot force entry or release.
+static unsigned align_terminal(const F11Pilot& pilot, const F11PilotInput& input, unsigned live,
+                               F11PilotLane next[3], Candidate c[3], unsigned brake,
+                               unsigned& changed)
+{
+    unsigned braking = 0, holding = 0, restricted = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        const unsigned bit = 1u << i;
+        if (!(live & bit))
+            continue;
+        const auto& target = c[i].target;
+        if (!(target.approach.flags & OT_APPROACH_MONITORING) ||
+            target.leg + 1u != pilot.plan.count)
+            return F11_GATE_LOCAL;
+        if (target.approach.flags & OT_APPROACH_ACTIVE)
+            braking |= bit;
+        if (target.phase == OT_HOLD)
+            holding |= bit;
+        if (target.approach.flags & OT_APPROACH_RESTRICTED)
+            restricted |= bit;
+    }
+    const bool begin = braking && braking != live && (live != 7u || pair(braking));
+    const bool wait = braking == live && holding && holding != live && !pair(holding);
+    const unsigned replay = begin ? live & ~braking : wait ? holding : 0u;
+    for (unsigned i = 0; i < 3; ++i) {
+        const unsigned bit = 1u << i;
+        if (!(replay & bit))
+            continue;
+        auto revised = pilot.lane[i];
+        OtSetpoint target{};
+        const auto rule =
+            begin ? wing::ApproachCrossing::BeginBraking : wing::ApproachCrossing::WaitForStop;
+        if (!prepare_route(&pilot, &input.lane[i], &revised, &target, brake, input.rotor, rule) ||
+            target.phase != OT_BRAKE || !(target.approach.flags & OT_APPROACH_ACTIVE))
+            continue;
+        next[i] = revised;
+        c[i].target = target;
+        changed |= bit;
+        if (target.approach.flags & OT_APPROACH_RESTRICTED)
+            restricted |= bit;
+    }
+    // A restriction can only remove descent authority. Two compatible
+    // lanes may latch the stricter result, never vote it away.
+    if (live != 7u && restricted) {
+        for (unsigned i = 0; i < 3; ++i) {
+            const unsigned bit = 1u << i;
+            if ((live & bit) && !(restricted & bit) && next[i].route.approach.active) {
+                next[i].route.approach.restricted = 1;
+                c[i].target.approach.flags |= OT_APPROACH_RESTRICTED;
+                changed |= bit;
+            }
+        }
+    }
+    return changed ? F11_GATE_TERMINAL : F11_GATE_LOCAL;
 }
 
 /* With offsets inside the position tolerance, one lane can reach a
@@ -290,6 +354,15 @@ static unsigned align_gate(const F11Pilot *s, const F11PilotInput *in, unsigned 
             geometry[i] = M11Offer{s->previous, m->nav, m->density, m->speed};
         }
     M11Ballot b;
+    if (s->plan.approach.deceleration_mps2 > 0. && m11_pick(geometry, live, &b) &&
+        b.votes == live) {
+        bool terminal = true;
+        for (unsigned i = 0; i < 3; ++i)
+            if ((live & (1u << i)) && !(c[i].target.approach.flags & OT_APPROACH_MONITORING))
+                terminal = false;
+        if (terminal)
+            return align_terminal(*s, *in, live, next, c, brake, *changed);
+    }
     unsigned common = 0;
     for (unsigned i = 0; i < 3; ++i)
         for (unsigned j = i + 1u; j < 3; ++j) {
@@ -335,7 +408,9 @@ static unsigned align_gate(const F11Pilot *s, const F11PilotInput *in, unsigned 
 }
 static bool same_task(const Candidate *a, const Candidate *b)
 {
-    return same_segment(&a->target, &b->target) && a->guidance.selected == b->guidance.selected &&
+    const unsigned approach = OT_APPROACH_ACTIVE | OT_APPROACH_RESTRICTED;
+    return !((a->target.approach.flags ^ b->target.approach.flags) & approach) &&
+           same_segment(&a->target, &b->target) && a->guidance.selected == b->guidance.selected &&
            f11_same_authority(&a->action, &b->action, false) &&
            fabs(a->target.altitude - b->target.altitude) <= .35 &&
            fabs(a->target.climb - b->target.climb) <= .20 &&

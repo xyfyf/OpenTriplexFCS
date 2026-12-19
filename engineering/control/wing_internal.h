@@ -44,6 +44,12 @@ constexpr double speed_margin = 1.06;
 constexpr double height_slope_peak = 1.875, height_accel_bound = 5.774;
 constexpr double planned_turn_limit = 1.25; // leave part of 1.4 m/s^2 for capture
 
+// Only the pilot may reconcile a terminal crossing. These decisions
+// cannot release a brake or authorize hover above the speed threshold.
+enum class ApproachCrossing { Local, BeginBraking, WaitForStop };
+bool follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *position, OtSetpoint *out,
+            ApproachCrossing crossing);
+
 bool valid_flow(const OtFlowHistory& history);
 bool valid_flow_report(const OtFlowProtection& report);
 bool flow_consistent(const OtWingCommand& command);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A single supervised frame. No sleep, hardware driver or vehicle model.
 #include "ExampleExecutive.hpp"
+#include <FinalApproach.hpp>
 #include <cstdio>
 
 using namespace opentriplex;
@@ -14,6 +15,7 @@ int main()
     // Start at 12 m airborne. Hold until commanded to climb to the
     // 18 m departure fix. The optional arrival ends in a 4 m hover.
     auto route = example::local_route();
+    route.approach = example_approach;
     route.waypoints[0].height_m = 18.;
     route.rotor.departure = HoverDeparture{.initial_height_m = 12.};
     route.rotor.arrival =

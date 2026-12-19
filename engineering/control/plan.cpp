@@ -3,6 +3,7 @@
 // Only the planning pass visits all fixes. No allocation or recursion.
 #include "wing_internal.h"
 #include "route.h"
+#include "FinalApproach.hpp"
 
 namespace wing
 {
@@ -99,6 +100,19 @@ extern "C" unsigned ot_plan(const OtRoute *route, OtPlan *out)
     // Symmetric jerk ramps at both ends of each speed profile.
     p.takeoff_distance = p.entry == OT_FROM_HOVER ? .5 * p.speed * (p.speed / 1.8 + 3.) : 0.;
     p.braking_distance = .5 * p.speed * (p.speed / 1.2 + 3.);
+    const auto& limits = route->approach;
+    if (limits.deceleration_mps2 != 0. || limits.jerk_mps3 != 0. || limits.response_s != 0. ||
+        limits.speed_margin_mps != 0.) {
+        if (p.loiter_radius != 0. || !opentriplex::valid_approach(limits, p.speed))
+            return OT_PLAN_INPUT;
+        // Complete the height profile before the earliest planned braking
+        // point. The actual trigger follows measured along-track speed.
+        const auto stop = opentriplex::stopping_distance(limits, p.speed + limits.speed_margin_mps);
+        if (!stop)
+            return OT_PLAN_INPUT;
+        p.approach = limits;
+        p.braking_distance = stop->total_m + opentriplex::hover_capture_m;
+    }
     double course[OT_MAX_FIXES]{}, offset[OT_MAX_FIXES]{}, delta[OT_MAX_FIXES]{};
     const OtFix *fix = route->fix;
     for (unsigned i = 0; i < route->count; ++i) {

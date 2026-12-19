@@ -196,6 +196,24 @@ void approach_gates()
 
 void early_return_and_escape()
 {
+    Arrival restricted;
+    restricted.accepted.target.approach.flags =
+        OT_APPROACH_MONITORING | OT_APPROACH_ACTIVE | OT_APPROACH_RESTRICTED;
+    restricted.director.observe(restricted.accepted);
+    assert(restricted.director.phase() == RotorPhase::DivertedHold);
+    Arrival late;
+    late.director.observe(late.accepted);
+    assert(late.director.phase() == RotorPhase::ArrivalHold);
+    late.accepted.target.approach = restricted.accepted.target.approach;
+    late.director.observe(late.accepted);
+    late.tick(fixed(0, RotorAction::Descend, true));
+    assert(late.report.phase == RotorPhase::DivertedHold && !late.report.clearance_lanes);
+    Arrival lowering;
+    lowering.descend();
+    lowering.accepted.target.approach = restricted.accepted.target.approach;
+    lowering.director.observe(lowering.accepted);
+    lowering.tick(fixed(dwell, RotorAction::Descend, true));
+    assert(lowering.report.phase == RotorPhase::GoAround && !lowering.report.clearance_lanes);
     Arrival diverted;
     diverted.accepted.target.request.path.north = 4199.;
     diverted.director.observe(diverted.accepted);

@@ -67,6 +67,28 @@ The half-width `h` is 1.5 seconds times planned speed. At 60 m/s with a 3,000 m 
 [WingLoad.cpp](../engineering/control/WingLoad.cpp) differentiates the planned bank angle at fixed vertical demand. Authority, path error and limits reduce or suppress `roll_feedforward_rad_s`. [Attitude control](../engineering/control/attitude.cpp) rotates the desired roll axis into the measured body frame. The [analytic examples](../engineering/control/test_turn_preview.cpp) check mirrored turns, short arcs and orbit wrap. Flight performance remains unverified.
 
 
+## Where to start the return to hover
+
+[FinalApproach.cpp](../engineering/control/FinalApproach.cpp) uses the **measured velocity along the last straight** and the signed distance to its endpoint. Opt in before compiling a plan. An all-zero configuration retains the clock-based profile. A terminal orbit has no planned stop.
+
+```cpp
+#include "FlightController.hpp"
+#include "FinalApproach.hpp"
+using namespace opentriplex;
+FlightPlan route{.count = 2, .cruise_ground_speed_mps = 60.,
+                 .entry = Entry::Cruise, .approach = example_approach};
+route.waypoints[0].height_m = 12.;
+route.waypoints[1] = {.north_m = 4200., .height_m = 12.};
+```
+
+At 60 m/s the example ramps braking to 1.2 m/s² in 3 s, holds it for 47 s and releases it in 3 s. [StoppingDistance.cpp](../engineering/control/StoppingDistance.cpp) integrates these segments analytically, using a triangle for shorter stops. Motion takes 1,590 m. A 0.5 s response allowance adds 30 m and hover capture adds 1 m. **The example triggers 1,621 m before the endpoint**. The plan reserves more room by checking 64 m/s. All values are research assumptions. They cannot establish the braking capability of a vehicle.
+
+1. Read `output.approach.gate_m` for the trigger and `margin_m` for remaining distance less the estimated stopping demand including response. The filter only credits observed slowing, capped by commanded and releasable braking. A gap over 25 ms clears that credit.
+2. A bounded search of at most 18 bisections adjusts the next braking value. The speed reference never increases. It must reach zero and measured horizontal speed must fall to 1.25 m/s or less before entering `OT_HOLD`. The hover loop gets its own acceleration step on the next frame.
+3. Two mutually compatible lanes split across the entry gate take the earlier decision. Hover waits for both. Three lanes use the majority. Each retains its own velocity and control history. An interrupted selection stops on the last accepted tangent and sets `diverted`.
+4. Entry too late for the motion distance, excessive entry speed, crossing the endpoint too fast or passing it by more than 3 m latches `OT_APPROACH_RESTRICTED`. This blocks a planned descent. An active descent uses the escape procedure if capture is lost. A separate early return uses `ot_brake`. See the [reference](../engineering/control/test_final_approach.cpp), [vote](../engineering/control/test_pilot.cpp) and [vertical procedure](../engineering/control/test_rotor_director.cpp) checks.
+
+
 ## Why speed can change in a turn
 
 With constant wind, the rate of change of kinetic energy per unit mass equals the dot product of air velocity and commanded acceleration. The terms below are in W/kg. `W_down` is positive down, while `climb` and `a_up` are positive up. `a_turn` comes from signed planned curvature. A brief path correction does not enter as a sustained turn.

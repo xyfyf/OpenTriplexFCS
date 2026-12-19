@@ -18,7 +18,7 @@ enum F11PilotStatus {
     F11_PILOT_CONSENSUS,
     F11_PILOT_LIMIT
 };
-enum F11GateRule { F11_GATE_LOCAL, F11_GATE_PAIR, F11_GATE_MIDPOINT };
+enum F11GateRule { F11_GATE_LOCAL, F11_GATE_PAIR, F11_GATE_MIDPOINT, F11_GATE_TERMINAL };
 enum F11RotorStage { F11_ROUTE_REFERENCE, F11_DEPARTURE_HOLD, F11_TERMINAL_HOLD };
 /* Optional airborne hover guidance. A nonzero evidence mask must share
  * at least two lanes with the eventual complete-command vote. */
