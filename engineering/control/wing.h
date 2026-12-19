@@ -62,6 +62,7 @@ typedef struct {
     OtPath path;
     double heading_limit; /* zero for full circle, otherwise |yaw| in rad */
     OtTurnPreview turn;
+    unsigned wind_blocked; /* no authorized speed can maintain this bearing */
 } OtFlightRequest;
 typedef struct {
     double north, east, vn, ve, wind_n, wind_e;

@@ -27,6 +27,23 @@ enum OtModeFlag {
 };
 enum { OT_SELECTION_MAX_AGE = 40 };
 
+enum OtWindControl {
+    OT_WIND_OFF,
+    OT_WIND_NOMINAL,
+    OT_WIND_ADJUSTING,
+    OT_WIND_RESUMING,
+    OT_WIND_BLOCKED
+};
+/* The speed interval is for the requested ground direction. It does
+ * not authorize a step to goal_mps. The director publishes the shaped
+ * ground_speed_mps separately. See WindTriangle.hpp for constraint bits. */
+typedef struct {
+    unsigned status, constraints;
+    double planned_mps, min_ground_mps, max_ground_mps, goal_mps;
+    double floor_tas_mps, planned_tas_mps, goal_tas_mps;
+    double bearing_rad, goal_heading_rad, acceleration_mps2;
+} OtWindReport;
+
 typedef struct {
     uint32_t issued_frame;
     unsigned lateral, vertical, speed_mode;
@@ -44,6 +61,7 @@ typedef struct {
     /* The triplex pilot supplies a lane-specific lift floor. A zero
      * value keeps the standalone kinematic director's lower limit off. */
     double min_tas_mps;
+    double wind_speed_margin_mps; /* zero selects manual/plan modes only */
 } OtModeInput;
 
 typedef struct {
@@ -53,11 +71,13 @@ typedef struct {
      * or all selections after a gate has forced a route rejoin. */
     unsigned path_lock;
     double course_rad, height_m, climb_mps, speed_mps, acceleration_mps2;
+    unsigned wind_active; /* the speed profile is owned by wind guidance */
 } OtModeState;
 
 typedef struct {
     unsigned selected, rejoining, flags;
     double course_rad, ground_speed_mps, height_m, climb_mps;
+    OtWindReport wind;
 } OtModeReport;
 
 #ifdef __cplusplus

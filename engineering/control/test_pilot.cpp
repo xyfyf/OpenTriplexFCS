@@ -396,6 +396,48 @@ static void flow_vote()
     }
 }
 
+static void cruise_wind()
+{
+    start(OT_FROM_CRUISE, 0);
+    auto path = route(OT_FROM_CRUISE);
+    path.wind_speed_margin_mps = 6.;
+    path.approach = opentriplex::example_approach;
+    assert(f11_pilot_init(&pilot, &path, &in.lane[0].feedback, 0) == OT_PLAN_OK);
+    accept();
+    for (unsigned i = 0; i < 3; ++i) {
+        auto& wing = pilot.lane[i].control.wing;
+        wing = {.frame = 0,
+                .started = 1,
+                .mode = OT_WING,
+                .stable = 60,
+                .blend = 1.,
+                .lateral_blend = 1.,
+                .heading_blend = 1.,
+                .tas = 76.};
+        in.lane[i].nav.v[0] = 56.;
+        in.lane[i].wind[0] = -20.;
+        in.lane[i].speed = 76. * cos(.13);
+    }
+    accept();
+    const auto& wind = out.guidance.wind;
+    assert(out.votes == 7u && !out.guidance.selected);
+    assert(wind.status == OT_WIND_ADJUSTING && wind.goal_mps == 57.);
+    assert(out.target.speed < 60. && out.target.speed > 59.99);
+    assert(out.action.wing.tas_sp == 77.);
+    // Two active lanes still agree when one estimate moves the upper
+    // wind bound outside the authorized speed interval.
+    in.lane[0].wind[0] = -24.;
+    in.lane[0].speed = 80. * cos(.13);
+    accept();
+    assert(out.votes == 6u && out.quarantine == 1u && out.computed == 7u);
+    assert(out.guidance.wind.status == OT_WIND_ADJUSTING);
+    const double active = out.target.speed;
+    in.brake = 1u;
+    accept();
+    assert(out.guidance.wind.status == OT_WIND_OFF && out.target.phase == OT_BRAKE);
+    assert(out.target.speed == active && out.target.diverted);
+}
+
 static void terminal_pair()
 {
     start(OT_FROM_HOVER, 0);
@@ -481,6 +523,7 @@ static void final_gate()
 
 int main(void)
 {
+    cruise_wind();
     terminal_pair();
     final_gate();
     flow_vote();

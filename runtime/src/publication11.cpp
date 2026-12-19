@@ -185,6 +185,9 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
         (turn.half_width_m == 0. && wing.roll_rate_ff != 0.))
         return false;
     const unsigned intent = flight.request.intent;
+    if (flight.request.wind_blocked > 1u ||
+        (flight.request.wind_blocked && (intent != OT_CRUISE || !(wing.flags & OT_WIND_LIMIT))))
+        return false;
     if (wing.mode == OT_FALLBACK)
         return true;
     const bool returning = wing.mode == OT_RELOAD || wing.mode == OT_DECELERATE;

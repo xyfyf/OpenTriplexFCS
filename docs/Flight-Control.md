@@ -17,6 +17,7 @@ cmake -S engineering/control/client -B "$b/client" -G Ninja -DCMAKE_PREFIX_PATH=
 cmake --build "$b/client"
 ctest --test-dir "$b/client" --output-on-failure
 "$b/client/flight_client"
+"$b/client/wind_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -26,6 +27,7 @@ ctest --test-dir "$b/client" --output-on-failure
 ```cmake
 find_package(OpenTriplex CONFIG REQUIRED)
 target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(wind_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)

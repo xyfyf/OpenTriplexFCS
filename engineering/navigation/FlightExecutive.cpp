@@ -2,6 +2,7 @@
 // 单帧发布事务 / A staged command is private until every release check passes.
 #include "FlightExecutive.hpp"
 #include "FinalApproach.hpp"
+#include "WindDirector.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -186,6 +187,14 @@ bool FlightExecutive::valid_proposal() const noexcept
         return false;
     const auto& performance = out.wing;
     const auto& air = estimates_.lanes[out.selected_lane].air;
+    if (!wing::valid_wind_report(out.wind, air.wind_mps.north, air.wind_mps.east, air.wind_mps.down,
+                                 out.target_climb_mps, out.target_ground_speed_mps,
+                                 out.protection_flags) ||
+        (out.wind.status != OT_WIND_OFF &&
+         ((out.route_phase != OT_ENROUTE && out.route_phase != OT_LOITER) ||
+          out.wind.bearing_rad != out.target_course_rad || out.selected_axes ||
+          out.rejoining_axes)))
+        return false;
     const double step = (out.mode == OT_RELOAD ? .30 : .34) * F11_DT;
     const double ceiling = std::max(performance.tilt_ceiling_rad, previous_.tilt_radians[0] - step);
     if (!performance.within_limits() || performance.forecast_axial_mps > air.axial_speed_mps ||

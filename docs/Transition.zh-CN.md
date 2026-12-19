@@ -36,6 +36,15 @@ const CruiseReview review = review_cruise(aircraft, route, air);
 
 对每段圆弧，程序检查端点以及顺风分量和偏流需求在弧内的极值。只有末端盘旋才检查整圆。速度区间还考虑航线的五次爬升曲线和 77 米/秒的目标空速上限。该区间只对当前几何成立。改变巡航速度会移动加减速点，需要重新编译并检查。此检查不覆盖续航余量、地形、障碍物净空和旋翼承载航段。
 
+## 风变了，地速指令怎么跟着变
+
+打开 [wind_client](../engineering/control/client/wind.cpp) 就能读懂一次决策。计划地速 60 米/秒、授权调整 ±6 米/秒、逆风 20 米/秒，真空速上限 77 米/秒，则可行地速区间为 54 至 57 米/秒。目标选 57。首个 5 毫秒周期结束时，参考地速是 59.9999925 米/秒，加速度为 −0.003 米/秒²。参考值移动期间，能量控制和实测速度保护继续生效。
+
+- [WindTriangle.cpp](../engineering/control/WindTriangle.cpp)把风投影到要求的地面航迹方向。水平对空速度为 `(地速 − 顺风分量, −横风分量)`，向上的对空速度为 `爬升率 + 向下风速`。同时求满足前向分量至少 5 米/秒、偏流角不超过 0.34 弧度、真空速和授权地速上下限的区间。风向量指向空气流动方向。求解器返回最接近计划的可行速度，或明确报告无解。
+- 把 `FlightPlan::wind_speed_margin_mps` 设为大于 0 且不超过 12 的值，即可启用 [WindDirector.cpp](../engineering/control/WindDirector.cpp)。默认值为零。各通道独立计算维持升力所需的最低空速。自动调速用于固定翼接管后的等高直线和末端盘旋，盘旋还需满足 `V²/R ≤ 1.25 米/秒²`。直线在转弯或减速前，按授权最高速度至少预留 16 秒的距离回到计划速度。人工选速沿用已有速度历史。参考加速度和加加速度上限分别为 1.2 米/秒² 和 0.6 米/秒³。
+- 对比 `FlightOutput::wind.goal_mps` 与 `target_ground_speed_mps`，目标值需要结合有效区间解读。授权范围内无解时，`OT_WIND_BLOCKED` 触发 `OT_WIND_LIMIT`，持续不利的观测计入固定翼连续 20 帧返转判断。中间速度或航迹仍可能越限，不能仅凭最终目标可行就解除保护。可直接看[几何算例](../engineering/control/test_wind_triangle.cpp)、[选模交接](../engineering/control/test_wind_director.cpp)和[三路表决](../engineering/control/test_pilot.cpp)。
+
+
 ## 顺着一帧看交接判据
 
 1. **计算垂直承载。** 把六路实测推力向量分别投影到当地竖直向上方向，再加上独立输入的机翼承载比例。[旋翼检查](../engineering/control/test_rotor_support.cpp)分别改变俯仰、滚转、单台短舱滞后和上一帧推力。

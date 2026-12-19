@@ -36,6 +36,15 @@ The [fixed example](../engineering/control/test_cruise_review.cpp) isolates aero
 
 For each arc, the code checks both endpoints and the interior extrema of along-wind and drift demand. It considers the complete circumference only for a final orbit. The interval also accounts for the plan's quintic climb profile and the 77 m/s airspeed target ceiling. It is valid only for the compiled geometry. A speed change moves the acceleration and braking points, so compile and check the revised plan again. The check excludes energy reserves, terrain, obstacle clearance and rotor-borne segments.
 
+## How wind changes a cruise reference
+
+Use [wind_client](../engineering/control/client/wind.cpp) to inspect a single decision. With a plan of 60 m/s, a permitted excursion of ±6 m/s and a headwind of 20 m/s, a 77 m/s TAS ceiling gives a feasible ground interval of 54–57 m/s. The goal is 57. After one 5 ms update the reference is 59.9999925 m/s and acceleration is −0.003 m/s². The existing energy and measured-speed protections remain active while the reference moves.
+
+- [WindTriangle.cpp](../engineering/control/WindTriangle.cpp) projects wind onto the requested ground direction. Horizontal air velocity is `(ground − along, −cross)`. Upward air velocity is `climb + wind_down`. Solve the intersection of forward flow ≥5 m/s, drift ≤0.34 rad, TAS and authorized ground-speed bounds. Wind points toward its destination. The solver reports the closest feasible speed or an empty interval.
+- Set `FlightPlan::wind_speed_margin_mps` in the range (0, 12] to enable [WindDirector.cpp](../engineering/control/WindDirector.cpp). The default is zero. Each lane uses its own lift floor. Automatic adjustment applies to established wing flight on level straights and terminal orbits. The orbit adds `V²/R ≤ 1.25 m/s²`. A straight reserves at least 16 seconds at the maximum authorized speed to rejoin before a turn or stop. Selected modes retain the shared speed history. The reference allows 1.2 m/s² acceleration and 0.6 m/s³ jerk.
+- Compare `FlightOutput::wind.goal_mps` with `target_ground_speed_mps`. A goal only applies with a valid interval. If the authorized interval is empty, `OT_WIND_BLOCKED` raises `OT_WIND_LIMIT`. Persistent adverse observations in wing flight feed the same 20-sample return decision. An intermediate speed or course can still violate a limit, so a feasible goal alone never clears protection. See [geometry](../engineering/control/test_wind_triangle.cpp), [handoff](../engineering/control/test_wind_director.cpp) and [triplex](../engineering/control/test_pilot.cpp) checks.
+
+
 ## Read one handover decision
 
 1. **Measure vertical support.** Project all six measured thrust vectors onto local up. Add the independently supplied wing fraction. The [rotor checks](../engineering/control/test_rotor_support.cpp) vary pitch, bank, individual tilt lag and the previous thrust command.

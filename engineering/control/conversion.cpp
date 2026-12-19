@@ -30,15 +30,17 @@ bool sample_ok(const OtWingInput& x)
           !ok(rotor.tilt_ceiling, 0., half_pi) ||
           fabs(rotor.combined_fraction - (x.support + rotor.measured_fraction)) > 1.e-9)))
         return false;
-    return x.request.intent <= OT_INHIBIT && ok(x.request.heading_limit, 0., pi) &&
-           x.degraded <= 1u && ok(x.altitude, -100., 5000.) && bounded(x.climb, 30.) &&
-           ok(x.airspeed, 0., 100.) && bounded(x.alpha, pi) && bounded(x.beta, half_pi) &&
-           bounded(x.bank, .70) && bounded(x.pitch, .70) && bounded(x.wind_down, 30.) &&
-           ok(x.height_sp, 0., 5000.) && bounded(x.climb_sp, 4.) && bounded(x.accel_sp, 3.) &&
-           bounded(x.climb_accel_sp, .5) && ok(x.density, .7, 1.5) && ok(x.mass, 1600., 3000.) &&
-           ok(x.support, -1., 2.) && ok(x.tilt_min, 0., half_pi) &&
-           ok(x.tilt_max, x.tilt_min, half_pi) && ok(x.tilt_command, 0., half_pi) &&
-           bounded(x.thrust_deficit, 1.e6) && bounded(x.pitch_deficit, 1.e6);
+    return x.request.intent <= OT_INHIBIT && x.request.wind_blocked <= 1u &&
+           (!x.request.wind_blocked || x.request.intent == OT_CRUISE) &&
+           ok(x.request.heading_limit, 0., pi) && x.degraded <= 1u &&
+           ok(x.altitude, -100., 5000.) && bounded(x.climb, 30.) && ok(x.airspeed, 0., 100.) &&
+           bounded(x.alpha, pi) && bounded(x.beta, half_pi) && bounded(x.bank, .70) &&
+           bounded(x.pitch, .70) && bounded(x.wind_down, 30.) && ok(x.height_sp, 0., 5000.) &&
+           bounded(x.climb_sp, 4.) && bounded(x.accel_sp, 3.) && bounded(x.climb_accel_sp, .5) &&
+           ok(x.density, .7, 1.5) && ok(x.mass, 1600., 3000.) && ok(x.support, -1., 2.) &&
+           ok(x.tilt_min, 0., half_pi) && ok(x.tilt_max, x.tilt_min, half_pi) &&
+           ok(x.tilt_command, 0., half_pi) && bounded(x.thrust_deficit, 1.e6) &&
+           bounded(x.pitch_deficit, 1.e6);
 }
 void release(OtWing& s)
 {
@@ -221,6 +223,8 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
         !guided_track(x.request.path, x.track, x.request.turn, y.track))
         return false;
     y.flags = y.track.flags;
+    if (x.request.wind_blocked)
+        y.flags |= OT_WIND_LIMIT;
     if (gap) {
         s.stable = s.poor = s.vertical = s.recovery = 0;
         s.power_i = s.balance_i = 0.;

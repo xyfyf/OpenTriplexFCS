@@ -16,6 +16,7 @@ int main()
     // 18 m departure fix. The optional arrival ends in a 4 m hover.
     auto route = example::local_route();
     route.approach = example_approach;
+    route.wind_speed_margin_mps = 4.;
     route.waypoints[0].height_m = 18.;
     route.rotor.departure = HoverDeparture{.initial_height_m = 12.};
     route.rotor.arrival =

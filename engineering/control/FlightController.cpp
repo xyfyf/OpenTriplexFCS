@@ -155,6 +155,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
                 .flow = transfer.flow,
             },
         .approach = result.target.approach,
+        .wind = result.guidance.wind,
     };
 }
 } // namespace
@@ -220,6 +221,7 @@ bool FlightPlan::geometry(OtRoute& route) const noexcept
     route = {};
     route.count = count;
     route.approach = approach;
+    route.wind_speed_margin_mps = wind_speed_margin_mps;
     route.entry = entry == Entry::Hover ? OT_FROM_HOVER : OT_FROM_CRUISE;
     route.speed = cruise_ground_speed_mps;
     route.loiter_radius = final_orbit_radius_m;

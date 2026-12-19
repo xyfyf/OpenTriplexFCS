@@ -51,6 +51,7 @@ typedef struct {
     unsigned count, entry;
     double speed, loiter_radius; /* signed metres, zero selects final braking */
     OtApproachLimits approach;
+    double wind_speed_margin_mps; /* opt-in managed speed authority, 0..12 */
 } OtRoute;
 typedef struct {
     OtPath path;
@@ -62,6 +63,7 @@ typedef struct {
     unsigned count, entry;
     double speed, takeoff_distance, braking_distance, loiter_radius;
     OtApproachLimits approach;
+    double wind_speed_margin_mps;
 } OtPlan;
 typedef struct {
     uint32_t frame;

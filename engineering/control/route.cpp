@@ -84,8 +84,8 @@ bool valid_state(const OtCursor& s, const OtPlan& p)
 {
     return p.count >= 1u && p.count <= OT_MAX_LEGS && ok(p.speed, 40., 75.) &&
            p.entry <= OT_FROM_CRUISE && bounded(p.loiter_radius, 50000.) &&
-           ok(p.braking_distance, 0., 6000.) && s.leg < p.count && s.started <= 1u &&
-           s.approach.active <= 1u && s.diverted <= 1u &&
+           ok(p.wind_speed_margin_mps, 0., 12.) && ok(p.braking_distance, 0., 6000.) &&
+           s.leg < p.count && s.started <= 1u && s.approach.active <= 1u && s.diverted <= 1u &&
            (!s.diverted || (s.phase >= OT_BRAKE && !s.approach.active)) &&
            (!s.approach.active ||
             (s.phase >= OT_BRAKE && s.leg + 1u == p.count && p.loiter_radius == 0. &&

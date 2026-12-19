@@ -217,7 +217,7 @@ static bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n,
 }
 // Include the bank and air-vector projection of this lane. Never copy a
 // speed floor from another channel or substitute the selected ground speed.
-static double selection_floor(const F11Sense& measurement)
+static double selection_floor(const F11Sense& measurement, double turn_mps2)
 {
     double rpy[3];
     euler11(measurement.nav.q, rpy);
@@ -226,8 +226,10 @@ static double selection_floor(const F11Sense& measurement)
     const double down = measurement.nav.v[2] - measurement.wind[2];
     const double speed = rm11_hypot(rm11_hypot(north, east), down);
     const double projection = bound(measurement.speed / fmax(5., speed), .70, 1.);
-    const double lift =
-        .5 * measurement.density * wing::area * wing::cl_limit * fmax(.75, rm11_cos(rpy[0]));
+    // Use the worse of current bank and planned orbit load, once.
+    const double bank_projection =
+        fmin(fmax(.75, rm11_cos(rpy[0])), F11_G / rm11_hypot(F11_G, turn_mps2));
+    const double lift = .5 * measurement.density * wing::area * wing::cl_limit * bank_projection;
     return wing::speed_margin * sqrt(measurement.mass * F11_G / lift) / projection;
 }
 
@@ -238,6 +240,11 @@ static bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned la
     const auto& wing = next.control.wing;
     const auto& target = candidate.target;
     const bool last = target.leg + 1u == pilot.plan.count && pilot.plan.loiter_radius == 0.;
+    const auto& leg = pilot.plan.leg[target.leg];
+    const bool governing = pilot.plan.wind_speed_margin_mps > 0. && leg.initial_h == leg.final_h &&
+                           wing.mode == OT_WING && !wing.returning &&
+                           (target.phase == OT_ENROUTE || target.phase == OT_LOITER);
+    const double turn = governing && target.phase == OT_LOITER ? wing::planned_turn_limit : 0.;
     const bool ready = wing.mode == OT_WING && !wing.returning && !wing.protection &&
                        !wing.flow.held && !wing.poor && wing.blend >= .90 &&
                        wing.lateral_blend >= .90 && wing.heading_blend >= .90 &&
@@ -251,7 +258,8 @@ static bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned la
         .distance_to_gate = target.remaining -
                             (last ? fmax(pilot.plan.braking_distance, target.approach.gate_m) : 0.),
         .established = ready ? 1u : 0u,
-        .min_tas_mps = ready ? selection_floor(measurement) : 0.,
+        .min_tas_mps = ready || governing ? selection_floor(measurement, turn) : 0.,
+        .wind_speed_margin_mps = governing ? pilot.plan.wind_speed_margin_mps : 0.,
     };
     return ot_select_modes(&next.director, &data, &candidate.target, &candidate.guidance);
 }
@@ -410,6 +418,7 @@ static bool same_task(const Candidate *a, const Candidate *b)
 {
     const unsigned approach = OT_APPROACH_ACTIVE | OT_APPROACH_RESTRICTED;
     return !((a->target.approach.flags ^ b->target.approach.flags) & approach) &&
+           a->target.request.wind_blocked == b->target.request.wind_blocked &&
            same_segment(&a->target, &b->target) && a->guidance.selected == b->guidance.selected &&
            f11_same_authority(&a->action, &b->action, false) &&
            fabs(a->target.altitude - b->target.altitude) <= .35 &&

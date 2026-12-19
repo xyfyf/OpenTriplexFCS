@@ -89,12 +89,13 @@ extern "C" unsigned ot_plan(const OtRoute *route, OtPlan *out)
     using namespace wing;
     if (!route || !out || route->count < 2u || route->count > OT_MAX_FIXES ||
         route->entry > OT_FROM_CRUISE || !ok(route->speed, 40., 75.) ||
-        !bounded(route->loiter_radius, 50000.))
+        !bounded(route->loiter_radius, 50000.) || !ok(route->wind_speed_margin_mps, 0., 12.))
         return OT_PLAN_INPUT;
     OtPlan p{};
     p.speed = route->speed;
     p.entry = route->entry;
     p.loiter_radius = route->loiter_radius;
+    p.wind_speed_margin_mps = route->wind_speed_margin_mps;
     if (p.loiter_radius != 0. && !radius_ok(fabs(p.loiter_radius), p.speed))
         return OT_PLAN_RADIUS;
     // Symmetric jerk ramps at both ends of each speed profile.

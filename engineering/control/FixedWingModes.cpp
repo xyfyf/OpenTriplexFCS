@@ -4,6 +4,8 @@
 // The pilot still applies the same energy limits, allocation and vote.
 #include "modes.h"
 #include "wing_internal.h"
+#include "WindDirector.hpp"
+#include "WindTriangle.hpp"
 
 namespace wing
 {
@@ -53,7 +55,8 @@ bool stoppable_height(double height, double climb)
 
 bool valid_state(const OtModeState& s)
 {
-    if (s.axes > 7u || s.path_lock > OT_GATE_LOCK)
+    if (s.axes > 7u || s.path_lock > OT_GATE_LOCK || s.wind_active > 1u ||
+        (s.wind_active && (s.axes != OT_SPEED_AXIS || !ok(s.speed_mps, 40., 75.))))
         return false;
     if ((s.axes & OT_LATERAL) && !bounded(s.course_rad, pi))
         return false;
@@ -69,6 +72,7 @@ bool valid_inputs(const OtModeInput& x, const OtSetpoint& route)
 {
     const auto& t = x.ground;
     return x.established <= 1u && ok(x.min_tas_mps, 0., 150.) &&
+           ok(x.wind_speed_margin_mps, 0., 12.) && route.request.wind_blocked <= 1u &&
            ok(x.distance_to_gate, -320000., 320000.) && bounded(x.wind_down, 30.) &&
            bounded(t.wind_n, 30.) && bounded(t.wind_e, 30.) && bounded(t.north, 50000.) &&
            bounded(t.east, 50000.) && bounded(t.vn, 100.) && bounded(t.ve, 100.) &&
@@ -211,12 +215,23 @@ void course_reference(OtModeState& state, unsigned selected, const OtTrack& nomi
 
 unsigned speed_restriction(const OtModeInput& x, double course, double ground, double climb)
 {
-    const double north = ground * cos(course) - x.ground.wind_n;
-    const double east = ground * sin(course) - x.ground.wind_e;
-    const double tas = hypot(hypot(north, east), climb + x.wind_down);
-    if (tas < x.min_tas_mps - 1.e-9)
+    // A reachable destination does not guarantee that the intermediate
+    // ground vector respects the permitted drift and forward component.
+    const auto fit = opentriplex::solve_wind_triangle({.bearing_rad = course,
+                                                       .wind_north_mps = x.ground.wind_n,
+                                                       .wind_east_mps = x.ground.wind_e,
+                                                       .wind_down_mps = x.wind_down,
+                                                       .climb_mps = climb,
+                                                       .ground_mps = ground,
+                                                       .min_ground_mps = 38.,
+                                                       .max_ground_mps = 77.,
+                                                       .min_tas_mps = x.min_tas_mps});
+    if (fit.status == opentriplex::WindStatus::Invalid ||
+        fit.has(opentriplex::WindLimit::Forward) || fit.has(opentriplex::WindLimit::Drift))
+        return OT_WIND_UNREACHABLE;
+    if (fit.requested_tas_mps < x.min_tas_mps - 1.e-9)
         return OT_SELECTION_LOW_AIRSPEED;
-    if (tas > max_tas_target + 1.e-9)
+    if (fit.requested_tas_mps > max_tas_target + 1.e-9)
         return OT_SELECTION_HIGH_AIRSPEED;
     return 0u;
 }
@@ -323,8 +338,8 @@ extern "C" bool ot_select_modes(OtModeState *state, const OtModeInput *input, Ot
                                 OtModeReport *report)
 {
     using namespace wing;
-    if (!state || !input || !target || !report || !valid_state(*state) ||
-        !valid_inputs(*input, *target))
+    if (!state || !input || !target || !report || target->request.wind_blocked ||
+        !valid_state(*state) || !valid_inputs(*input, *target))
         return false;
     OtModeState next = *state;
     OtSetpoint route = *target;
@@ -339,7 +354,19 @@ extern "C" bool ot_select_modes(OtModeState *state, const OtModeInput *input, Ot
         !guided_track(route.request.path, x.ground, route.request.turn, nominal))
         return false;
     result.course_rad = nominal.bearing;
-    if (route.phase != OT_ENROUTE || route.request.path.kind != OT_LINE) {
+    const bool loiter = route.phase == OT_LOITER && route.request.path.kind == OT_ORBIT;
+    const bool straight = route.phase == OT_ENROUTE && route.request.path.kind == OT_LINE;
+    const bool automatic = (straight || loiter) && (loiter || !requested(x.selection)) &&
+                           x.wind_speed_margin_mps > 0. && (!next.axes || next.wind_active) &&
+                           route.climb == 0. && route.climb_accel == 0.;
+    if (automatic) {
+        if (loiter && requested(x.selection))
+            result.flags |= OT_SELECTION_INHIBITED;
+        else
+            next.path_lock = OT_SELECTION_UNLOCKED;
+        if (!wind_reference(next, x, nominal, route, result))
+            return false;
+    } else if (!straight) {
         if (requested(x.selection))
             result.flags |= OT_SELECTION_INHIBITED;
         if (next.axes)
@@ -354,6 +381,7 @@ extern "C" bool ot_select_modes(OtModeState *state, const OtModeInput *input, Ot
     } else {
         if (!ok(route.speed, 40., 75.) || route.request.intent != OT_CRUISE)
             return false;
+        next.wind_active = 0; // retain the speed axis for a bumpless manual transfer
         if (!(next.axes & OT_VERTICAL_AXIS))
             next.height_m = route.altitude;
         if (!(next.axes & OT_SPEED_AXIS))

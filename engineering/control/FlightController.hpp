@@ -21,7 +21,8 @@ struct FlightPlan {
     double final_orbit_radius_m{}; // zero requests braking, positive turns clockwise
     Entry entry{Entry::Hover};
     RotorProcedure rotor{};
-    OtApproachLimits approach{}; // optional final straight, zero disables
+    OtApproachLimits approach{};    // optional final straight, zero disables
+    double wind_speed_margin_mps{}; // automatic excursion on level straights and terminal orbits
 
     // Convert units and field names once for both review and activation.
     // ot_plan validates lengths, turn radii, bounds and height profiles.
@@ -104,6 +105,7 @@ struct FlightOutput {
     WingDiagnostics wing{};
     RotorReport rotor{};
     OtApproachReport approach{};
+    OtWindReport wind{};
 };
 
 struct Decision {
