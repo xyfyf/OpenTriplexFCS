@@ -75,7 +75,24 @@ typedef struct {
     F11TangentReference tangent;
     F11YawHistory yaw;
     unsigned last_selected; /* owner of the last published automatic speed reference */
+    unsigned last_votes;    /* supporters of this exact command, not all computed lanes */
 } F11Pilot;
+/* One row per non-isolated tracking lane. With overlapping pairs the
+ * unselected edge's third lane remains hot without earning a vote.
+ * Rows outside tracking_mask are zero.
+ * demand and residual use [total N, roll N m, pitch N m, yaw N m].
+ * The residual refers to the winning command on this lane's measured
+ * geometry. It does not estimate a motor's subsequent tracking lag. */
+typedef struct {
+    double demand[4], residual[4];
+    unsigned limited, blocked_rate_axes;
+    OtForceReport force;
+    F11ClimbConstraint climb;
+} F11LaneFeedback;
+typedef struct {
+    unsigned tracking_mask;
+    F11LaneFeedback lane[3];
+} F11IssuedFeedback;
 typedef struct {
     uint32_t frame;
     unsigned sensed, computed, votes, selected, quarantine, brake;
@@ -84,6 +101,7 @@ typedef struct {
     F11Action action;
     OtModeReport guidance;
     unsigned resynchronized; /* shadow restart only, still quarantined */
+    F11IssuedFeedback feedback;
 } F11PilotOutput;
 
 #ifdef __cplusplus

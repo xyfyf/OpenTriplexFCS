@@ -6,6 +6,7 @@
 #define OT_WING_H
 #include <stdbool.h>
 #include <stdint.h>
+#include "slip.h"
 
 enum OtRequest { OT_VERTICAL, OT_OUTBOUND, OT_CRUISE, OT_INBOUND, OT_INHIBIT };
 enum OtFlightMode {
@@ -100,6 +101,36 @@ typedef struct {
     unsigned active, can_support;
     double measured_fraction, combined_fraction, thrust_bound_n, tilt_ceiling;
 } OtRotorSupport;
+/* Frozen 3-D air-path projection of the six thrust axes. An empty
+ * record keeps stand-alone wing users on the scalar energy law. */
+enum OtPowerPathStatus {
+    OT_PATH_POWER_OFF,
+    OT_PATH_POWER_USABLE,
+    OT_PATH_POWER_NO_AXIS,
+    OT_PATH_POWER_NO_SUPPORT
+};
+typedef struct {
+    unsigned status;
+    double tas_mps, axial_fraction, minimum_up_n;
+    double minimum_air_force_n, maximum_air_force_n;
+} OtPowerPath;
+
+enum OtClimbPowerFlag {
+    OT_CLIMB_POWER_ACTIVE = 1u,
+    OT_CLIMB_POWER_UNAVAILABLE = 2u,
+    OT_CLIMB_POWER_LOW_LIFT = 4u,
+    OT_CLIMB_POWER_BELOW_LEVEL = 8u,
+    OT_CLIMB_POWER_ABOVE_LEVEL = 16u,
+    OT_CLIMB_POWER_LIMITED = 32u
+};
+typedef struct {
+    OtPowerPath path;
+    unsigned flags;
+    double tas_rate_mps2, minimum_tas_mps, lift_ratio, drag_n;
+    double minimum_excess_w, maximum_excess_w, kinetic_w;
+    double minimum_ground_climb_mps, maximum_ground_climb_mps;
+    double requested_mps, ceiling_mps, permitted_mps;
+} OtClimbPower;
 
 enum OtReloadReason {
     OT_RELOAD_OBSERVED = 1u,
@@ -135,6 +166,11 @@ typedef struct {
     double thrust_deficit, pitch_deficit;
     unsigned degraded;
     OtRotorSupport rotor;
+    /* The optional body rates and the last issued yaw residual must
+     * belong to the same lane. Zero gyro_valid withdraws slip correction. */
+    unsigned gyro_valid;
+    double body_q_rad_s, body_r_rad_s, yaw_deficit_nm;
+    OtPowerPath power_path;
 } OtWingInput;
 
 /* Local flow estimate from navigation and wind. These are research
@@ -191,6 +227,7 @@ typedef struct {
     OtCorridorHistory corridor;
     unsigned measured_reload;  /* retain only previously established wing control */
     unsigned release_deferred; /* fresh, complete dwell held for one publication */
+    OtSlipHistory slip;
 } OtWing;
 /* Predicted reserve is a short trend extrapolation, not a guarantee.
  * Forces are normalized by mass. Positive climb acceleration is up. */
@@ -215,6 +252,10 @@ typedef struct {
     OtEnergyProtection energy_guard;
     OtCorridorReport corridor;
     OtReloadReport reload;
+    OtSlipReport slip;
+    OtClimbPower climb_power;
+    double climb_feed_mps2;       /* signed feed after both climb limits */
+    unsigned measured_protection; /* current or latched alarms, excludes reference clipping */
 } OtWingCommand;
 
 typedef struct {

@@ -73,6 +73,50 @@ typedef struct {
     double original_thrust_n[F11_STATIONS], original_surface_rad[F11_SURFACES];
     double check_tilt_rad, before_up_n, after_up_n, delta_along_n, delta_right_n;
 } OtBalanceReport;
+
+/* Longitudinal integration is provisional until the winning command is
+ * known. Values are retained after decay and before this frame's error,
+ * or proposed after local mode limits. Replays never integrate twice. */
+typedef struct {
+    double speed_mps2, height_mps2, power_w_kg, balance_mps;
+} F11IntegralValues;
+typedef struct {
+    unsigned active;
+    double tas_rate_mps2, ceiling_mps;
+} F11ClimbConstraint;
+typedef struct {
+    unsigned active;
+    uint32_t frame;
+    double course_rad, along_n, up_n, minimum_up_n;
+    F11IntegralValues retained, proposed;
+    F11ClimbConstraint climb;
+} F11ForceTrial;
+enum OtForceFlag {
+    OT_FORCE_ACTIVE = 1u,
+    OT_FORCE_FLOOR_IMPOSSIBLE = 2u, /* no split reaches the minimum */
+    OT_FORCE_FLOOR_MISSED = 4u,     /* issued split is below the minimum */
+    OT_FORCE_ALONG_MISSED = 8u,
+    OT_FORCE_UP_MISSED = 16u,
+    OT_FORCE_ALONG_OUTSIDE = 32u, /* request outside reachable interval */
+    OT_FORCE_UP_OUTSIDE = 64u
+};
+enum OtIntegralBlock {
+    OT_BLOCK_SPEED = 1u,
+    OT_BLOCK_HEIGHT = 2u,
+    OT_BLOCK_POWER = 4u,
+    OT_BLOCK_BALANCE = 8u
+};
+typedef struct {
+    double requested_n, issued_n, residual_n, lower_n, upper_n;
+} OtAxisForce;
+/* Both axes refer to rotor forces only. If the floor is impossible,
+ * the intervals describe the unconstrained actuator box. Otherwise the
+ * two intervals are separate projections subject to the same floor. */
+typedef struct {
+    unsigned flags, blocked;
+    double course_rad, minimum_up_n;
+    OtAxisForce along, up;
+} OtForceReport;
 #endif
 typedef struct {
     double speed, acceleration, altitude, climb;
@@ -93,6 +137,7 @@ typedef struct {
     OtRate rate;
     OtWing wing;
     F11YawHistory yaw;
+    F11ForceTrial force_trial;
 #endif
 } F11Law;
 typedef struct {

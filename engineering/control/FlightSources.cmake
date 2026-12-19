@@ -9,6 +9,8 @@ set(flight_sources
     runtime/src/PilotLane.cpp
     runtime/src/PilotGates.cpp
     runtime/src/PilotVote.cpp
+    runtime/src/CommandFeedback.cpp
+    runtime/src/ClimbReview.cpp
     runtime/src/publication11.cpp
     runtime/src/supply11.cpp
     runtime/src/tilt_alloc11.cpp
@@ -18,6 +20,8 @@ set(flight_sources
     engineering/control/rate.cpp
     engineering/control/track.cpp
     engineering/control/YawReference.cpp
+    engineering/control/SlipDamper.cpp
+    runtime/src/SlipControl.cpp
     engineering/control/TrackCapture.cpp
     engineering/control/RollBudget.cpp
     engineering/control/CorridorProtection.cpp
@@ -27,6 +31,9 @@ set(flight_sources
     engineering/control/FlightController.cpp
     engineering/control/AirDataMonitor.cpp
     engineering/control/PowerBudget.cpp
+    engineering/control/PowerEnvelope.cpp
+    engineering/control/AirPathPower.cpp
+    engineering/control/ClimbPower.cpp
     engineering/control/PowerAllocation.cpp
     engineering/control/ThrustLimits.cpp
     engineering/control/CruiseReview.cpp
@@ -58,6 +65,8 @@ set(flight_sources
     engineering/control/RotorSupport.cpp
     engineering/control/PropulsionAxes.cpp
     engineering/control/DirectionalAuthority.cpp
+    engineering/control/ForceWindow.cpp
+    engineering/control/ForceFeedback.cpp
     engineering/control/VectorCollective.cpp
     engineering/control/TiltReach.cpp
     engineering/control/VectorSupport.cpp

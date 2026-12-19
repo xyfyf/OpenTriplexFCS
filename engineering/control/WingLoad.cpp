@@ -3,6 +3,7 @@
 // All loads below are accelerations. A rotor may carry part of the
 // aircraft in transition, but that never counts as additional wing lift.
 #include "wing_internal.h"
+#include "SlipControl.hpp"
 #include "CorridorProtection.hpp"
 
 namespace wing
@@ -149,7 +150,8 @@ bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     // feasible. Sideslip damping retains its own independent small limit.
     const double forward = (y.flags & OT_WIND_LIMIT) ? 0. : x.accel_sp;
     y.track.yaw_rate = coordinated_yaw_rate(x.track, y.track.lateral, forward);
-    y.rate_ff = clamp(y.track.yaw_rate + clamp(.18 * x.beta, -.025, .025), -.11, .11);
+    if (!update_slip_control(s, x, y))
+        return false;
     y.roll_rate_ff = planned_roll_rate(x, y);
     return true;
 }

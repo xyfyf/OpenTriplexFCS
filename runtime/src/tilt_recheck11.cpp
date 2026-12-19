@@ -5,6 +5,7 @@
 #include "tilt_internal.h"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "BalanceDirector.hpp"
+#include "CommandFeedback.hpp"
 #endif
 
 static void moment(const double arm[3], const double force[3], double out[3])
@@ -27,15 +28,17 @@ static void motor_effect(const F11Sense& sample, unsigned j, double thrust, doub
 }
 
 #if defined(OT_RATE_PID) && OT_RATE_PID
-bool opentriplex::equivalent_efforts(const F11Sense& m, const F11Actuators& original,
-                                     const F11Actuators& command) noexcept
+std::optional<opentriplex::ControlEffort>
+opentriplex::effort_change(const F11Sense& m, const F11Actuators& original,
+                           const F11Actuators& command) noexcept
 {
     if (!f11_bounds(&original) || !f11_bounds(&command) || !f11_bounds(&m.feedback) ||
         !valid(m.density, .7, 1.5) || !valid(m.speed, 0., 100.))
-        return false;
-    double change[4]{}, surfaces[F11_SURFACES]{};
+        return std::nullopt;
+    ControlEffort change{};
+    double surfaces[F11_SURFACES]{};
     for (unsigned j = 0; j < F11_STATIONS; ++j)
-        motor_effect(m, j, command.thrust[j] - original.thrust[j], change);
+        motor_effect(m, j, command.thrust[j] - original.thrust[j], change.data());
     for (unsigned j = 0; j < F11_SURFACES; ++j)
         surfaces[j] = command.surface[j] - original.surface[j];
     // Aerodynamic trim and gyroscopic terms cancel at a frozen sample.
@@ -44,9 +47,72 @@ bool opentriplex::equivalent_efforts(const F11Sense& m, const F11Actuators& orig
     change[2] += 1.4 * qs * .22 * (surfaces[2] + surfaces[3]);
     change[3] += 10. * qs * .06 * (surfaces[2] - surfaces[3]);
     for (double delta : change)
+        if (!isfinite(delta))
+            return std::nullopt;
+    return change;
+}
+
+bool opentriplex::equivalent_efforts(const F11Sense& sample, const F11Actuators& original,
+                                     const F11Actuators& command) noexcept
+{
+    const auto change = effort_change(sample, original, command);
+    if (!change)
+        return false;
+    for (double delta : *change)
         if (!(fabs(delta) <= 1.e-7))
             return false;
     return true;
+}
+#endif
+
+static void aerodynamic_effect(const F11Sense *m, const F11Actuators *cmd, double effort[4])
+{
+    const double *d = cmd->surface, *rate = m->nav.omega;
+    double relative[3], air[3];
+    for (unsigned j = 0; j < 3; j++)
+        relative[j] = m->nav.v[j] - m->wind[j];
+    rotate11(m->nav.q, relative, true, air);
+    double qS = 7. * m->density * m->speed * m->speed;
+    double alpha = rm11_atan2(air[2], fmax(1., air[0]));
+    double beta = rm11_atan2(air[1], fmax(1., rm11_hypot(air[0], air[2])));
+    double cl = bound(.22 + 4. * alpha, -.9, 1.2), cd = .04 + .065 * cl * cl;
+    double ca = rm11_cos(alpha), sa = rm11_sin(alpha), u2 = 2. * fmax(8., m->speed);
+    double drag = m->density * .5 * rm11_hypot(m->speed, air[2]);
+    double xyz[3] = {qS * (cl * sa - cd * ca) - .95 * drag * air[0],
+                     -.40 * qS * beta - 2.7 * drag * air[1],
+                     -qS * (cl * ca + cd * sa) - 2.5 * drag * air[2]};
+    double reference[3] = {-m->cg[0], -m->cg[1], -m->cg[2]};
+    moment(reference, xyz, effort + 1);
+    effort[1] += 10. * qS * (.08 * (d[0] - d[1]) - .06 * beta - 3.5 * rate[0] / u2);
+    effort[2] += 1.4 * qS * (.22 * (d[2] + d[3]) - .38 * alpha - 9.8 * rate[1] / u2);
+    effort[3] += 10. * qS * (.06 * (d[2] - d[3]) + .12 * beta - 2.2 * rate[2] / u2);
+}
+
+#if defined(OT_RATE_PID) && OT_RATE_PID
+std::optional<opentriplex::ControlEffort>
+opentriplex::issued_effort(const F11Sense& m, const F11Actuators& command) noexcept
+{
+    if (!f11_bounds(&command) || !f11_bounds(&m.feedback) || !valid(m.density, .7, 1.5) ||
+        !valid(m.speed, 0., 100.))
+        return std::nullopt;
+    double norm = 0.;
+    for (double q : m.nav.q)
+        norm += q * q;
+    if (!valid(norm, .9999, 1.0001))
+        return std::nullopt;
+    for (unsigned i = 0; i < 3; ++i)
+        if (!valid(m.cg[i], -.35, .35) || !valid(m.nav.v[i], -100., 100.) ||
+            !valid(m.wind[i], -30., 30.) || !valid(m.nav.omega[i], -2., 2.))
+            return std::nullopt;
+
+    ControlEffort result{};
+    for (unsigned i = 0; i < F11_STATIONS; ++i)
+        motor_effect(m, i, command.thrust[i], result.data());
+    aerodynamic_effect(&m, &command, result.data());
+    for (double value : result)
+        if (!isfinite(value))
+            return std::nullopt;
+    return result;
 }
 #endif
 
@@ -74,25 +140,7 @@ bool f11_recheck(const F11Sense *m, const F11Action *y)
     for (unsigned j = 0; j < 4; j++)
         if ((m->locked_surface & (1u << j)) && cmd->surface[j] != m->feedback.surface[j])
             return false;
-    const double *d = cmd->surface, *rate = m->nav.omega;
-    double relative[3], air[3];
-    for (unsigned j = 0; j < 3; j++)
-        relative[j] = m->nav.v[j] - m->wind[j];
-    rotate11(m->nav.q, relative, true, air);
-    double qS = 7. * m->density * m->speed * m->speed;
-    double alpha = rm11_atan2(air[2], fmax(1., air[0]));
-    double beta = rm11_atan2(air[1], fmax(1., rm11_hypot(air[0], air[2])));
-    double cl = bound(.22 + 4. * alpha, -.9, 1.2), cd = .04 + .065 * cl * cl;
-    double ca = rm11_cos(alpha), sa = rm11_sin(alpha), u2 = 2. * fmax(8., m->speed);
-    double drag = m->density * .5 * rm11_hypot(m->speed, air[2]);
-    double xyz[3] = {qS * (cl * sa - cd * ca) - .95 * drag * air[0],
-                     -.40 * qS * beta - 2.7 * drag * air[1],
-                     -qS * (cl * ca + cd * sa) - 2.5 * drag * air[2]};
-    double reference[3] = {-m->cg[0], -m->cg[1], -m->cg[2]};
-    moment(reference, xyz, effort + 1);
-    effort[1] += 10. * qS * (.08 * (d[0] - d[1]) - .06 * beta - 3.5 * rate[0] / u2);
-    effort[2] += 1.4 * qS * (.22 * (d[2] + d[3]) - .38 * alpha - 9.8 * rate[1] / u2);
-    effort[3] += 10. * qS * (.06 * (d[2] - d[3]) + .12 * beta - 2.2 * rate[2] / u2);
+    aerodynamic_effect(m, cmd, effort);
     unsigned limits = 0;
     for (unsigned j = 0; j < 4; j++) {
         double residual = y->demand[j] - effort[j];

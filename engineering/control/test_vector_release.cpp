@@ -64,6 +64,15 @@ struct Release {
         assert(out.voting_mask & (1u << out.selected_lane));
         assert(out.command.follows(previous, out.mode));
         assert(reviewer.confirms_vector(frame, out));
+        assert(reviewer.confirms_slip(frame, out));
+        assert(reviewer.confirms_climb(frame, out));
+        assert(producer.confirms_feedback(frame, out));
+        auto altered = out;
+        altered.feedback.lane[out.selected_lane].force.along.requested_n += 1.;
+        assert(!producer.confirms_feedback(frame, altered));
+        altered = out;
+        altered.feedback.lane[(out.selected_lane + 1u) % 3u].climb.ceiling_mps += .1;
+        assert(!producer.confirms_feedback(frame, altered));
     }
 
     void reject_output(auto edit) const
@@ -435,6 +444,22 @@ void cruise_crosswind()
     assert(out.route_phase == OT_ENROUTE && out.voting_mask == 7u &&
            out.selected_lane < lane_count);
     assert(reviewer.confirms_vector(frame, out));
+    assert(reviewer.confirms_slip(frame, out) && reviewer.confirms_climb(frame, out));
+    auto forged = out;
+    forged.wing.slip.previous_yaw_residual_nm += 1.;
+    assert(!reviewer.confirms_slip(frame, forged));
+    forged = out;
+    forged.wing.measured_protection |= OT_OVERSPEED;
+    assert(!reviewer.confirms_climb(frame, forged));
+    forged = out;
+    forged.wing.energy_error_j_kg += 1.;
+    assert(!reviewer.confirms_climb(frame, forged));
+    forged = out;
+    forged.wing.climb_feed_mps2 += .01;
+    assert(!reviewer.confirms_climb(frame, forged));
+    forged = out;
+    forged.wing.slip.pressure_pa += 1.;
+    assert(!reviewer.confirms_slip(frame, forged));
     const auto& v = out.thrust_vector;
     assert(std::abs(v.course_rad - course) < 1.e-12 && v.floor_fraction == .90);
     assert(std::abs(v.allocated_right_n - v.total_n * std::cos(.13) * std::sin(.10)) < 1.e-8);

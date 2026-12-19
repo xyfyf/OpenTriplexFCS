@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "VectorDirector.hpp"
 #include "TiltReach.hpp"
+#include "ThrustBounds.hpp"
 #include "wing_internal.h"
 #include <algorithm>
 #include <cmath>
@@ -54,7 +55,8 @@ std::optional<OtVectorReport> evaluate(const F11Sense& m, const F11Flight& fligh
 
 std::optional<VectorCollective> prepare_vector_collective(const F11Sense& m,
                                                           const F11Flight& flight, double course,
-                                                          double up_mps2, double along_n) noexcept
+                                                          double up_mps2, double along_n,
+                                                          F11ForceTrial *trial) noexcept
 {
     const double minimum = flight.request.min_projected_support;
     if (!wing::ok(minimum, .90, 1.) || !wing::bounded(up_mps2, 2.))
@@ -62,16 +64,82 @@ std::optional<VectorCollective> prepare_vector_collective(const F11Sense& m,
     // The local up axis already includes bank and pitch. A second
     // division by cos(bank) would charge the same lift loss twice.
     const double lift = m.wing_fraction * m.mass * F11_G;
-    return vector_collective(
-        {.attitude = attitude(m),
-         .measured_tilt_rad = stations(m.feedback.tilt),
-         .measured_thrust_n = stations(m.feedback.thrust),
-         .previous_thrust_n = stations(flight.previous.thrust),
-         .limits = ceilings(flight),
-         .course_rad = course,
-         .up_n = m.mass * (F11_G + up_mps2) - lift,
-         .along_n = along_n,
-         .minimum_up_n = std::max(0., minimum - m.wing_fraction) * m.mass * F11_G});
+    const CollectiveRequest demand{.attitude = attitude(m),
+                                   .measured_tilt_rad = stations(m.feedback.tilt),
+                                   .measured_thrust_n = stations(m.feedback.thrust),
+                                   .previous_thrust_n = stations(flight.previous.thrust),
+                                   .limits = ceilings(flight),
+                                   .course_rad = course,
+                                   .up_n = m.mass * (F11_G + up_mps2) - lift,
+                                   .along_n = along_n,
+                                   .minimum_up_n =
+                                       std::max(0., minimum - m.wing_fraction) * m.mass * F11_G};
+    const auto answer = vector_collective(demand);
+    if (answer && trial) {
+        trial->frame = flight.request.frame;
+        trial->course_rad = course;
+        trial->along_n = demand.along_n;
+        trial->up_n = demand.up_n;
+        trial->minimum_up_n = demand.minimum_up_n;
+    }
+    return answer;
+}
+
+namespace
+{
+std::optional<ForceDecision> issued_projection(const F11Law& state, const F11Sense& sample,
+                                               const F11Actuators& previous,
+                                               const F11ThrustLimits& limits,
+                                               const F11Actuators& issued) noexcept
+{
+    if (state.force_trial.frame != state.wing.frame || !valid_thrust_bounds(previous, limits))
+        return std::nullopt;
+    ForceObservation input{.attitude = attitude(sample),
+                           .measured_tilt_rad = stations(sample.feedback.tilt),
+                           .previous_n = stations(previous.thrust),
+                           .issued_n = stations(issued.thrust),
+                           .pitch_shortfall_nm = state.residual[2]};
+    if (limits.active)
+        input.limits = ThrustLimits{stations(limits.upper_n)};
+    return force_feedback(state.force_trial, input);
+}
+} // namespace
+
+bool apply_force_feedback(F11Law& state, const F11Sense& sample, const F11Actuators& previous,
+                          const F11ThrustLimits& limits, const F11Actuators& issued,
+                          OtForceReport& report) noexcept
+{
+    const auto outcome = issued_projection(state, sample, previous, limits, issued);
+    if (!outcome)
+        return false;
+    const auto& value = outcome->accepted;
+    state.speed_i = value.speed_mps2;
+    state.height_i = value.height_mps2;
+    state.wing.power_i = value.power_w_kg;
+    state.wing.balance_i = value.balance_mps;
+    report = outcome->report;
+    return true;
+}
+
+bool review_force_feedback(const F11Law& state, const F11Sense& sample,
+                           const F11Actuators& previous, const F11ThrustLimits& limits,
+                           const F11Actuators& issued, double floor_fraction,
+                           const OtForceReport& report) noexcept
+{
+    if (floor_fraction == 0.)
+        return !state.force_trial.active && same_force_report(report, {});
+    if (!wing::ok(floor_fraction, .90, 1.) || !wing::ok(sample.wing_fraction, -1., 2.) ||
+        !wing::ok(sample.mass, 1600., 3000.) ||
+        report.minimum_up_n !=
+            std::max(0., floor_fraction - sample.wing_fraction) * sample.mass * F11_G)
+        return false;
+    const auto check = issued_projection(state, sample, previous, limits, issued);
+    if (!check || !same_force_report(check->report, report))
+        return false;
+    const auto& expected = check->accepted;
+    return state.speed_i == expected.speed_mps2 && state.height_i == expected.height_mps2 &&
+           state.wing.power_i == expected.power_w_kg &&
+           state.wing.balance_i == expected.balance_mps;
 }
 
 bool schedule_allocated_tilt(const F11Sense& m, const F11Flight& flight, F11Action& action) noexcept

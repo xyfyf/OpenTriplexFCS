@@ -8,9 +8,16 @@
 #include "TurnDirector.hpp"
 #include "WindDirector.hpp"
 #include "VectorSupport.hpp"
+#include "VectorDirector.hpp"
 #include "BalanceDirector.hpp"
+#include "CommandFeedback.hpp"
+#include "SlipControl.hpp"
+#include "ClimbPower.hpp"
+#include "ClimbReview.hpp"
+#include "vote11.h"
 #include "ThrustBounds.hpp"
 #include "RotorSupport.hpp"
+#include <algorithm>
 #include <cmath>
 
 namespace opentriplex
@@ -167,6 +174,10 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
                 .energy_guard = transfer.energy_guard,
                 .corridor = transfer.corridor,
                 .reload = transfer.reload,
+                .slip = transfer.slip,
+                .climb_power = transfer.climb_power,
+                .climb_feed_mps2 = transfer.climb_feed_mps2,
+                .measured_protection = transfer.measured_protection,
             },
         .approach = result.target.approach,
         .tangent = result.target.tangent,
@@ -174,6 +185,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
         .turn = result.guidance.turn,
         .thrust_vector = action.thrust_vector,
         .balance = action.balance,
+        .feedback = result.feedback,
         .thrust_bound_n = transfer.rotor.thrust_bound_n,
         .launch = result.target.launch,
         .target_acceleration_mps2 = result.target.acceleration,
@@ -221,7 +233,9 @@ bool Actuators::follows(const Actuators& previous, unsigned mode) const noexcept
 
 bool WingDiagnostics::within_limits() const noexcept
 {
-    return valid_reload_report(reload) &&
+    return valid_reload_report(reload) && wing::valid_slip_report(slip) &&
+           valid_climb_power(climb_power) && in_range(climb_feed_mps2, -.5, .5) &&
+           (!climb_power.flags || climb_power.permitted_mps == energy_guard.requested_mps) &&
            wing::valid_corridor_report(corridor, lateral_limit_mps2, lateral_mps2) &&
            wing::valid_energy_report(energy_guard) && wing::valid_flow_report(flow) &&
            lateral_limit_mps2 <= 5. * flow.bank_fraction &&
@@ -344,8 +358,7 @@ bool FlightController::confirms_reload(const SensorFrame& frame, const FlightOut
     if (out.selected_lane >= lane_count)
         return false;
     const auto& sample = frame.lanes[out.selected_lane];
-    const auto& q = sample.navigation.attitude;
-    const double roll = std::atan2(2. * (q.w * q.x + q.y * q.z), 1. - 2. * (q.x * q.x + q.y * q.y));
+    const double roll = observed_bank(estimate(sample, aircraft_));
     const auto limits = frame.thrust_limits ? frame.thrust_limits->encode() : F11ThrustLimits{};
     const auto& control = pilot_.lane[out.selected_lane].control;
     OtReloadReport observation{};
@@ -367,6 +380,47 @@ bool FlightController::reviewable(const SensorFrame& frame, const FlightOutput& 
         if ((out.voting_mask & (1u << i)) && qualify(frame, i) != LaneHealth::Available)
             return false;
     return true;
+}
+
+// This check uses the post-vote bank. The route, command limits and
+// original samples are separately checked against the pre-vote bank.
+bool FlightController::confirms_feedback(const SensorFrame& frame,
+                                         const FlightOutput& out) const noexcept
+{
+    if (!active() || frame.number != out.frame || pilot_.next != out.frame + 1u ||
+        out.voting_mask != pilot_.last_votes || out.isolated_mask != pilot_.quarantine ||
+        out.feedback.tracking_mask != (7u ^ pilot_.quarantine) ||
+        pilot_.last_selected != out.selected_lane || out.selected_lane >= lane_count ||
+        !(out.voting_mask & (1u << out.selected_lane)) || (out.voting_mask & pilot_.quarantine))
+        return false;
+    const auto command = pack(out.command);
+    if (!m11_commands_equal(&pilot_.previous, &command))
+        return false;
+    const auto limits = frame.thrust_limits ? frame.thrust_limits->encode() : F11ThrustLimits{};
+    for (unsigned i = 0; i < lane_count; ++i) {
+        const auto& report = out.feedback.lane[i];
+        if (!(out.feedback.tracking_mask & (1u << i))) {
+            if (!empty_feedback(report))
+                return false;
+            continue;
+        }
+        const auto& control = pilot_.lane[i].control;
+        const auto sample = estimate(frame.lanes[i], aircraft_);
+        const IssuedClimb climb{out.wing.energy_guard.permitted_mps, out.wing.climb_feed_mps2,
+                                bool(out.voting_mask & (1u << i))};
+        if (control.rate.frame != out.frame || control.wing.frame != out.frame ||
+            !review_climb_vote(sample, control, feedback_origin_, limits,
+                               pilot_.plan.min_projected_support, report.climb, climb) ||
+            !review_issued_feedback(sample, command, control, report) ||
+            !review_force_feedback(control, sample, feedback_origin_, limits, command,
+                                   pilot_.plan.min_projected_support, report.force))
+            return false;
+    }
+    const auto& issued = out.feedback.lane[out.selected_lane];
+    return issued.residual[0] == out.residual_thrust_n &&
+           issued.residual[1] == out.residual_torque_nm.forward &&
+           issued.residual[2] == out.residual_torque_nm.right &&
+           issued.residual[3] == out.residual_torque_nm.down;
 }
 
 bool FlightController::confirms_vector(const SensorFrame& frame,
@@ -482,6 +536,64 @@ bool FlightController::confirms_vector(const SensorFrame& frame,
                                          .floor_fraction = plan.min_projected_support,
                                          .proposed_tilt_rad = r.proposed_tilt_rad});
     return expected && same_vector_report(r, *expected);
+}
+
+bool FlightController::confirms_climb(const SensorFrame& frame,
+                                      const FlightOutput& out) const noexcept
+{
+    if (!reviewable(frame, out) || !wing::valid_energy_report(out.wing.energy_guard))
+        return false;
+    const auto& guard = out.wing.energy_guard;
+    const auto& budget = out.wing.climb_power;
+    const double requested = out.target_climb_accel_mps2;
+    const bool capped = budget.flags && guard.requested_mps + F11_DT * std::max(0., requested) >=
+                                            budget.ceiling_mps;
+    if (!in_range(requested, -.5, .5) ||
+        out.wing.climb_feed_mps2 !=
+            ((guard.history.held || capped) ? std::min(0., requested) : requested))
+        return false;
+    const auto sample = estimate(frame.lanes[out.selected_lane], aircraft_);
+    const auto& before = pilot_.lane[out.selected_lane].control;
+    const bool fast = out.wing.measured_protection & OT_OVERSPEED;
+    if ((out.wing.measured_protection & ~out.protection_flags) ||
+        (out.mode == OT_WING && out.energy_weight > 0. && bool(guard.history.active) == fast))
+        return false;
+    const EnergyReference reference{.frame = out.frame,
+                                    .measured_protection = out.wing.measured_protection,
+                                    .target_height_m = out.target_height_m,
+                                    .target_climb_mps = out.target_climb_mps,
+                                    .target_tas_mps = out.target_true_airspeed_mps,
+                                    .total_error_j_kg = out.wing.energy_error_j_kg,
+                                    .requested_climb_mps =
+                                        budget.flags ? budget.requested_mps : guard.requested_mps};
+    if (!original_climb_matches(sample, before, reference))
+        return false;
+    const double bank = observed_bank(sample);
+    const auto limits = frame.thrust_limits ? frame.thrust_limits->encode() : F11ThrustLimits{};
+    return review_climb_power(sample, pilot_.previous, limits, pilot_.plan.min_projected_support,
+                              out.mode, out.protection_flags, out.energy_weight, bank,
+                              out.wing.airspeed_feedforward_mps2, out.wing.energy_guard,
+                              out.wing.climb_power);
+}
+
+bool FlightController::confirms_slip(const SensorFrame& frame,
+                                     const FlightOutput& out) const noexcept
+{
+    if (!reviewable(frame, out))
+        return false;
+    const unsigned lane = out.selected_lane;
+    const auto& m = frame.lanes[lane];
+    const auto& h = history_[lane];
+    const wing::SlipReview input{.frame = out.frame,
+                                 .heading_blend = out.heading_weight,
+                                 .lateral_mps2 = out.wing.lateral_mps2,
+                                 .acceleration_mps2 = out.target_acceleration_mps2,
+                                 .flags = out.protection_flags,
+                                 .flow_limited = bool(out.wing.flow.limiting),
+                                 .corridor_held = bool(out.wing.corridor.history.held),
+                                 .repeated = h.valid && m.readback_time_us == h.readback_us};
+    return wing::review_slip(estimate(m, aircraft_), pilot_.lane[lane].control, input,
+                             out.wing.slip);
 }
 
 bool FlightController::confirms_turn(const SensorFrame& frame,
@@ -612,9 +724,11 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
     // 4. The pilot advances each route and control loop on a tentative
     // image. A rejected vote cannot change the committed controller.
     F11PilotOutput result{};
+    const auto previous = pilot_.previous;
     decision.status = translate(f11_pilot_step(&pilot_, &input, &result));
     if (!decision.accepted())
         return decision;
+    feedback_origin_ = previous;
 
     // 5. Commit input history with the selected publication. Only callers
     // that received Accepted may forward this output to another component.
@@ -654,6 +768,7 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
 void FlightController::reset() noexcept
 {
     pilot_ = {};
+    feedback_origin_ = {};
     aircraft_ = {};
     air_monitor_ = {};
     rotor_ = {};

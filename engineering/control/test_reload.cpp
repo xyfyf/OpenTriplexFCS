@@ -222,6 +222,32 @@ struct VotingFrame {
 
 void pair_release_and_majority()
 {
+    VotingFrame settling;
+    settling.input.valid = 3u;
+    for (auto& lane : settling.pilot.lane)
+        lane.control.wing = braking(0u);
+    settling.input.lane[1].nav.omega[0] = .004;
+    settling.accept();
+    assert(settling.out.votes == 3u && settling.out.action.wing.mode == OT_DECELERATE);
+    assert(settling.out.action.wing.reload.samples == 1u);
+    assert(settling.pilot.lane[0].control.wing.vertical == 1u);
+    assert(!settling.pilot.lane[1].control.wing.vertical);
+    assert(settling.out.feedback.lane[1].limited == 2u);
+    assert(!settling.pilot.lane[1].control.wing.release_deferred);
+
+    VotingFrame conflict;
+    conflict.input.valid = 3u;
+    conflict.input.lane[1].nav.omega[0] = .004;
+    conflict.accept();
+    assert(conflict.out.votes == 3u && conflict.out.realigned == 3u);
+    assert(conflict.out.action.wing.mode == OT_DECELERATE);
+    assert(conflict.out.action.wing.reload.flags & OT_RELOAD_PEER);
+    assert(!(conflict.out.action.wing.reload.flags & OT_RELOAD_RELEASE));
+    assert(conflict.pilot.lane[0].control.wing.vertical == rotor_takeover_samples);
+    assert(!conflict.pilot.lane[1].control.wing.vertical);
+    assert(conflict.pilot.lane[0].control.steps == 1u &&
+           conflict.pilot.lane[1].control.steps == 1u);
+
     VotingFrame pair;
     pair.input.valid = 3u;
     pair.pilot.lane[1].control.wing.vertical = last_sample - 1u;

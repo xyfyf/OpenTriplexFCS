@@ -3,6 +3,7 @@
 // There is no blending or clipping after the allocation check.
 #include "ProtectionVote.hpp"
 #include "TurnSchedule.hpp"
+#include "wing_internal.h"
 #include <cmath>
 
 namespace wing
@@ -23,11 +24,30 @@ bool compatible_energy(const OtWingCommand& a, const OtWingCommand& b) noexcept
 {
     const auto& x = a.energy_guard;
     const auto& y = b.energy_guard;
-    if (!x.history.held && !y.history.held)
+    if ((a.climb_power.flags || b.climb_power.flags) && a.mode == OT_WING && b.mode == OT_WING &&
+        x.history.active != y.history.active)
+        return false;
+    if (!x.history.held && !y.history.held &&
+        !((a.climb_power.flags | b.climb_power.flags) & OT_CLIMB_POWER_LIMITED))
         return true;
     return x.history.active && y.history.active &&
            std::abs(x.permitted_mps - y.permitted_mps) <= climb_tolerance &&
            std::abs(a.vertical_accel - b.vertical_accel) <= acceleration_tolerance;
+}
+
+// Compare commanded climb and its signed feed. The vertical feedback
+// acceleration also contains the measured climb error and may legitimately
+// be positive while recovering from an uncommanded descent.
+bool respects_climb(const OtWingCommand& proposal, const OtWingCommand& supporter) noexcept
+{
+    const auto& limit = supporter.climb_power;
+    if (!limit.flags)
+        return true;
+    const double speed = proposal.energy_guard.permitted_mps;
+    const double feed = proposal.climb_feed_mps2;
+    if (!bounded(feed, .5))
+        return false;
+    return feed > 0. ? speed + dt * feed < limit.ceiling_mps : speed <= limit.ceiling_mps;
 }
 
 bool valid_boundary(const OtCorridorReport& report) noexcept
@@ -165,7 +185,9 @@ bool compatible_guards(const OtWingCommand& a, const OtWingCommand& b, bool two_
 bool respects_guards(const OtWingCommand& proposal, const OtWingCommand& supporter) noexcept
 {
     const auto& energy = supporter.energy_guard.history;
-    return (!energy.held || proposal.energy_guard.permitted_mps <= energy.ceiling_mps) &&
+    return (!energy.held || (proposal.energy_guard.permitted_mps <= energy.ceiling_mps &&
+                             proposal.climb_feed_mps2 <= 0.)) &&
+           respects_climb(proposal, supporter) &&
            satisfies_boundary(supporter.corridor, proposal.corridor.command_mps2);
 }
 

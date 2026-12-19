@@ -5,6 +5,8 @@
 #include "EnergyProtection.hpp"
 #include "CorridorProtection.hpp"
 #include "Reload.hpp"
+#include "SlipDamper.hpp"
+#include "AirPathPower.hpp"
 
 namespace wing
 {
@@ -26,10 +28,25 @@ bool state_ok(const OtWing& s)
            ok(s.heading_blend, 0., s.blend) && bounded(s.power_i, 30.) &&
            bounded(s.balance_i, .75) && ok(s.tas, 0., 180.) && bounded(s.accel, 8.) &&
            bounded(s.yaw_offset, .50) && valid_flow(s.flow) &&
-           valid_energy_history(s.energy_guard) && valid_corridor_history(s.corridor);
+           valid_energy_history(s.energy_guard) && valid_corridor_history(s.corridor) &&
+           valid_slip_history(s.slip) &&
+           (!s.slip.started || (s.started && s.slip.frame == s.frame));
 }
 bool sample_ok(const OtWingInput& x)
 {
+    const bool power_required = !x.degraded && x.request.min_projected_support > 0. &&
+                                (x.request.intent == OT_CRUISE || x.request.intent == OT_OUTBOUND);
+    const auto& power = x.power_path;
+    if (!opentriplex::valid_power_path(power) ||
+        (power.status != OT_PATH_POWER_OFF) != power_required)
+        return false;
+    if (power_required) {
+        const double minimum = fmax(0., x.request.min_projected_support - x.support) * x.mass * g;
+        if (power.minimum_up_n != minimum ||
+            (power.status != OT_PATH_POWER_NO_AXIS &&
+             fabs(power.tas_mps * power.axial_fraction - x.airspeed) > 1.e-9))
+            return false;
+    }
     const auto& rotor = x.rotor;
     if (rotor.active > 1u ||
         (!rotor.active && x.request.min_projected_support > 0. && !x.degraded &&
@@ -58,7 +75,8 @@ bool sample_ok(const OtWingInput& x)
            ok(x.density, .7, 1.5) && ok(x.mass, 1600., 3000.) && ok(x.support, -1., 2.) &&
            ok(x.tilt_min, 0., half_pi) && ok(x.tilt_max, x.tilt_min, half_pi) &&
            ok(x.tilt_command, 0., half_pi) && bounded(x.thrust_deficit, 1.e6) &&
-           bounded(x.pitch_deficit, 1.e6);
+           bounded(x.pitch_deficit, 1.e6) && x.gyro_valid <= 1u && bounded(x.body_q_rad_s, 2.) &&
+           bounded(x.body_r_rad_s, 2.) && bounded(x.yaw_deficit_nm, 1.e6);
 }
 void release(OtWing& s)
 {
@@ -253,7 +271,8 @@ static bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y, Allocati
     return true;
 }
 
-bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, AllocationHold hold)
+bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, AllocationHold hold,
+                  EnergyRetained *retained)
 {
     if (!state || !input || !out || !state_ok(*state) || !sample_ok(*input))
         return false;
@@ -292,7 +311,8 @@ bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, A
         bool(x.request.defer_release) != bool(y.reload.flags & OT_RELOAD_PEER))
         return false;
     const bool was_reload = s.mode == OT_RELOAD;
-    if (!energy(s, x, y, !s.started || gap))
+    EnergyRetained baseline{};
+    if (!energy(s, x, y, !s.started || gap, retained ? &baseline : nullptr))
         return false;
     if (s.mode == OT_RELOAD) {
         // A protection conflict can supersede acquisition in this frame.
@@ -316,6 +336,8 @@ bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, A
         return false;
     *state = s;
     *out = y;
+    if (retained)
+        *retained = baseline;
     return true;
 }
 

@@ -67,6 +67,25 @@ void activation()
     assert(controller.update(sample, output).accepted());
     assert(output.voting_mask == 7 && !output.isolated_mask && output.target_height_m == 12.);
     assert(output.selected_lane < 3 && output.mode == OT_ACCELERATE);
+    assert(controller.confirms_feedback(sample, output));
+    auto changed = output;
+    changed.command.tilt_radians.fill(.001);
+    assert(!controller.confirms_feedback(sample, changed));
+    changed = output;
+    changed.command.surface_radians[0] = .001; // zero dynamic pressure
+    assert(!controller.confirms_feedback(sample, changed));
+    changed = output;
+    changed.feedback.lane[1].residual[1] += .01;
+    assert(!controller.confirms_feedback(sample, changed));
+    changed = output;
+    changed.feedback.tracking_mask = 3u;
+    assert(!controller.confirms_feedback(sample, changed));
+    changed = output;
+    changed.isolated_mask = 4u;
+    assert(!controller.confirms_feedback(sample, changed));
+    changed = output;
+    changed.voting_mask = 3u;
+    assert(!controller.confirms_feedback(sample, changed));
     assert(output.wing.within_limits());
     auto invalid_report = output.wing;
     invalid_report.forecast_lift_ratio = invalid_report.lift_ratio + .01;

@@ -8,6 +8,8 @@
 #include "YawReference.hpp"
 #include "VectorDirector.hpp"
 #include "BalanceDirector.hpp"
+#include "AirPathPower.hpp"
+#include "ClimbPower.hpp"
 #include "wing_internal.h"
 #endif
 #include <stddef.h>
@@ -116,11 +118,36 @@ static bool managed_reference(F11Law *s, const F11Sense *m, const AirframeEstima
     }
     x.thrust_deficit = s->residual[0];
     x.pitch_deficit = s->residual[2];
+    x.gyro_valid = !m->fixed_heading;
+    x.body_q_rad_s = m->nav.omega[1];
+    x.body_r_rad_s = m->nav.omega[2];
+    x.yaw_deficit_nm = s->residual[3];
     if (!x.degraded && flight->request.intent != OT_INHIBIT &&
         !opentriplex::rotor_support(*m, flight->previous, x.rotor, flight->thrust_limits))
         return false;
-    if (!wing::advance_wing(&s->wing, &x, &y->wing, hold))
+    wing::EnergyRetained retained{};
+    const bool vector =
+        !x.degraded && x.request.intent != OT_INHIBIT && x.request.min_projected_support > 0.;
+    // This projection uses the air path. The vector collective below
+    // intentionally uses the ground path for trajectory acceleration.
+    if (vector && (x.request.intent == OT_CRUISE || x.request.intent == OT_OUTBOUND)) {
+        const auto path = opentriplex::power_path(*m, flight->previous, flight->thrust_limits,
+                                                  x.request.min_projected_support);
+        if (!path)
+            return false;
+        x.power_path = *path;
+    }
+    if (!wing::advance_wing(&s->wing, &x, &y->wing, hold, vector ? &retained : nullptr))
         return false;
+    s->force_trial = {};
+    if (vector && y->wing.mode != OT_FALLBACK) {
+        s->force_trial.active = 1u;
+        s->force_trial.retained.power_w_kg = retained.power_w_kg;
+        s->force_trial.retained.balance_mps = retained.balance_mps;
+        const auto& power = y->wing.climb_power;
+        if (power.flags)
+            s->force_trial.climb = {1u, power.tas_rate_mps2, power.ceiling_mps};
+    }
     const auto& evidence = y->wing.reload;
     if (evidence.flags && (evidence.previous_thrust_residual_n != s->residual[0] ||
                            evidence.previous_pitch_residual_nm != s->residual[2]))
@@ -177,18 +204,31 @@ AccelerationDemand acceleration_demand(F11Law& state, const F11Sense& sample,
     // 先混合加速度，再统一配平和分配。两套控制律不会分别驱动电机。
     // Blend before solving trim. There is one actuator solve for all modes.
     const auto& wing = action.wing;
+    const bool climb_limited = wing.energy_guard.history.held ||
+                               opentriplex::at_climb_ceiling(wing.climb_power, climb_accel);
     if (wing.blend > 0.) {
         rotor_weight = 1. - wing.blend;
         forward += wing.blend * (wing.thrust_accel - forward);
         up += wing.blend * (wing.vertical_accel - up);
-        if (wing.energy_guard.history.held)
+        // An unrestrained 5% rotor share must not put a prohibited
+        // climb or acceleration back into the combined demand.
+        if (climb_limited)
             up = fmin(up, wing.vertical_accel);
         state.speed_i *= 1. - wing.blend * F11_DT / 2.;
         state.height_i *= 1. - wing.blend * F11_DT / 2.;
     }
 #endif
-    // A previous shortfall prevents further integral growth on both axes.
-    if (fabs(state.residual[0]) < 150.) {
+    // Scalar controllers only have the previous axial residual. Vector
+    // control first computes a trial, then uses the current issued split.
+    bool integrate = fabs(state.residual[0]) < 150.;
+#if defined(OT_RATE_PID) && OT_RATE_PID
+    if (state.force_trial.active) {
+        state.force_trial.retained.speed_mps2 = state.speed_i;
+        state.force_trial.retained.height_mps2 = state.height_i;
+        integrate = true;
+    }
+#endif
+    if (integrate) {
         const double correction = rotor_weight * .12 * F11_DT * speed_error;
         double next_speed_i = bound(state.speed_i + correction, -.75, .75);
 #if defined(OT_RATE_PID) && OT_RATE_PID
@@ -202,7 +242,7 @@ AccelerationDemand acceleration_demand(F11Law& state, const F11Sense& sample,
             state.speed_i = next_speed_i;
         bool add_height = true;
 #if defined(OT_RATE_PID) && OT_RATE_PID
-        if (action.wing.energy_guard.history.held && height_error > 0.)
+        if (climb_limited && height_error > 0.)
             add_height = false;
 #endif
         if (add_height && fabs(height_error) < 1.5 && fabs(up) < 2.)
@@ -399,8 +439,8 @@ bool longitudinal(F11Law& state, const F11Sense& sample, const F11Target& target
 #if defined(OT_RATE_PID) && OT_RATE_PID
     if (flight && flight->request.min_projected_support > 0. && action.wing.mode != OT_FALLBACK) {
         const auto vector = opentriplex::prepare_vector_collective(
-            sample, *flight, target.course, demand.up_mps2, forces.forward_n);
-        if (!vector)
+            sample, *flight, target.course, demand.up_mps2, forces.forward_n, &state.force_trial);
+        if (!vector || !state.force_trial.active)
             return false;
         // Keep the unconstrained sum as the request so the signed
         // residual still exposes a propulsion or electrical shortfall.
@@ -873,6 +913,16 @@ static bool control(F11Law *state, const F11Sense *m, const F11Target *target, d
         next.last[i] = result.demand[i];
         next.residual[i] = result.residual[i];
     }
+#if defined(OT_RATE_PID) && OT_RATE_PID
+    if (flight && next.force_trial.active) {
+        next.force_trial.proposed = {next.speed_i, next.height_i, next.wing.power_i,
+                                     next.wing.balance_i};
+        OtForceReport provisional{};
+        if (!opentriplex::apply_force_feedback(next, *m, flight->previous, flight->thrust_limits,
+                                               result.command, provisional))
+            return false;
+    }
+#endif
     *state = next;
     *out = result;
     return true;

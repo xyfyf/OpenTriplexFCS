@@ -4,6 +4,7 @@
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "ProtectionVote.hpp"
 #include "VectorDirector.hpp"
+#include "CommandFeedback.hpp"
 #include "Reload.hpp"
 #include "tilt_internal.h"
 
@@ -16,6 +17,13 @@ static wing::TurnReference speed_reference(const Candidate& lane)
 
 static bool supported_by(const Candidate& proposal, const Candidate& supporter)
 {
+    // A qualifying dwell must survive the actual ballot. A later check
+    // on the selected lane alone would miss a peer's torque shortfall.
+    if (((supporter.action.wing.reload.flags & OT_RELOAD_RELEASE) ||
+         (supporter.target.launch.flags & OT_LAUNCH_ACQUIRED)) &&
+        (!supporter.observation ||
+         !permits_handover(*supporter.observation, supporter.action, proposal.action.command)))
+        return false;
     const auto& r = supporter.action.thrust_vector;
     if (r.flags) {
         const auto& wing = supporter.action.wing;
@@ -90,6 +98,16 @@ static bool same_task(const OtPlan& plan, const Candidate *a, const Candidate *b
            fabs(a->target.speed - b->target.speed) <= .20;
 }
 
+// A pending dwell is not a release. Prefer preserving both observations
+// when protection is otherwise indifferent. If neither proposal can do
+// that, keep flying the selected vector and cancel only the lost dwell.
+static bool retains_sample(const Candidate& proposal, const Candidate& supporter)
+{
+    return (!supporter.target.launch.stable_samples && !supporter.action.wing.reload.samples) ||
+           (supporter.observation &&
+            permits_handover(*supporter.observation, supporter.action, proposal.action.command));
+}
+
 // 一对支持者 / Use the same final check for a degraded pair and for
 // the sole pair left after checking all three complete proposals.
 static bool select_pair(const Candidate c[3], M11Ballot& ballot)
@@ -117,6 +135,12 @@ static bool select_pair(const Candidate c[3], M11Ballot& ballot)
         return false;
     if (preference != wing::Preference::Either)
         ballot.selected = preference == wing::Preference::First ? first : second;
+    else {
+        const bool keep_first = retains_sample(c[first], c[second]);
+        const bool keep_second = retains_sample(c[second], c[first]);
+        if (keep_first != keep_second)
+            ballot.selected = keep_first ? first : second;
+    }
     return true;
 }
 
@@ -247,6 +271,70 @@ static bool align_rotor_release(const F11Pilot& pilot, const F11PilotInput& inpu
     return true;
 }
 
+// 两路都可独立交接，互相执行对方指令却会超限。Only a common
+// crossing with physically compatible offers may be held here. Never
+// try to cure a missing measurement or unrelated disagreement by replay.
+static bool defer_crossing(Cycle& frame, unsigned live)
+{
+    M11Ballot geometry{};
+    if (!pair(live) || !m11_pick(frame.proposed, live, &geometry) || geometry.votes != live ||
+        geometry.pairs != (live == 7u ? 3u : 1u))
+        return false;
+    const auto& pilot = frame.baseline;
+    const auto& input = frame.input;
+    const auto& c = frame.candidates;
+    const bool outbound = c[geometry.selected].target.launch.flags & OT_LAUNCH_ACQUIRED;
+    for (unsigned i = 0; i < 3u; ++i) {
+        if (!(live & (1u << i)))
+            continue;
+        // A carried rotor observation cannot be deferred a second time.
+        const auto& reload = c[i].action.wing.reload;
+        if (outbound ? !(c[i].target.launch.flags & OT_LAUNCH_ACQUIRED)
+                     : !(reload.flags & OT_RELOAD_RELEASE) ||
+                           (reload.flags & (OT_RELOAD_PAIRED | OT_RELOAD_REPEAT)))
+            return false;
+        bool all = true;
+        for (unsigned j = 0; j < 3u; ++j) {
+            if (!(live & (1u << j)) || i == j)
+                continue;
+            if (!same_task(pilot.plan, &c[i], &c[j], live != 7u))
+                return false;
+            all &= permits_handover(input.lane[j], c[j].action, c[i].action.command);
+        }
+        if (all)
+            return false; // the failed ballot has another cause
+    }
+
+    // Exactly one retry. Recreate the route or just the final rotor
+    // step from committed history. No candidate has been issued yet.
+    for (unsigned i = 0; i < 3u; ++i) {
+        if (!(live & (1u << i)))
+            continue;
+        auto& lane = frame.next[i];
+        auto& staged = frame.candidates[i];
+        const auto& sample = input.lane[i];
+        if (outbound) {
+            lane = pilot.lane[i];
+            staged = {};
+            if (!prepare_route(&pilot, &sample, &lane, &staged.target, frame.brake, input, i,
+                               wing::ApproachCrossing::Local, LaunchConstraint::Guard) ||
+                staged.target.phase != OT_DEPART ||
+                !(staged.target.launch.flags & OT_LAUNCH_GUARD) ||
+                !guide(pilot, input, i, lane, staged))
+                return false;
+        } else {
+            lane.control = pilot.lane[i].control;
+            staged.target.request.defer_release = 1u;
+        }
+        if (!propose(&pilot, &sample, &lane, &staged, &frame.proposed[i], input.thrust_limits) ||
+            (!outbound && !(staged.action.wing.reload.flags & OT_RELOAD_PEER)))
+            return false;
+    }
+    frame.gate = outbound ? F11_GATE_DEPARTURE : F11_GATE_TERMINAL;
+    frame.realigned |= live;
+    return true;
+}
+
 unsigned Cycle::vote()
 {
     quarantine = baseline.quarantine | (7u ^ computed);
@@ -278,8 +366,11 @@ unsigned Cycle::vote()
                 ++next[i].healthy;
         }
     }
-    if (!choose(baseline.plan, candidates, proposed, eligible, &ballot))
-        return F11_PILOT_CONSENSUS;
+    if (!choose(baseline.plan, candidates, proposed, eligible, &ballot)) {
+        if (!defer_crossing(*this, eligible) ||
+            !choose(baseline.plan, candidates, proposed, eligible, &ballot))
+            return F11_PILOT_CONSENSUS;
+    }
     if (input.rotor.evidence && !pair(ballot.votes & input.rotor.evidence))
         return F11_PILOT_CONSENSUS;
     if (ballot.pairs == 1u)

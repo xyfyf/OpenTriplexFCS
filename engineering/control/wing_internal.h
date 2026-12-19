@@ -76,9 +76,16 @@ void predict_lift(const OtWing& s, const OtWingInput& x, OtWingCommand& y);
 // Used only by the managed law when the proposed allocation limits transfer.
 // Neither condition is a substitute for a physical readback.
 enum class AllocationHold { None, Tilt, Support };
-bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, AllocationHold hold);
+// Optional capture for the vector controller. Scalar wing clients
+// continue to use the last accepted axial and pitch deficits.
+struct EnergyRetained {
+    double power_w_kg{}, balance_mps{};
+};
+bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, AllocationHold hold,
+                  EnergyRetained *retained = nullptr);
 void airspeed_reference(const OtWing& s, const OtWingInput& x, OtWingCommand& y);
-bool energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh);
+bool energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh,
+            EnergyRetained *retained = nullptr);
 bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y);
 bool load_consistent(const OtWingCommand& y);
 double coordinated_yaw_rate(const OtTrackSample& sample, double lateral, double longitudinal = 0.);

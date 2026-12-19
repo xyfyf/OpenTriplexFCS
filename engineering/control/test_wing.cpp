@@ -394,7 +394,15 @@ static void energy(void)
         assert(sign * y.thrust_accel > 0. && sign * y.vertical_accel < 0.);
         x.beta = sign * .16;
         y = tick(&s, &x);
-        near_value(y.rate_ff, sign * .025);
+        assert(y.slip.flags & OT_SLIP_DISABLED);
+        near_value(y.rate_ff, y.track.yaw_rate);
+        x = cruise();
+        s = acquire(&x);
+        x.gyro_valid = 1u;
+        x.beta = sign * .16;
+        y = tick(&s, &x);
+        assert((y.slip.flags & OT_SLIP_ACTIVE) && (y.slip.flags & OT_SLIP_SLEW));
+        near_value(y.rate_ff, sign * .0005);
     }
     s = OtWing{};
     x = cruise();

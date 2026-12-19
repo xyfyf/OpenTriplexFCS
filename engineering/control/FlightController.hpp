@@ -89,6 +89,10 @@ struct WingDiagnostics {
     OtEnergyProtection energy_guard{};
     OtCorridorReport corridor{};
     OtReloadReport reload{};
+    OtSlipReport slip{};
+    OtClimbPower climb_power{};
+    double climb_feed_mps2{};
+    unsigned measured_protection{};
 
     // Scalar sanity and internal ordering only. The executive also
     // compares the selected report against the sample and last command.
@@ -118,6 +122,7 @@ struct FlightOutput {
     OtTurnReport turn{};
     OtVectorReport thrust_vector{};
     OtBalanceReport balance{};
+    F11IssuedFeedback feedback{}; // demand and issued residual, by voting lane
     // Distinguish which limits were imposed and which the solver reached.
     unsigned capped_stations{}, binding_stations{};
     double thrust_bound_n{};
@@ -165,6 +170,14 @@ class FlightController final
                                      const FlightOutput& output) const noexcept;
     [[nodiscard]] bool confirms_vector(const SensorFrame& frame,
                                        const FlightOutput& output) const noexcept;
+    [[nodiscard]] bool confirms_slip(const SensorFrame& frame,
+                                     const FlightOutput& output) const noexcept;
+    [[nodiscard]] bool confirms_climb(const SensorFrame& frame,
+                                      const FlightOutput& output) const noexcept;
+    // Review the most recent successful update on the *post-update*
+    // controller, using that update's original measurements.
+    [[nodiscard]] bool confirms_feedback(const SensorFrame& frame,
+                                         const FlightOutput& output) const noexcept;
     [[nodiscard]] FrameStatus check_epoch(FrameNumber frame,
                                           Microseconds release_us) const noexcept;
     [[nodiscard]] FrameNumber expected_frame() const noexcept { return pilot_.next; }
@@ -192,6 +205,7 @@ class FlightController final
     AirDataMonitor air_monitor_{};
     RotorDirector rotor_{};
     F11Pilot pilot_{};
+    F11Actuators feedback_origin_{}; // slew origin of the last successful update
     Microseconds next_release_us_{};
     std::array<History, lane_count> history_{};
 };

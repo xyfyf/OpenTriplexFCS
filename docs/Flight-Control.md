@@ -22,6 +22,8 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/turn_client"
 "$b/client/vector_client"
 "$b/client/balance_client"
+"$b/client/feedback_client"
+"$b/client/climb_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -37,6 +39,8 @@ target_link_libraries(transition_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(turn_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(vector_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(balance_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(feedback_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(climb_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -67,10 +71,12 @@ flowchart TD
     B --> M[Supervised fixed-wing selections]
     M --> T[Course guidance and wind triangle]
     T --> H[Measured lift transfer]
-    H --> E[Energy and vertical acceleration]
+    H --> W2[Project motor authority along the 3D air path]
+    W2 --> E[Reserve kinetic power and limit positive climb]
     H --> L[Bank and heading authority]
     E --> Q[Trim and quaternion attitude]
-    L --> Q
+    L --> SL[Coordinated turn and sideslip damping]
+    SL --> Q
     Q --> R[Body rate PID and feed-forward]
     S1[Four supply zones and motor limits] --> P[Optional thrust ceilings]
     Z --> P
@@ -86,7 +92,9 @@ flowchart TD
     VS --> D[Independent effort reconstruction]
     D --> R2[Confirm wing and rotor handover]
     R2 --> V[Vote on complete proposals]
-    V --> D1[Accepted candidate]
+    V --> VT[Resolve the winning vector on each hot lane]
+    VT --> I2[Update rate and direction integrals once]
+    I2 --> D1[Review supporter limits and commit]
     D1 -->|direct API| O[Command output]
     D1 -->|supervised API| K[Timing, permit and power checks]
     K -->|published| O
@@ -99,7 +107,7 @@ flowchart TD
     Y --> Z[Actuator feedback check]
     Z -->|eligible lanes| G
     O -->|previous publication| A
-    A -->|signed residual| R
+    I2 -->|signed residuals for next step| R
 ```
 
 ### Follow one frame through the source
@@ -110,18 +118,27 @@ Open [vector.cpp](../engineering/control/client/vector.cpp) at step 1. With `pla
 
 For a single algorithm, open [turn.cpp](../engineering/control/client/turn.cpp) and follow three values. The input station is `650 m` from the tangent. [TurnSchedule.cpp](../engineering/control/TurnSchedule.cpp) computes a goal of `57 m/s`. [TurnDirector.cpp](../engineering/control/TurnDirector.cpp) passes the current reference of `59.9999925 m/s` to the controller. The example also prints the remaining lateral margin.
 
-Start with `f11_pilot_step` in [pilot11.cpp](../runtime/src/pilot11.cpp). Follow a successful call first, then inspect the rejection paths. [PilotCycle.hpp](../runtime/src/PilotCycle.hpp) defines the temporary state shared by the three steps.
+Start with `f11_pilot_step` in [pilot11.cpp](../runtime/src/pilot11.cpp). Follow a successful call first, then inspect the rejection paths. [PilotCycle.hpp](../runtime/src/PilotCycle.hpp) defines the temporary state used by all five steps.
 
 | Step | Source | What to follow |
 |---|---|---|
 | 1. Form proposals | [PilotLane.cpp](../runtime/src/PilotLane.cpp) | `prepare_route` reads each lane’s own position, speed and thrust. The route cursor and controller histories remain local. |
 | 2. Coordinate crossings | [PilotGates.cpp](../runtime/src/PilotGates.cpp) | `compute` settles the crossing before recomputing dissenting lanes from the last commit. Heading, distance and thrust still come from the original measurements. |
 | 3. Select a whole command | [PilotVote.cpp](../runtime/src/PilotVote.cpp) | `vote` checks isolation and protections. When only one pair agrees on geometry, departure, return and final voting use that same pair. |
-| 4. Review and commit | [GuidanceReview.cpp](../engineering/navigation/GuidanceReview.cpp) | With `FlightComputer`, check the heading step, remaining distance and stopping demand against the winning sensor lane before switching banks. |
+| 4. Track the issued vector | [CommandFeedback.cpp](../runtime/src/CommandFeedback.cpp) | `track_issued` reconstructs loads from the six winning thrusts, four surfaces and each lane’s own measured angles before updating integrals. |
+| 5. Review and commit | [GuidanceReview.cpp](../engineering/navigation/GuidanceReview.cpp) | With `FlightComputer`, check the heading step, remaining distance and stopping demand against the winning sensor lane before switching banks. |
 
 For managed turns, distinguish `turn.goal_mps` from `turn.speed_mps`. A feasible goal must satisfy every supporting lane’s speed interval. The issued speed continues from the last published speed and acceleration. The [voting example](../engineering/control/test_turn_vote.cpp) shows how nearly identical references can hide different goals. The [release checks](../engineering/control/test_turn_release.cpp) use `confirms_turn` on the controller before advancing its state. This verifies the turn against the winning lane and its observations. Other publication checks still apply.
 
 **A concrete crossing.** Two lanes measure stations 1999.88 m and 2000.18 m at a 2000 m tangent. Their midpoint of 2000.03 m selects the next leg. Each lane retains its own progress of −0.12 m or +0.18 m. See `measured_fix_crossing` in [test_pilot.cpp](../engineering/control/test_pilot.cpp).
+
+### Read two results
+
+[feedback.cpp](../engineering/control/client/feedback.cpp) calls `update` once. Lane 1 wins. The two other roll moments miss by +240 and −240 N·m. Read `residual[1]` in each `out.feedback.lane[i]`, then bit 0 of `blocked_rate_axes`. With all six nacelles vertical the total thrust error is nearly zero, yet the along-track deficit is 345.60 N. Only `OT_BLOCK_SPEED` is set in `force.blocked`.
+
+[climb.cpp](../engineering/control/client/climb.cpp) varies the per-motor ceiling at fixed attitude and airspeed. Compare `maximum_ground_climb_mps` and `permitted_mps`. A negative maximum indicates inadequate power for level flight. This component can withdraw positive climb. It cannot select a descent path.
+
+**Review order.** Use `confirms_turn`, `confirms_vector`, `confirms_slip` and `confirms_climb` on a controller that still has its previous state. Call `confirms_feedback` on the controller just updated successfully to check the complete command, vote and isolation masks, residuals and integrals. The higher-level `FlightComputer` keeps both banks. The C function `f11_publication_ok` can check one proposal. Reviewing history requires the previous state as well. Rebuild all consumers with the library.
 
 ### Calling convention
 

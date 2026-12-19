@@ -711,6 +711,34 @@ static void before_takeover(unsigned valid)
 
 static void current_wing_authority()
 {
+    // The winner's acceptable torque can miss another lane's demand
+    // even if both local solutions are feasible and agree on position.
+    before_takeover(3u);
+    in.lane[1].nav.omega[0] = .002;
+    accept();
+    assert(out.target.launch.flags & OT_LAUNCH_ACQUIRED);
+    assert(!out.feedback.lane[1].limited);
+    before_takeover(3u);
+    in.lane[1].nav.omega[0] = .008;
+    accept();
+    assert(out.votes == 3u && out.target.phase == OT_DEPART);
+    assert(out.gate_rule == F11_GATE_DEPARTURE && out.realigned == 3u);
+    assert(out.target.launch.flags & OT_LAUNCH_GUARD);
+    assert(!(out.target.launch.flags & OT_LAUNCH_ACQUIRED));
+    for (unsigned i = 0; i < 2u; ++i) {
+        assert(!pilot.lane[i].route.launch.stable_samples);
+        assert(pilot.lane[i].control.steps == 1u);
+    }
+    before_takeover(3u);
+    for (auto& lane : pilot.lane)
+        lane.route.launch.stable_samples = 18u;
+    in.lane[1].nav.omega[0] = .008;
+    accept();
+    assert(out.selected == 0u && out.target.phase == OT_DEPART);
+    assert(pilot.lane[0].route.launch.stable_samples == 19u);
+    assert(!pilot.lane[1].route.launch.stable_samples);
+    assert(out.feedback.lane[1].limited == 2u);
+
     before_takeover(3u);
     pilot.lane[1].route.launch.stable_samples = 18;
     accept();
@@ -831,6 +859,7 @@ static void displaced_reentry()
     before_takeover(7u);
     accept();
     pilot.quarantine = 4u;
+    pilot.last_votes = 3u;
     pilot.lane[2].healthy = 19u;
     in.lane[2].nav.p[1] += 1.;
     accept();
@@ -891,6 +920,7 @@ static void protected_reentry()
     before_takeover(7u);
     accept();
     pilot.quarantine = 4u;
+    pilot.last_votes = 3u;
     pilot.lane[2].healthy = 19u;
     for (auto& m : in.lane)
         m.nav.p[2] += .15;

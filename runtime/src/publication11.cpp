@@ -6,6 +6,8 @@
 #include "RotorSupport.hpp"
 #include "Reload.hpp"
 #include "YawReference.hpp"
+#include "SlipControl.hpp"
+#include "ClimbPower.hpp"
 #include "ThrustBounds.hpp"
 #include "EnergyProtection.hpp"
 #include "CorridorProtection.hpp"
@@ -117,7 +119,13 @@ static bool credible_guidance(const OtWingCommand& wing)
     const auto& track = wing.track;
     const double pi = 2. * F11_HALF_PI;
     const unsigned track_flags = OT_BANK_LIMIT | OT_WIND_LIMIT | OT_OUTSIDE_PATH;
-    if (!::wing::valid_corridor_report(wing.corridor, wing.lateral_limit, track.lateral) ||
+    const bool fast = wing.measured_protection & OT_OVERSPEED;
+    if ((wing.measured_protection & ~wing.flags) ||
+        (wing.measured_protection &
+         ~unsigned(OT_LOW_SPEED | OT_HIGH_ALPHA | OT_SINK | OT_OVERSPEED)) ||
+        (wing.mode == OT_WING && wing.blend > 0. &&
+         bool(wing.energy_guard.history.active) == fast) ||
+        !::wing::valid_corridor_report(wing.corridor, wing.lateral_limit, track.lateral) ||
         !::wing::corridor_flags_match(wing.corridor, wing.flags) ||
         (wing.corridor.history.held && wing.roll_rate_ff != 0.) ||
         !::wing::valid_energy_report(wing.energy_guard) ||
@@ -281,7 +289,15 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
     if ((limited && wing.reload.samples) ||
         (!limited && (wing.reload.flags & OT_RELOAD_COMMAND_LIMIT)))
         return false;
+    double attitude[3]{};
+    euler11(sample.nav.q, attitude);
+    if (!opentriplex::review_climb_power(
+            sample, flight.previous, flight.thrust_limits, flight.request.min_projected_support,
+            wing.mode, wing.flags, wing.blend, attitude[0], wing.load.tas_rate_feed_mps2,
+            wing.energy_guard, wing.climb_power))
+        return false;
     if (!credible_guidance(wing) || !matches_flow(sample, wing) ||
+        !::wing::matches_slip_observation(sample, flight, wing) ||
         !matches_reload(sample, flight, wing) || !matches_corridor(sample, flight.request, wing) ||
         !::wing::valid_preview(flight.request))
         return false;
@@ -302,12 +318,19 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
         return false;
     if (wing.mode == OT_FALLBACK)
         return true;
-    const double feed =
-        wing.energy_guard.history.held ? fmin(0., flight.climb_accel) : flight.climb_accel;
+    // The energy guard receives the already power-limited climb request.
+    // A positive feed may not step past that ceiling in this sample.
+    const bool at_ceiling =
+        wing.climb_power.flags &&
+        wing.energy_guard.requested_mps + F11_DT * fmax(0., flight.climb_accel) >=
+            wing.climb_power.ceiling_mps;
+    const double feed = (wing.energy_guard.history.held || at_ceiling)
+                            ? fmin(0., flight.climb_accel)
+                            : flight.climb_accel;
     const double demand = 2.05 * (wing.energy_guard.permitted_mps + sample.nav.v[2]) + feed;
     const double ceiling =
         wing.blend > 0. || (wing.flags & OT_CLIMB_LIMIT) ? wing.load.climb_limit_mps2 : 2.;
-    if (wing.vertical_accel != bound(demand, -2., ceiling))
+    if (wing.climb_feed_mps2 != feed || wing.vertical_accel != bound(demand, -2., ceiling))
         return false;
     const bool returning = wing.mode == OT_RELOAD || wing.mode == OT_DECELERATE;
     if (returning != bool(wing.flags & OT_RETURN_LATCH))

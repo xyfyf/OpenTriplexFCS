@@ -80,6 +80,27 @@ Step 3 in the [single-frame example](../engineering/control/client/vector.cpp) g
 
 The bound assumes frozen attitude and allocated thrust while each nacelle stays between its endpoints. Motor response, tilt overshoot, rotor–wing interference and actual load transfer still need independent evidence.
 
+## Wing-borne climb limits
+
+In [climb.cpp](../engineering/control/client/climb.cpp) a 2,400 kg aircraft at 60 m/s TAS reserves 7.2 kW for a planned speed increase of 0.05 m/s². The fixed input uses a previous command of 740 N per motor.
+
+| Per-motor ceiling | Maximum excess mechanical power | Estimated ground climb bound | Limited 1 m/s request |
+|---|---:|---:|---:|
+| 940 N | 67.9 kW | 2.581 m/s | 1.000 m/s |
+| 800 N | 18.0 kW | 0.458 m/s | 0.458 m/s |
+| 730 N | −7.0 kW | −0.604 m/s | 0.000 m/s |
+
+1. [AirPathPower.cpp](../engineering/control/AirPathPower.cpp) subtracts three-dimensional wind from ground velocity for the air-path direction. It projects each measured nacelle at the current attitude and solves the limits under one-frame motor travel and minimum support. Axial speed sets dynamic pressure. Propulsive force along the air path times TAS gives mechanical power. The electrical system separately enforces battery-side power.
+2. [PowerEnvelope.cpp](../engineering/control/PowerEnvelope.cpp) assumes a shallow flight path and wing support of the weight at the measured bank. It estimates drag, subtracts the kinetic power request from excess power, divides by weight and subtracts down-positive NED wind. The upper bound makes no torque reservation. Allocation and verification still apply.
+3. With the six-axis projection enabled and at least 90% longitudinal authority in wing mode, [ClimbPower.cpp](../engineering/control/ClimbPower.cpp) limits positive climb. Low lift, an unusable air vector or infeasible rotor support leave no new climb allowance. A predicted level-flight power deficit appears in the report. The model cannot command a descent. Measured or latched overspeed has separate recovery logic. A clipped airspeed target alone cannot bypass the power limit.
+4. [Energy control](../engineering/control/energy.cpp) applies this limit before the measured energy trend. At the ceiling it also restricts positive acceleration feed-forward and upward integral growth. The residual rotor contribution cannot reintroduce the withheld climb. [Each supporter](../runtime/src/ClimbReview.cpp) checks the same command using its own airspeed derivative and wind. Two proposals with the same current climb may differ in their next positive increment.
+
+## Separating sideslip from a coordinated turn
+
+[SlipDamper.cpp](../engineering/control/SlipDamper.cpp) uses air-relative sideslip and removes the contribution of pitching at a bank angle from the yaw gyro measurement. The normal buildup from zero to the planned turn rate receives no extra feed-forward. Filtered sideslip, excess body yaw rate and a slow trim integral correct the wing heading rate before heading handover.
+
+The research limits are ±0.025 rad/s for the correction and normally 0.0005 rad/s movement per frame. The combined heading rate remains within ±0.11 rad/s. Low dynamic pressure, a frame gap, fixed heading or an overriding protection withdraws the correction. A repeated readback earns no new integral credit. A yaw shortfall above 50 N·m on the last issued command blocks only growth in the saturated direction. Direct `ot_wing_step` callers provide the lane’s own gyros and set `gyro_valid`. See the [sign and boundary checks](../engineering/control/test_slip_damper.cpp).
+
 ## Check a plan without running a trajectory
 
 `review_cruise` checks every compiled leg at the requested cruise speed. It assumes uniform wind, constant density and a lower bound on axial speed divided by horizontal airspeed. Call it directly, or set `ExecutiveConfig::cruise` before `start` to require a passing review. Without that option the supervisor reports `NotRequested`. Dynamic protections still run.

@@ -46,6 +46,8 @@ ctest --test-dir "$b" -L controller --output-on-failure
 
 **What if the six nacelles move at different speeds?** The [thrust example](engineering/control/client/vector.cpp) calls the triplex controller, then uses an extreme angle split to explain the forward tilt limit. Upward force starts at 3,000 N and ends at 4,200 N, yet can fall to 2,100 N partway through the movement.
 
+**Which command feeds the three PID loops after a vote?** The [one-frame example](engineering/control/client/feedback.cpp) prints three different roll residuals. Only the winning command goes to the output. Each lane keeps its own measurements and integral history. The [climb example](engineering/control/client/climb.cpp) shows how reducing a motor rating changes a wing-borne climb request.
+
 ## Optional aircraft simulation
 
 The reference aircraft has six tilting propulsors, a wing and four control surfaces. Watch it climb from hover, transfer lift to the wing, cruise, convert back, descend and hold a low hover. The simulation ends before touchdown.

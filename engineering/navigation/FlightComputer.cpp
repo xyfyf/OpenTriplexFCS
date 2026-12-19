@@ -176,6 +176,7 @@ bool FlightComputer::verified_return(const SensorFrame& frame,
     const bool returning = out.mode == OT_RELOAD || out.mode == OT_DECELERATE;
     const bool release = r.flags & OT_RELOAD_RELEASE;
     if (!valid_reload_report(r) || staged.control.wing.mode != out.mode ||
+        staged.control.wing.protection != out.wing.measured_protection ||
         bool(out.protection_flags & OT_WAIT_FOR_ROTORS) != returning ||
         bool(out.protection_flags & OT_RETURN_LATCH) != returning ||
         bool(out.protection_flags & OT_RELOAD_LIMITED) != (returning && reload_blocks_braking(r)) ||
@@ -184,6 +185,8 @@ bool FlightComputer::verified_return(const SensorFrame& frame,
 
     const auto& sample = frame.lanes[lane];
     if (!old.confirms_turn(frame, out) || !old.confirms_vector(frame, out) ||
+        !old.confirms_slip(frame, out) || !old.confirms_climb(frame, out) ||
+        !controls_[1u - committed_].confirms_feedback(frame, out) ||
         !review_yaw(old.pilot_.yaw, staged.control.yaw, out) ||
         !review_stop(old.pilot_.plan, staged.route, sample, out))
         return false;

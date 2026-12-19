@@ -33,6 +33,19 @@
 
 可查阅 [PX4 姿态环](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/modules/mc_att_control/AttitudeControl/AttitudeControl.cpp#L148-L215)、[角速度控制](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/lib/rate_control/rate_control.cpp#L71-L122)、[分配残差](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/modules/control_allocator/ControlAllocator.cpp#L690-L709)、[ArduPilot PID](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/libraries/AC_PID/AC_PID.cpp#L242-L350) 和[电机限幅](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/libraries/AP_Motors/AP_MotorsMatrix.cpp#L277-L396)。PX4 对测量角速度求导，所引 ArduPilot 实现对滤波误差求导并另设前馈项。本项目采用测量微分。
 
+## 表决后，各路怎样更新积分
+
+[三路反馈示例](../engineering/control/client/feedback.cpp)给定相同的竖直短舱和不同的滚转角速度。第 1 路的整套指令获选。第 0 路和第 2 路的滚转力矩残差分别为 +240 和 −240 N·m。若各路只看自己的局部分配，三个残差都会接近零。
+
+[CommandFeedback.cpp](../runtime/src/CommandFeedback.cpp) 在本路实测倾角处，计算获选指令相对本路候选的推力和力矩变化。用本路原始残差减去这个变化，再除以本路使用的转动惯量，得到角加速度缺口。另一条路径从六台电机、四个舵面和气动配平项重算绝对载荷。相同的机体模型错误仍可能影响两条路径。
+
+- `voting_mask` 标出支持获选指令的通道。`feedback.tracking_mask` 标出需要跟踪它的通道。若 0 和 1 相容、1 和 2 相容，而 0 和 2 不相容，未计票的第 2 路仍可能在下一帧参与控制。它可以更新积分，不能否决第 0 和第 1 路的决定。隔离通道的输出行全零。
+- [ForceWindow.cpp](../engineering/control/ForceWindow.cpp) 在六站行程和电机上限内，先取向上分力最大的一角，再按每损失 1 N 支撑可换得的目标方向分力排序，求维持承载下限的分力区间。上下端各带一组六站推力。区间没有预留三轴力矩，两个方向的极值也不一定能同时达到。
+- 启用 `min_projected_support` 后，[ForceFeedback.cpp](../engineering/control/ForceFeedback.cpp) 将沿迹残差送给速度和总能量积分，将扣除机翼承载后的向上残差送给旋翼高度积分，将俯仰残差送给固定翼能量平衡积分。正负缺口分别处理，反向退积分可以回到零。每次复算都从衰减后的原值和同一次试算值开始。
+- `OT_FORCE_FLOOR_IMPOSSIBLE` 表示连最大向上分力也不够。此时范围只反映电机行程。`OT_FORCE_FLOOR_MISSED` 表示获选向量未达到下限。读回滞后需要用下一帧的传感器数据另行判断。
+
+核对 [test_command_feedback.cpp](../engineering/control/test_command_feedback.cpp) 的独立力臂求和，以及 [test_force_feedback.cpp](../engineering/control/test_force_feedback.cpp) 的等总推力、不同方向分力用例。
+
 ## 还能不能换一种分配，补足向上分力
 
 [单帧算例](../engineering/control/client/balance.cpp)把四个力和力矩约束写成矩阵。前六列是推进器，后四列是舵面。令初始分配为 `u0`，新分配为 `u`。首行是六台推力的标量和，后三行是机体系滚转、俯仰和偏航力矩。若初始分配已有残差，换分配后仍须保留该残差。

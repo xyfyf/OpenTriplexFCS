@@ -4,6 +4,7 @@
 // The solver, actuator geometry and rate loop remain shared in conversion.
 #include "wing_internal.h"
 #include "EnergyProtection.hpp"
+#include "ClimbPower.hpp"
 
 namespace wing
 {
@@ -44,9 +45,8 @@ void protect(OtWing& s, const OtWingInput& x, OtWingCommand& y)
 
 // Saturation in one direction may still permit the integral to unwind.
 // Crossing zero into the blocked direction is suppressed.
-double integrate(double value, double update, double bound, double allocation, double limiting)
+double integrate(double retained, double update, double bound, double allocation, double limiting)
 {
-    const double retained = value * (1. - dt / 12.);
     double result = clamp(retained + update, -bound, bound);
     // A current demand limit takes effect even if the last allocation
     // failed in the opposite direction.
@@ -62,9 +62,10 @@ double integrate(double value, double update, double bound, double allocation, d
 }
 } // namespace
 
-bool energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh)
+bool energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh, EnergyRetained *retained)
 {
     protect(s, x, y);
+    y.measured_protection = s.protection;
     const bool slow = (s.protection & (OT_LOW_SPEED | OT_HIGH_ALPHA | OT_SINK)) != 0u;
     const bool fast = (s.protection & OT_OVERSPEED) != 0u;
     if (slow && fast) {
@@ -102,12 +103,35 @@ bool energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh)
         y.climb_demand = fmin(y.climb_demand, 0.);
     if (fast && !slow)
         y.climb_demand = fmax(y.climb_demand, .20);
+    // Reserve the kinetic-energy rate before committing positive climb.
+    // The independent measured-energy guard can only reduce this request.
+    if (x.power_path.status != OT_PATH_POWER_OFF &&
+        opentriplex::power_governs_climb(y.mode, y.flags, y.blend, fast)) {
+        const auto limit = opentriplex::limit_climb({.path = x.power_path,
+                                                     .mass_kg = x.mass,
+                                                     .density_kg_m3 = x.density,
+                                                     .bank_rad = x.bank,
+                                                     .wind_down_mps = x.wind_down,
+                                                     .tas_rate_mps2 = y.load.tas_rate_feed_mps2,
+                                                     .requested_mps = y.climb_demand});
+        if (!limit)
+            return false;
+        y.climb_power = *limit;
+        y.climb_demand = limit->permitted_mps;
+        if (limit->flags & (OT_CLIMB_POWER_LIMITED | OT_CLIMB_POWER_UNAVAILABLE |
+                            OT_CLIMB_POWER_LOW_LIFT | OT_CLIMB_POWER_BELOW_LEVEL))
+            y.flags |= OT_POWER_LIMIT;
+        if (limit->flags & OT_CLIMB_POWER_LIMITED)
+            y.flags |= OT_CLIMB_LIMIT;
+    }
+    const bool capped = opentriplex::at_climb_ceiling(y.climb_power, x.climb_accel_sp);
     // Keep the requested power unchanged. Reducing thrust at the same
     // time as climb would defeat the purpose of recovering airspeed.
     const EnergySample observation{
         .enabled = s.mode == OT_WING && s.blend > 0. && !s.returning && !fast,
         .fresh = fresh,
-        .thrust_limited = y.thrust_accel >= 2.5 || x.thrust_deficit > 150.,
+        .thrust_limited = y.thrust_accel >= 2.5 || x.thrust_deficit > 150. ||
+                          (y.climb_power.flags & OT_CLIMB_POWER_BELOW_LEVEL) != 0u,
         .tas_mps = y.tas,
         .target_mps = y.tas_sp,
         .tas_rate_mps2 = s.accel,
@@ -119,7 +143,9 @@ bool energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh)
     if (s.energy_guard.held)
         y.flags |= OT_ENERGY_DEFICIT;
     y.climb_demand = y.energy_guard.permitted_mps;
-    const double climb_feed = s.energy_guard.held ? fmin(0., x.climb_accel_sp) : x.climb_accel_sp;
+    const double climb_feed =
+        (s.energy_guard.held || capped) ? fmin(0., x.climb_accel_sp) : x.climb_accel_sp;
+    y.climb_feed_mps2 = climb_feed;
     const double az = 2.05 * (y.climb_demand - x.climb) + climb_feed;
     // A climb request may use only the vertical lift left at the current
     // bank angle. Freeze further integration in the saturated direction.
@@ -139,17 +165,25 @@ bool energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh)
         y.flags |= OT_PITCH_LIMIT;
     if (s.blend <= 0.) {
         s.power_i = s.balance_i = 0.;
+        if (retained)
+            *retained = {};
     } else {
         const double authority = s.blend * dt;
         const double power_input = slow || fast ? 0. : .09 * clamp(y.energy, -150., 150.);
         const double balance_input = slow || fast ? 0. : .12 * clamp(balance / g, -2., 2.);
-        s.power_i = integrate(s.power_i, authority * power_input, 30., x.thrust_deficit,
-                              thrust - y.thrust_accel);
+        const EnergyRetained start{s.power_i * (1. - dt / 12.), s.balance_i * (1. - dt / 12.)};
+        if (retained)
+            *retained = start;
+        // In vector control the present force and pitch shortfalls are
+        // applied after allocation. Keep the local demand limits here.
+        s.power_i = integrate(start.power_w_kg, authority * power_input, 30.,
+                              retained ? 0. : x.thrust_deficit, thrust - y.thrust_accel);
         // A saturated positive climb must not leave a hidden climb
         // integral waiting for the very first frame of resumed authority.
-        const double limit = s.energy_guard.held && balance_input > 0. ? 1. : az - y.vertical_accel;
-        s.balance_i =
-            integrate(s.balance_i, authority * balance_input, .75, x.pitch_deficit, limit);
+        const double limit =
+            (s.energy_guard.held || capped) && balance_input > 0. ? 1. : az - y.vertical_accel;
+        s.balance_i = integrate(start.balance_mps, authority * balance_input, .75,
+                                retained ? 0. : x.pitch_deficit, limit);
     }
     const double commanded = clamp(y.track.crab + y.track.intercept, -.50, .50);
     if (fresh || s.blend == 0.)

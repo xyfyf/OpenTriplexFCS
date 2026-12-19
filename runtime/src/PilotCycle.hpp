@@ -38,7 +38,7 @@ bool propose(const F11Pilot *pilot, const F11Sense *sample, F11PilotLane *next,
              Candidate *candidate, M11Offer *offer, const F11ThrustLimits& limits);
 bool valid_rotor_reference(const F11RotorReference& rotor);
 
-// The first three methods operate on private proposals. Only commit()
+// The first four methods operate on private proposals. Only commit()
 // may advance the caller's flight state and replace its command.
 struct Cycle {
     const F11Pilot& baseline;
@@ -47,6 +47,7 @@ struct Cycle {
     Candidate candidates[3]{};
     M11Offer proposed[3]{};
     M11Ballot ballot{};
+    F11IssuedFeedback feedback{};
     unsigned sensed{}, paths{}, computed{}, brake{}, resynchronized{};
     unsigned gate{}, realigned{}, quarantine{}, limited{};
     // 唯一几何相容对 / Only a sole compatible navigation pair can exclude a third lane.
@@ -56,6 +57,7 @@ struct Cycle {
     [[nodiscard]] unsigned prepare();
     [[nodiscard]] unsigned compute();
     [[nodiscard]] unsigned vote();
+    [[nodiscard]] bool track_issued();
     void commit(F11Pilot& state, F11PilotOutput& output) const;
 };
 } // namespace opentriplex::pilot

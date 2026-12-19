@@ -91,6 +91,9 @@ if(OPENTRIPLEX_RATE_PID)
             engineering/control/route.h engineering/control/modes.h engineering/control/FlightController.hpp
             engineering/control/FlightInputs.hpp engineering/control/AirDataMonitor.hpp
             engineering/control/PowerBudget.hpp engineering/control/CruiseReview.hpp
+            engineering/control/PowerEnvelope.hpp
+            engineering/control/AirPathPower.hpp engineering/control/ClimbPower.hpp
+            engineering/control/slip.h engineering/control/SlipDamper.hpp
             engineering/control/RotorSupport.hpp engineering/control/RotorDirector.hpp
             engineering/control/FinalApproach.hpp engineering/control/WindTriangle.hpp
             engineering/control/Departure.hpp engineering/control/TrackCapture.hpp
@@ -99,7 +102,8 @@ if(OPENTRIPLEX_RATE_PID)
             engineering/control/TurnSchedule.hpp
             engineering/control/PropulsionAxes.hpp engineering/control/DirectionalAuthority.hpp
             engineering/control/VectorCollective.hpp engineering/control/VectorSupport.hpp
-            engineering/control/TiltReach.hpp
+            engineering/control/TiltReach.hpp engineering/control/ForceWindow.hpp
+            engineering/control/ForceFeedback.hpp
             engineering/control/SurfaceReserve.hpp engineering/control/MomentReserve.hpp
             engineering/control/SupportBalance.hpp
             engineering/control/EnergyProtection.hpp engineering/control/CorridorProtection.hpp
@@ -124,7 +128,9 @@ if(OPENTRIPLEX_RATE_PID)
                               turn_schedule turn_director turn_release turn_vote reference_profile
                               propulsion_axes directional_authority tilt_reach vector_collective
                               vector_support vector_transfer vector_release
-                              moment_reserve surface_reserve support_balance balance_release)
+                              moment_reserve surface_reserve support_balance balance_release
+                              command_feedback force_window force_feedback
+                              slip_damper power_envelope air_path_power climb_power)
             set(test_name test_${name})
             if(name STREQUAL "rate")
                 set(test_name test_rate_pid)

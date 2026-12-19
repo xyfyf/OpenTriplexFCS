@@ -45,14 +45,16 @@ static bool valid_yaw_history(const F11Pilot& pilot)
         for (const auto& lane : pilot.lane)
             if (lane.control.yaw.active)
                 return false;
-        return !pilot.last_selected && !yaw.frame && yaw.yaw_rad == 0. && yaw.heading_blend == 0.;
+        return !pilot.last_selected && !pilot.last_votes && !yaw.frame && yaw.yaw_rad == 0. &&
+               yaw.heading_blend == 0.;
     }
     const auto& selected = pilot.lane[pilot.last_selected];
     const auto& local = selected.control.yaw;
     const auto& director = selected.director;
     return local.active == 1u && local.frame == yaw.frame && local.yaw_rad == yaw.yaw_rad &&
            local.heading_blend == yaw.heading_blend && director.frame == yaw.frame &&
-           !(pilot.quarantine & (1u << pilot.last_selected)) &&
+           pair(pilot.last_votes) && (pilot.last_votes & (1u << pilot.last_selected)) &&
+           !(pilot.quarantine & pilot.last_votes) &&
            (!director.wind_active ||
             (director.wind_active == 1u && director.axes == OT_SPEED_AXIS &&
              valid(director.speed_mps, 40., 75.) && valid(director.acceleration_mps2, -1.2, 1.2)));
@@ -84,7 +86,10 @@ unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput
     // 3. PilotVote.cpp   处理隔离和重入，选择一套完整指令。
     if (const auto status = frame.vote(); status != F11_PILOT_OK)
         return status;
-    // 4. 仅在表决成功后更新状态。拒绝的帧不消耗历史。
+    // 4. 每条支持通道都根据同一条获选指令重新计算自己的积分反馈。
+    if (!frame.track_issued())
+        return F11_PILOT_CONTROL;
+    // 5. 仅在表决和反馈复核成功后更新状态。拒绝的帧不消耗历史。
     frame.commit(*s, *out);
     return F11_PILOT_OK;
 }
@@ -104,11 +109,13 @@ void Cycle::commit(F11Pilot& state, F11PilotOutput& output) const
                                   .target = chosen->target,
                                   .action = chosen->action,
                                   .guidance = chosen->guidance,
-                                  .resynchronized = resynchronized & computed};
+                                  .resynchronized = resynchronized & computed,
+                                  .feedback = feedback};
     memcpy(state.lane, next, sizeof next);
     state.previous = chosen->action.command;
     state.yaw = next[ballot.selected].control.yaw;
     state.last_selected = ballot.selected;
+    state.last_votes = ballot.votes;
     const auto& departure = chosen->target.launch;
     state.hold_acceleration_mps2 = 0.;
     if (state.plan.launch.max_lead_mps > 0. && input.rotor.stage == F11_DEPARTURE_HOLD)

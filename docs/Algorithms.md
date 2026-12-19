@@ -33,6 +33,19 @@ In the [tilt law](../runtime/src/tilt_law11.cpp), inertia and gyroscopic couplin
 
 Compare [PX4 attitude](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/modules/mc_att_control/AttitudeControl/AttitudeControl.cpp#L148-L215), [rate control](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/lib/rate_control/rate_control.cpp#L71-L122), [allocation residuals](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/modules/control_allocator/ControlAllocator.cpp#L690-L709), [ArduPilot PID](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/libraries/AC_PID/AC_PID.cpp#L242-L350) and [motor limits](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/libraries/AP_Motors/AP_MotorsMatrix.cpp#L277-L396). PX4 differentiates measured rate, while the cited ArduPilot implementation differentiates filtered error and has separate feed-forward terms. This project uses measured-rate D.
 
+## How each lane integrates after a vote
+
+The [triplex example](../engineering/control/client/feedback.cpp) supplies vertical nacelles and three different roll rates. Lane 1 wins. Lanes 0 and 2 see +240 and −240 N·m of roll shortfall respectively. All three would see almost zero error if each tracked only its own local solution.
+
+[CommandFeedback.cpp](../runtime/src/CommandFeedback.cpp) calculates the force and moment change from each lane’s proposal to the winner at that lane’s measured angles. Subtracting the change from the original residual and dividing each torque by inertia yields the acceleration shortfall. A second path rebuilds the absolute loads from the six motors, four surfaces and aerodynamic trim. Both paths still share the aircraft model.
+
+- `voting_mask` identifies supporters. `feedback.tracking_mask` identifies lanes tracking the issued command. When 0 agrees with 1 and 1 with 2 but 0 disagrees with 2, an uncounted lane 2 can still participate next frame. It updates its integrals without acquiring a veto over lanes 0 and 1. Isolated rows are zero.
+- [ForceWindow.cpp](../engineering/control/ForceWindow.cpp) starts at maximum upward force inside the six movement and motor limits. It orders strokes by directional gain per newton of support spent and returns one split for each endpoint. The bounds reserve no torque. Two directional extrema may require different splits.
+- With `min_projected_support` enabled, [ForceFeedback.cpp](../engineering/control/ForceFeedback.cpp) feeds along-track error to speed and total energy, upward error after measured wing lift to rotor height, and pitch moment error to wing energy balance. Positive and negative shortfalls are separate. Unwind may reach zero. Every review starts from the retained and provisional values of the same integration step.
+- `OT_FORCE_FLOOR_IMPOSSIBLE` means even the peak lift falls short. In that case the intervals cover only the motor box. `OT_FORCE_FLOOR_MISSED` describes the issued vector. Tracking lag requires a subsequent measurement.
+
+See the independent moment-arm calculation in [test_command_feedback.cpp](../engineering/control/test_command_feedback.cpp) and the equal-total cases with different directional forces in [test_force_feedback.cpp](../engineering/control/test_force_feedback.cpp).
+
 ## Can a different split restore upward support?
 
 In the [single-frame calculation](../engineering/control/client/balance.cpp) the first six columns represent motors and the last four represent surfaces. The first row sums axial thrust. The remaining rows map to roll, pitch and yaw moments in body axes. Any residual from the initial allocation `u0` must remain unchanged in the proposed allocation `u`.
