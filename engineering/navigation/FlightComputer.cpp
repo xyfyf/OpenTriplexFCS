@@ -124,7 +124,8 @@ ComputerReport FlightComputer::prepare(const MeasurementFrame& frame, unsigned e
     estimates = {.number = frame.number,
                  .release_us = frame.release_us,
                  .request_return = frame.request_return,
-                 .selection = frame.selection};
+                 .selection = frame.selection,
+                 .rotor = frame.rotor};
     const unsigned staging = 1u - committed_;
     for (unsigned i = 0; i < lane_count; ++i) {
         auto& lane = banks_[staging][i];

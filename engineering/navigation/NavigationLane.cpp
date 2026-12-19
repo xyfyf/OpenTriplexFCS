@@ -257,6 +257,15 @@ bool NavigationLane::Checkpoint::advance(const EkfInput& sample) noexcept
     }
     if (pitot && filter.now - pitot->differential.us > FlightController::max_air_age_us)
         pitot.reset();
+    // Project the accepted raw range at its own IMU epoch. A later
+    // attitude or terrain estimate cannot renew the measurement.
+    if (filter.fresh & bit(EKF_RANGE)) {
+        const auto& q = filter.q;
+        const double vertical = 1. - 2. * (q[1] * q[1] + q[2] * q[2]);
+        clearance = GroundClearance{sample.range_us, sample.range_m * vertical};
+    }
+    if (clearance && filter.now - clearance->time_us > RotorDirector::max_range_age_us)
+        clearance.reset();
     return true;
 }
 
@@ -383,6 +392,9 @@ NavigationReport NavigationLane::update(FrameNumber frame, Microseconds release,
               .air = air,
               .readback_time_us = feedback.time_us,
               .measured = feedback.measured};
+    if (current_.clearance &&
+        release - current_.clearance->time_us <= RotorDirector::max_range_age_us)
+        output.navigation.clearance = current_.clearance;
     result.health = NavigationHealth::Ready;
     return result;
 }

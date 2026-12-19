@@ -15,6 +15,7 @@ struct MeasurementFrame {
     LaneMeasurements lanes{};
     SelectedModes selection{};
     bool request_return{};
+    RotorCommand rotor{};
 };
 
 struct ComputerReport {

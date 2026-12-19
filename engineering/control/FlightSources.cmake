@@ -23,6 +23,9 @@ set(flight_sources
     engineering/control/plan.cpp
     engineering/control/route.cpp
     engineering/control/FixedWingModes.cpp
+    engineering/control/ReferenceProfile.cpp
+    engineering/control/RotorDirector.cpp
+    engineering/control/RotorEvidence.cpp
     engineering/control/conversion.cpp
     engineering/control/WingLoad.cpp
     engineering/control/RotorSupport.cpp

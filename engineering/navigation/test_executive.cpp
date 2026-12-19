@@ -133,6 +133,27 @@ void staged_commit()
     assert(executive.estimate(0)->now == 2 * step && output.flight.frame == 1);
 }
 
+void airborne_hold()
+{
+    static FlightExecutive executive;
+    Alignments initial{};
+    initial.fill(alignment());
+    assert(executive.align(initial));
+    auto route = plan();
+    route.waypoints[0].height_m = 18.;
+    route.rotor.departure = HoverDeparture{.initial_height_m = 12.};
+    assert(executive.start(configuration(), aircraft, route, hover()) == Activation::Ready);
+    auto observation = frame(0, step);
+    observation.rotor = {.action = RotorAction::Depart};
+    const auto prepared = executive.prepare(observation);
+    assert(prepared.ready() && prepared.computer.control.rotor.has(RotorReason::RenewDeparture));
+    Publication output{};
+    assert(executive.publish(permit(prepared.ticket), step + 3200u, output).published());
+    assert(output.flight.mode == OT_ROTOR && output.flight.target_height_m == 12.);
+    assert(output.flight.rotor.phase == RotorPhase::DepartureHold);
+    assert(output.flight.target_ground_speed_mps == 0.);
+}
+
 void rejection_is_atomic()
 {
     static FlightExecutive executive;
@@ -264,6 +285,7 @@ int main()
     lifecycle();
     require_cruise_review();
     staged_commit();
+    airborne_hold();
     rejection_is_atomic();
     feedback_and_navigation();
     time_integrity();

@@ -19,11 +19,19 @@ enum F11PilotStatus {
     F11_PILOT_LIMIT
 };
 enum F11GateRule { F11_GATE_LOCAL, F11_GATE_PAIR, F11_GATE_MIDPOINT };
+enum F11RotorStage { F11_ROUTE_REFERENCE, F11_DEPARTURE_HOLD, F11_TERMINAL_HOLD };
+/* Optional airborne hover guidance. A nonzero evidence mask must share
+ * at least two lanes with the eventual complete-command vote. */
+typedef struct {
+    unsigned stage, evidence;
+    double height_m, climb_mps, acceleration_mps2;
+} F11RotorReference;
 typedef struct {
     uint32_t frame, sample_frame[3];
     unsigned valid, brake;
     F11Sense lane[3];
     OtSelection selection;
+    F11RotorReference rotor;
 } F11PilotInput;
 typedef struct {
     F11Law control;

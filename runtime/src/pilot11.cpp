@@ -117,8 +117,51 @@ static bool synchronize_cursor(const F11Pilot& pilot, const F11PilotInput& sampl
     return true;
 }
 
+static bool valid_rotor_reference(const F11RotorReference& rotor)
+{
+    if (rotor.evidence && !pair(rotor.evidence))
+        return false;
+    if (rotor.stage == F11_ROUTE_REFERENCE)
+        return rotor.height_m == 0. && rotor.climb_mps == 0. && rotor.acceleration_mps2 == 0.;
+    if (rotor.stage != F11_DEPARTURE_HOLD && rotor.stage != F11_TERMINAL_HOLD)
+        return false;
+    const double room = rotor.climb_mps < 0. ? rotor.height_m - 2. : 80. - rotor.height_m;
+    return valid(rotor.height_m, 2., 80.) && valid(rotor.climb_mps, -1., 1.5) &&
+           valid(rotor.acceleration_mps2, -.5, .5) &&
+           room + 1.e-8 >= rotor.climb_mps * rotor.climb_mps;
+}
+
+static void apply_vertical(const F11RotorReference& reference, OtSetpoint& target)
+{
+    target.altitude = reference.height_m;
+    target.climb = reference.climb_mps;
+    target.climb_accel = reference.acceleration_mps2;
+}
+
+static bool departure_hold(const F11Pilot& pilot, const F11Sense& sample,
+                           const F11RotorReference& reference, OtSetpoint& target)
+{
+    const auto& leg = pilot.plan.leg[0];
+    const double north = sample.nav.p[0] - leg.start_n;
+    const double east = sample.nav.p[1] - leg.start_e;
+    const double c = rm11_cos(leg.start_course), s = rm11_sin(leg.start_course);
+    if (pilot.plan.entry != OT_FROM_HOVER || leg.path.kind != OT_LINE ||
+        rm11_hypot(north, east) > 15. || rm11_hypot(sample.nav.v[0], sample.nav.v[1]) > 5. ||
+        fabs(reference.height_m + sample.nav.p[2]) > 5.)
+        return false;
+    target = {};
+    target.request = {.frame = pilot.next, .intent = OT_VERTICAL, .path = leg.path};
+    target.phase = OT_DEPART;
+    target.progress = north * c + east * s;
+    target.cross_track = east * c - north * s;
+    target.remaining = leg.length - target.progress;
+    target.acceleration = bound(-.25 * target.progress, -.8, .8);
+    apply_vertical(reference, target);
+    return true;
+}
+
 static bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, OtSetpoint *target,
-                          unsigned brake)
+                          unsigned brake, const F11RotorReference& rotor)
 {
     if (!n->route.started) {
         double rpy[3];
@@ -139,13 +182,25 @@ static bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n,
                 if (m->feedback.tilt[i] > .08)
                     return false;
         }
-        n->control.roll_ref = bound(rpy[0], -.24, .24);
-        n->control.pitch_ref = bound(rpy[1], -.24, .24);
+        if (!n->control.wing.started) {
+            n->control.roll_ref = bound(rpy[0], -.24, .24);
+            n->control.pitch_ref = bound(rpy[1], -.24, .24);
+        }
     }
+    // Keep the forward acceleration clock stopped until an explicit
+    // release. Attitude, rate control and allocation still run each frame.
+    if (rotor.stage == F11_DEPARTURE_HOLD)
+        return !n->route.started && departure_hold(*s, *m, rotor, *target);
     const OtPosition position = {s->next,     m->nav.p[0],  m->nav.p[1], m->nav.v[0],
                                  m->nav.v[1], -m->nav.p[2], brake};
     if (!ot_follow(&s->plan, &n->route, &position, target))
         return false;
+    if (rotor.stage == F11_TERMINAL_HOLD) {
+        if (target->phase != OT_HOLD || target->leg + 1u != s->plan.count ||
+            target->request.intent != OT_VERTICAL || s->plan.loiter_radius != 0.)
+            return false;
+        apply_vertical(rotor, *target);
+    }
     const auto& selection = n->director;
     if (brake && n->route.phase == OT_BRAKE && n->route.clock == 0u && selection.axes) {
         // Capture the active reference before relinquishing selected modes.
@@ -268,7 +323,7 @@ static unsigned align_gate(const F11Pilot *s, const F11PilotInput *in, unsigned 
             local.nav.p[0] = gate[0];
             local.nav.p[1] = gate[1];
             OtSetpoint target;
-            if (!prepare_route(s, &local, &revised, &target, brake) ||
+            if (!prepare_route(s, &local, &revised, &target, brake, in->rotor) ||
                 (common && !same_segment(&target, &c[anchor].target)))
                 continue;
             next[i] = revised;
@@ -313,7 +368,7 @@ unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput
 {
     if (!s || !sample || !out || s->active != 1u || s->quarantine > 7u || s->brake > 1u ||
         s->consecutive_limited > 40u || sample->valid > 7u || sample->brake > 1u ||
-        !f11_bounds(&s->previous))
+        !f11_bounds(&s->previous) || !valid_rotor_reference(sample->rotor))
         return F11_PILOT_INPUT;
     if (sample->frame != s->next)
         return F11_PILOT_SEQUENCE;
@@ -340,12 +395,14 @@ unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput
         if (!(sensed & bit))
             continue;
         const auto& cursor = next[i].route;
-        if ((s->quarantine & bit) && (!cursor.started || s->next - cursor.frame > 200u)) {
+        if ((s->quarantine & bit) && sample->rotor.stage != F11_DEPARTURE_HOLD &&
+            (!cursor.started || s->next - cursor.frame > 200u)) {
             if (sensed != 7u || !synchronize_cursor(*s, *sample, i, next[i]))
                 continue;
             resynchronized |= bit;
         }
-        if (!prepare_route(s, sample->lane + i, next + i, &candidates[i].target, brake))
+        if (!prepare_route(s, sample->lane + i, next + i, &candidates[i].target, brake,
+                           sample->rotor))
             continue;
         paths |= bit;
     }
@@ -405,6 +462,8 @@ unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput
     }
     M11Ballot ballot;
     if (!choose(candidates, proposed, eligible, &ballot))
+        return F11_PILOT_CONSENSUS;
+    if (sample->rotor.evidence && !pair(ballot.votes & sample->rotor.evidence))
         return F11_PILOT_CONSENSUS;
     if (ballot.pairs == 1u)
         quarantine |= 7u ^ ballot.votes;

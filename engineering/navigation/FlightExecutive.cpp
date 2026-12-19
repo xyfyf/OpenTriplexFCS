@@ -35,6 +35,35 @@ Microseconds remaining_age(const LaneSample& lane, const NavigationReport& repor
          remaining(NavigationLane::gnss_limit_us, report.age_us[EKF_GNSS])});
 }
 
+bool valid_vertical_guidance(const FlightOutput& output) noexcept
+{
+    const auto& r = output.rotor;
+    const unsigned evidence = r.evidence_lanes & output.voting_mask;
+    if (r.phase > RotorPhase::EscapeHover ||
+        (r.tracking_lanes | r.range_lanes | r.stable_lanes | r.evidence_lanes | r.clearance_lanes) >
+            7u ||
+        (r.stable_lanes & ~r.tracking_lanes) || (r.range_lanes & ~r.tracking_lanes) ||
+        (r.evidence_lanes && (!evidence || !(evidence & (evidence - 1u)))) ||
+        (r.clearance_lanes && (!r.evidence_lanes || (r.evidence_lanes & ~r.clearance_lanes) ||
+                               (r.clearance_lanes & ~r.range_lanes))))
+        return false;
+    if (r.phase == RotorPhase::Disabled || r.phase == RotorPhase::DivertedHold ||
+        r.phase == RotorPhase::OnRoute)
+        return r.clearance_lanes == 0u;
+    const bool outbound = r.phase == RotorPhase::DepartureHold || r.phase == RotorPhase::Ready ||
+                          r.phase == RotorPhase::Climbing ||
+                          r.phase == RotorPhase::DepartureAborted;
+    if ((r.phase == RotorPhase::Descending || r.phase == RotorPhase::FinalHover) &&
+        !r.clearance_lanes)
+        return false;
+    if (r.phase == RotorPhase::Climbing && !r.evidence_lanes)
+        return false;
+    return output.mode == OT_ROTOR && output.route_phase == (outbound ? OT_DEPART : OT_HOLD) &&
+           output.target_ground_speed_mps == 0. && output.target_height_m == r.reference_height_m &&
+           output.target_climb_mps == r.reference_climb_mps &&
+           in_range(r.reference_acceleration_mps2, -.5, .5);
+}
+
 bool valid_movement(const Actuators& before, const Actuators& next, unsigned mode) noexcept
 {
     if (!next.within_limits())
@@ -145,6 +174,8 @@ bool FlightExecutive::valid_proposal() const noexcept
         if (!sample.qualified || sample.frame != out.frame)
             return false;
     }
+    if (!valid_vertical_guidance(out))
+        return false;
     if (out.mode >= OT_FALLBACK || out.route_phase > OT_HOLD || out.leg >= OT_MAX_LEGS ||
         (out.selected_axes | out.rejoining_axes) > 7u || (out.selected_axes & out.rejoining_axes) ||
         out.slew_mask >= (1u << F11_EFFECTORS) || !std::isfinite(out.residual_thrust_n) ||
@@ -213,9 +244,20 @@ Preparation FlightExecutive::prepare(const MeasurementFrame& frame) noexcept
         report.status = inhibit(ReleaseStatus::InvalidProposal);
         return report;
     }
-    for (unsigned i = 0; i < lane_count; ++i)
+    for (unsigned i = 0; i < lane_count; ++i) {
         remaining_age_us_[i] = remaining_age(estimates_.lanes[i], report.computer.navigation[i],
                                              estimates_.release_us);
+        if (!(candidate_.rotor.clearance_lanes & (1u << i)))
+            continue;
+        const auto& range = estimates_.lanes[i].navigation.clearance;
+        if (!range || frame.release_us - range->time_us > RotorDirector::max_range_age_us) {
+            report.status = inhibit(ReleaseStatus::InvalidProposal);
+            return report;
+        }
+        remaining_age_us_[i] =
+            std::min(remaining_age_us_[i],
+                     RotorDirector::max_range_age_us - (frame.release_us - range->time_us));
+    }
     // 3. Return an identifier and diagnostics, never the candidate vector.
     phase_ = ExecutivePhase::Pending;
     pending_ = {last_epoch_, frame.number};

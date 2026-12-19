@@ -41,6 +41,11 @@ struct Aircraft {
     BodyAxes center_of_gravity_m{};
 };
 
+struct GroundClearance {
+    Microseconds time_us{};
+    double vertical_m{}; // positive above a locally level surface
+};
+
 struct Navigation {
     Microseconds time_us{};
     NorthEastDown position_m{};
@@ -51,6 +56,7 @@ struct Navigation {
     // At rest and level this is [0, 0, -g]. The sensor-input API supplies
     // this observation. An external estimator may explicitly omit it.
     std::optional<BodyAxes> specific_force_mps2{};
+    std::optional<GroundClearance> clearance{};
 };
 
 struct AirData {
@@ -101,12 +107,22 @@ struct SelectedModes {
     double speed_mps{};
 };
 
+enum class RotorAction : unsigned { Hold, Climb, Depart, Descend, GoAround };
+
+// Fresh intent for an optional airborne departure or arrival procedure.
+// Hold is the default. Release commands must be issued after stabilization.
+struct RotorCommand {
+    FrameNumber issued_frame{};
+    RotorAction action{RotorAction::Hold};
+};
+
 struct SensorFrame {
     FrameNumber number{};
     Microseconds release_us{};
     std::array<LaneSample, lane_count> lanes{};
     bool request_return{}; // latched on acceptance, not a landing command
     SelectedModes selection{};
+    RotorCommand rotor{};
 };
 
 } // namespace opentriplex

@@ -153,6 +153,8 @@ void measurement_ownership()
     auto report = lane.update(2, 2 * step, second, out);
     assert(report.health == NavigationHealth::Ready);
     assert(report.gnss_alignment_us == 2500 && report.corrected_steps == 1);
+    assert(out.navigation.clearance && out.navigation.clearance->time_us == step);
+    assert(std::abs(out.navigation.clearance->vertical_m - 12.) < 1.e-5);
     assert(report.age_us[EKF_GNSS] == step && lane.estimate().accepted[EKF_GNSS] == 1);
     assert(report.unaligned == (1u << EKF_MAG));
     auto third = readings(3 * step, 15);

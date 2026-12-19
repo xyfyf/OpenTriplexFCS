@@ -215,9 +215,15 @@ StartStatus FlightController::start(const Aircraft& aircraft, const FlightPlan& 
             return StartStatus::InvalidPublication;
     }
 
-    if (f11_pilot_init(&pilot_, &geometry, &last, first_frame) != OT_PLAN_OK)
+    F11Pilot pilot{};
+    if (f11_pilot_init(&pilot, &geometry, &last, first_frame) != OT_PLAN_OK)
         return StartStatus::InvalidRoute;
+    RotorDirector rotor{};
+    if (!rotor.start(route.rotor, pilot.plan))
+        return StartStatus::InvalidProcedure;
 
+    pilot_ = pilot;
+    rotor_ = rotor;
     aircraft_ = aircraft;
     air_monitor_ = {};
     next_release_us_ = first_release_us;
@@ -327,6 +333,14 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
     }
     input.valid = decision.air.usable_lanes;
 
+    // The forward route clock cannot advance during a departure hold.
+    // Vertical procedure evidence must also support the final ballot.
+    auto rotor = rotor_;
+    if (!rotor.prepare(frame, input.valid & ~pilot_.quarantine, input.rotor, decision.rotor)) {
+        decision.status = FrameStatus::InvalidInput;
+        return decision;
+    }
+
     // 4. The pilot advances each route and control loop on a tentative
     // image. A rejected vote cannot change the committed controller.
     F11PilotOutput result{};
@@ -356,7 +370,10 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
             decision.lanes[i] = LaneHealth::Isolated;
     }
     air_monitor_ = air;
+    rotor.observe(result);
+    rotor_ = rotor;
     output = publication(result);
+    output.rotor = decision.rotor;
     next_release_us_ += period_us;
     return decision;
 }
@@ -366,6 +383,7 @@ void FlightController::reset() noexcept
     pilot_ = {};
     aircraft_ = {};
     air_monitor_ = {};
+    rotor_ = {};
     history_ = {};
     next_release_us_ = 0;
 }

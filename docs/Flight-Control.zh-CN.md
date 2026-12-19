@@ -130,6 +130,30 @@ IMU 中断超过 10 ms 后，被隔离通道需独立重新对准。航线中断
 
 [局部投影](../engineering/navigation/LocalProjection.cpp)使用固定的纬度比例、跨越 ±180° 的经度差和平均海平面高度。GNSS 与航线使用相同的局部坐标。组合入口拒绝对准原点不一致、航段或盘旋极值超出 ±5 公里以及新制动线终点越界的情况。可对照[跨经线和盘旋用例](../engineering/navigation/test_projection.cpp)。这些限制仅覆盖局部几何范围，跟踪误差与障碍物需另行检查。
 
+## 空中悬停出发与到达
+
+[带发布监督的示例](../engineering/control/client/executive.cpp)从当地基准面上方 12 米悬停开始。首个航点高 18 米，最后一个航点高 12 米。起点和终点流程可分别配置。省略 `departure` 时仍按原来的前向加速曲线起步，省略 `arrival` 时航线以定点悬停或盘旋结束。库和调用端需要一起重编。
+
+```cpp
+route.rotor.departure = HoverDeparture{.initial_height_m = 12.};
+route.rotor.arrival = HoverArrival{.surface_height_m = 2., .final_clearance_m = 4.,
+                                   .escape_height_m = 20.};
+frame.rotor = {.issued_frame = frame.number, .action = RotorAction::Hold};
+```
+
+| 阶段 | 指令与条件 |
+|---|---|
+| `DepartureHold` → `Climbing` | 至少两路各取得 20 份稳定的新读回后，持续更新 `Climb` 使高度参考值上升。前向加速时钟保持停止。 |
+| `Ready` → `OnRoute` | 在首个航点高度稳定后，新发出一次 `Depart`。提前保持的指令需要先释放。出发等待中请求返转会锁存取消状态。 |
+| `ArrivalHold` → `Descending` | 到达计划停止点并恢复旋翼模式。在两路测距彼此相符且与场面标高一致时，持续更新 `Descend`。中途返转不能启动计划下降。 |
+| `FinalHover` | 示例场面标高 2 米，离地悬停 4 米，对应当地高度 6 米。没有接地、停桨或批准着陆的功能。 |
+| `GoAround` → `EscapeHover` | 明确请求复飞，或下降开始后丢失位置跟踪或测距一致性，会锁存爬升请求。示例目标高 20 米，之后禁止再次下降。 |
+
+[垂直制导](../engineering/control/RotorDirector.cpp)将指令上升率限制在 1.5 米/秒、下降率限制在 0.70 米/秒、加速度限制在 ±0.5 米/秒²。超过 40 帧未更新的指令按 `Hold` 处理，已锁存的复飞优先。由下降转爬升需要先消除原有下降速度，发出复飞请求不能保证实际爬升能力、净空或功率余量。
+
+[读回检查](../engineering/control/RotorEvidence.cpp)假定已知的水平场面，下降起始离地高度至多 38 米，目标离地高度至少 3 米。传感器入口保留测距在原始 IMU 时刻的投影，直至发布时测距年龄都不能超过 100 毫秒。支持阶段转换的通道和最终指令投票通道至少要有两路相同。可查看 `output.rotor` 和[固定输入示例](../engineering/control/test_rotor_director.cpp)。主机逻辑没有独立手段保证航线或共同场面标高正确。
+
+
 ## 固定翼选模
 
 稳定巡航的直线段上可以选择航迹或航向、高度或带目标高度捕获的垂速、地速或真空速。未选的轴保持默认值。各通道在航段协调后独立计算[选模制导](../engineering/control/FixedWingModes.cpp)。航线进度继续按实测位置更新。横向选择受偏航线距离限制，接近转弯或计划制动点时退出。

@@ -130,6 +130,30 @@ For a nominal sample at 5,000 µs the permitted publication interval is **[8,200
 
 The [local projection](../engineering/navigation/LocalProjection.cpp) uses a fixed latitude scale, wrapped longitude and mean sea level heights. GNSS and the route use the same local axes. The computer rejects mismatched alignment origins, legs or orbit extrema outside ±5 km and a new braking line ending outside that chart. See the [dateline and orbit cases](../engineering/navigation/test_projection.cpp). These are local geometric limits. Tracking errors and obstacles require separate checks.
 
+## Airborne departure and arrival
+
+The [executive example](../engineering/control/client/executive.cpp) starts in a hover 12 m above the local datum. The first waypoint is at 18 m and the last at 12 m. Optional procedure settings apply at activation. Omitting `departure` preserves the original forward ramp. Omitting `arrival` ends the route at a hold or orbit. These settings require a matching rebuild of the library and caller.
+
+```cpp
+route.rotor.departure = HoverDeparture{.initial_height_m = 12.};
+route.rotor.arrival = HoverArrival{.surface_height_m = 2., .final_clearance_m = 4.,
+                                   .escape_height_m = 20.};
+frame.rotor = {.issued_frame = frame.number, .action = RotorAction::Hold};
+```
+
+| Phase | Command and evidence |
+|---|---|
+| `DepartureHold` → `Climbing` | Renew `Climb` to raise the reference after two lanes each record 20 stable feedback samples. The forward clock stays stopped. |
+| `Ready` → `OnRoute` | Stabilize at the first height, then issue a new `Depart` edge. A held request must be released first. A return during the departure hold latches cancellation. |
+| `ArrivalHold` → `Descending` | Reach the planned stop in rotor mode. Renew `Descend` with two compatible ranges agreeing with the surface datum. Unplanned returns cannot start an arrival. |
+| `FinalHover` | The example holds 4 m above a surface at 2 m, giving a local reference of 6 m. No surface contact, disarm or landing authorization. |
+| `GoAround` → `EscapeHover` | An explicit request, or loss of tracking or range agreement after starting descent, latches a climb to 20 m in the example. Further descent is blocked. |
+
+[Vertical guidance](../engineering/control/RotorDirector.cpp) limits commanded rise to 1.5 m/s, descent to 0.70 m/s and acceleration to ±0.5 m/s². A command older than 40 frames behaves as `Hold`. A latched go-around takes precedence. A commanded reversal must arrest the existing descent first. A go-around request does not assure climb, obstacle clearance or power margin.
+
+[Evidence checks](../engineering/control/RotorEvidence.cpp) assume a known level surface and support an initial clearance up to 38 m and a final clearance of at least 3 m. The sensor path keeps the accepted slant range projected at its original IMU epoch. Clearance must stay within 100 ms of acquisition through publication. The transition evidence and command vote need two common lanes. Inspect `output.rotor` and the [fixed examples](../engineering/control/test_rotor_director.cpp). The host logic has no independent safety monitor for an incorrect route or common pad datum.
+
+
 ## Fixed-wing selections
 
 On an established straight cruise leg, the operator can select a track or heading, an altitude or vertical speed with altitude capture, and a ground or true airspeed. Leave any unselected axis at its default. The [director](../engineering/control/FixedWingModes.cpp) runs independently in each lane after segment agreement. The route keeps its measured progress. A lateral selection has a cross-track guard and releases before a turn or planned braking.

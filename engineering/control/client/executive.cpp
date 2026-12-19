@@ -19,15 +19,23 @@ int main()
                              .recharge_fraction = .50});
     // Optional preflight check for the planned wing-borne segments.
     config.cruise = CruiseConditions{.density_kg_m3 = 1.225};
+    // Start at 12 m airborne. Hold until commanded to climb to the
+    // 18 m departure fix. The optional arrival ends in a 4 m hover.
+    auto route = example::local_route();
+    route.waypoints[0].height_m = 18.;
+    route.rotor.departure = HoverDeparture{.initial_height_m = 12.};
+    route.rotor.arrival =
+        HoverArrival{.surface_height_m = 2., .final_clearance_m = 4., .escape_height_m = 20.};
     if (!executive.align(example::initial_alignment()))
         return 1;
-    if (executive.start(config, example::aircraft, example::local_route(), example::hover()) !=
-        Activation::Ready)
+    if (executive.start(config, example::aircraft, route, example::hover()) != Activation::Ready)
         return 2;
 
     // 2. Check actuator tracking, estimate, control and vote. No thrust or
     // tilt command is available here. The committed filters have not moved.
-    const Preparation pending = executive.prepare(example::observation());
+    MeasurementFrame frame = example::observation();
+    frame.rotor = {.issued_frame = frame.number, .action = RotorAction::Hold};
+    const Preparation pending = executive.prepare(frame);
     if (!pending.ready())
         return 3;
 
@@ -51,5 +59,10 @@ int main()
                 static_cast<unsigned>(output.ticket.frame), output.flight.voting_mask,
                 static_cast<unsigned>(output.time_us), report.power.required_kw[0],
                 output.flight.command.thrust_newtons[0]);
-    return output.flight.voting_mask == 7 ? 0 : 5;
+    std::printf("procedure=%s height_m=%.2f forward_speed_mps=%.2f\n",
+                rotor_phase_name(output.flight.rotor.phase), output.flight.target_height_m,
+                output.flight.target_ground_speed_mps);
+    return output.flight.voting_mask == 7 && output.flight.rotor.phase == RotorPhase::DepartureHold
+               ? 0
+               : 5;
 }

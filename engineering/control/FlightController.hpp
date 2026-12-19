@@ -3,6 +3,7 @@
 // control states. Each lane's navigation estimate comes from the caller.
 #pragma once
 #include "AirDataMonitor.hpp"
+#include "RotorDirector.hpp"
 
 namespace opentriplex
 {
@@ -19,6 +20,7 @@ struct FlightPlan {
     double cruise_ground_speed_mps{};
     double final_orbit_radius_m{}; // zero requests braking, positive turns clockwise
     Entry entry{Entry::Hover};
+    RotorProcedure rotor{};
 
     // Convert units and field names once for both review and activation.
     // ot_plan validates lengths, turn radii, bounds and height profiles.
@@ -31,6 +33,7 @@ enum class StartStatus {
     InvalidAircraft,
     InvalidRoute,
     InvalidPublication,
+    InvalidProcedure,
     Unaligned
 };
 enum class LaneHealth {
@@ -96,6 +99,7 @@ struct FlightOutput {
     double residual_thrust_n{};
     BodyAxes residual_torque_nm{};
     WingDiagnostics wing{};
+    RotorReport rotor{};
 };
 
 struct Decision {
@@ -105,6 +109,7 @@ struct Decision {
     std::array<LaneHealth, lane_count> lanes{LaneHealth::Unqualified, LaneHealth::Unqualified,
                                              LaneHealth::Unqualified};
     AirReport air{};
+    RotorReport rotor{};
     [[nodiscard]] bool accepted() const noexcept { return status == FrameStatus::Accepted; }
 };
 
@@ -149,6 +154,7 @@ class FlightController final
 
     Aircraft aircraft_{};
     AirDataMonitor air_monitor_{};
+    RotorDirector rotor_{};
     F11Pilot pilot_{};
     Microseconds next_release_us_{};
     std::array<History, lane_count> history_{};

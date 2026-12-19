@@ -82,6 +82,7 @@ class NavigationLane final
     struct Checkpoint {
         EkfState filter{};
         std::optional<PitotReading> pitot{};
+        std::optional<GroundClearance> clearance{};
         std::array<Microseconds, EKF_GROUPS> age_us{};
 
         [[nodiscard]] bool advance(const EkfInput& sample) noexcept;

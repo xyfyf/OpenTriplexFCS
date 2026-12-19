@@ -91,7 +91,7 @@ if(OPENTRIPLEX_RATE_PID)
             engineering/control/route.h engineering/control/modes.h engineering/control/FlightController.hpp
             engineering/control/FlightInputs.hpp engineering/control/AirDataMonitor.hpp
             engineering/control/PowerBudget.hpp engineering/control/CruiseReview.hpp
-            engineering/control/RotorSupport.hpp
+            engineering/control/RotorSupport.hpp engineering/control/RotorDirector.hpp
             DESTINATION include/opentriplex COMPONENT Flight)
     if(NOT OPENTRIPLEX_NAV STREQUAL "15")
         # The same sensor drivers and ESKF objects serve the standalone
@@ -103,7 +103,7 @@ if(OPENTRIPLEX_RATE_PID)
     install(FILES LICENSE NOTICE.md DESTINATION share/opentriplex COMPONENT Flight)
     if(BUILD_TESTING)
         foreach(name IN ITEMS rate wing wing_load rotor_support route pilot attitude controller
-                              modes power_budget cruise_review air_data turn_preview)
+                              modes power_budget cruise_review air_data turn_preview rotor_director)
             set(test_name test_${name})
             if(name STREQUAL "rate")
                 set(test_name test_rate_pid)
