@@ -70,6 +70,8 @@ struct WingDiagnostics {
     double available_lift_mps2{}, climb_limit_mps2{}, lateral_limit_mps2{};
     double min_true_airspeed_mps{}, airspeed_feedforward_mps2{};
     double path_error_m{}, lateral_mps2{}, yaw_rate_rad_s{};
+    double path_curvature_per_m{}, turn_curvature_per_m{}, turn_gradient_per_m2{};
+    double preview_half_width_m{}, roll_feedforward_rad_s{};
     double energy_error_j_kg{}, energy_rate_request_w_kg{};
     double measured_rotor_fraction{}, combined_support_fraction{}, tilt_ceiling_rad{};
     bool level_support_possible{};

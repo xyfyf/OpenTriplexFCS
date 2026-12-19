@@ -20,8 +20,28 @@ double axial_projection(const OtWingInput& x)
 double scheduled_normal_acceleration(const OtWingInput& x, const OtTrack& track)
 {
     const double v = x.track.ground_speed;
-    const double acceleration = v * v * track.curvature;
+    const double acceleration = v * v * track.turn_curvature;
     return clamp(acceleration, -x.track.lateral_budget, x.track.lateral_budget);
+}
+// Roll derivative of atan2(V^2 kappa, vertical acceleration). This is
+// the planned curvature component only. Cross-track correction, side force
+// and changes of climb demand remain closed-loop terms.
+double planned_roll_rate(const OtWingInput& x, const OtWingCommand& y)
+{
+    const auto& track = y.track;
+    if (x.request.turn.half_width_m == 0. || track.along <= 0. || y.lateral_blend == 0. ||
+        y.lateral_limit == 0. ||
+        (y.flags & (OT_BANK_LIMIT | OT_WIND_LIMIT | OT_OUTSIDE_PATH | OT_HIGH_ALPHA |
+                    OT_RETURN_LATCH | OT_LIFT_FORECAST | OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL)))
+        return 0.;
+
+    const double speed = x.track.ground_speed;
+    const double acceleration = speed * speed * track.turn_curvature;
+    const double vertical = y.load.vertical_mps2;
+    const double derivative = 2. * speed * x.accel_sp * track.turn_curvature +
+                              speed * speed * track.along * track.turn_gradient;
+    const double rate = vertical * derivative / (vertical * vertical + acceleration * acceleration);
+    return y.lateral_blend * track.capture_weight * clamp(rate, -.12, .12);
 }
 } // namespace
 
@@ -120,6 +140,7 @@ void reserve_turn_authority(const OtWingInput& x, OtWingCommand& y)
     // A reduction in bank also reduces coordinated yaw feed-forward.
     // The sideslip damper has its own independent small limit.
     y.rate_ff = clamp(y.track.yaw_rate + clamp(.18 * x.beta, -.025, .025), -.11, .11);
+    y.roll_rate_ff = planned_roll_rate(x, y);
 }
 
 bool load_consistent(const OtWingCommand& y)
@@ -129,7 +150,7 @@ bool load_consistent(const OtWingCommand& y)
            ok(m.available_mps2, 0., 80.) && ok(m.climb_limit_mps2, 0., 2.) &&
            ok(m.vertical_mps2, g, g + 2.) && bounded(m.requested_turn_mps2, 5.) &&
            ok(m.tas_floor_mps, 0., max_tas_target - 1.) && bounded(m.tas_rate_feed_mps2, 3.) &&
-           ok(y.lateral_limit, 0., 5.) &&
+           ok(y.lateral_limit, 0., 5.) && bounded(y.roll_rate_ff, .12 * y.lateral_blend) &&
            (y.blend == 0. || y.vertical_accel <= m.climb_limit_mps2) &&
            (y.lateral_blend == 0. || fabs(y.track.lateral) <= y.lateral_limit);
 }

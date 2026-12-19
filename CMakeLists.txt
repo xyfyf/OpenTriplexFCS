@@ -103,7 +103,7 @@ if(OPENTRIPLEX_RATE_PID)
     install(FILES LICENSE NOTICE.md DESTINATION share/opentriplex COMPONENT Flight)
     if(BUILD_TESTING)
         foreach(name IN ITEMS rate wing wing_load rotor_support route pilot attitude controller
-                              modes power_budget cruise_review air_data)
+                              modes power_budget cruise_review air_data turn_preview)
             set(test_name test_${name})
             if(name STREQUAL "rate")
                 set(test_name test_rate_pid)

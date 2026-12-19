@@ -212,7 +212,8 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
         return false;
     const bool gap = s.started && elapsed != 1u;
     OtWingCommand y{};
-    if (!ot_track(&x.request.path, &x.track, &y.track))
+    if (!valid_preview(x.request) ||
+        !guided_track(x.request.path, x.track, x.request.turn, y.track))
         return false;
     y.flags = y.track.flags;
     if (gap) {

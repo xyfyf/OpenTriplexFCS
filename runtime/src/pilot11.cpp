@@ -88,7 +88,7 @@ static bool synchronize_cursor(const F11Pilot& pilot, const F11PilotInput& sampl
     const auto& b = second.route;
     if (!a.started || !b.started || a.frame != pilot.next - 1u || b.frame != a.frame ||
         a.leg != b.leg || a.leg >= pilot.plan.count || a.phase != b.phase || a.phase >= OT_BRAKE ||
-        a.clock != b.clock || a.clock > 100000u)
+        a.clock != b.clock || a.clock > 100000u || a.established_orbit != b.established_orbit)
         return false;
     const auto& left = first.control.wing;
     const auto& right = second.control.wing;
@@ -106,8 +106,12 @@ static bool synchronize_cursor(const F11Pilot& pilot, const F11PilotInput& sampl
     double rpy[3];
     euler11(samples.lane[lane].nav.q, rpy);
     shadow = {};
-    shadow.route = {
-        .frame = pilot.next - 1u, .started = 1u, .leg = a.leg, .phase = a.phase, .clock = a.clock};
+    shadow.route = {.frame = pilot.next - 1u,
+                    .started = 1u,
+                    .leg = a.leg,
+                    .phase = a.phase,
+                    .clock = a.clock,
+                    .established_orbit = a.established_orbit};
     shadow.control.roll_ref = bound(rpy[0], -.24, .24);
     shadow.control.pitch_ref = bound(rpy[1], -.24, .24);
     return true;

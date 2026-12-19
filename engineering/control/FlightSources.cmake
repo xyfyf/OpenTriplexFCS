@@ -14,6 +14,7 @@ set(flight_sources
     runtime/src/vote11.cpp
     engineering/control/rate.cpp
     engineering/control/track.cpp
+    engineering/control/TurnPreview.cpp
     engineering/control/attitude.cpp
     engineering/control/FlightController.cpp
     engineering/control/AirDataMonitor.cpp

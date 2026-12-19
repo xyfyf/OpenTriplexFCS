@@ -42,6 +42,7 @@ typedef struct {
     uint32_t clock;
     double heading, anchor_n, anchor_e, height, entry_speed, entry_accel;
     double entry_climb;
+    unsigned established_orbit; /* suppress entry blending on later laps */
 } OtCursor;
 typedef struct {
     uint32_t frame;

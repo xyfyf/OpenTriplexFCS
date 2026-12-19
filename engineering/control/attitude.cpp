@@ -35,7 +35,7 @@ extern "C" bool ot_attitude(const OtAttitudeInput *input, OtAttitude *out)
         return false;
     const OtAttitudeInput& r = *input;
     if (!bounded(r.roll, .44) || !bounded(r.pitch, .44) || !bounded(r.yaw, pi) ||
-        !bounded(r.yaw_rate, .12) || !ok(r.heading_gain, .1, 2.))
+        !bounded(r.yaw_rate, .12) || !bounded(r.roll_rate, .12) || !ok(r.heading_gain, .1, 2.))
         return false;
     double norm = 0.;
     for (double value : r.q) {
@@ -73,6 +73,12 @@ extern "C" bool ot_attitude(const OtAttitudeInput *input, OtAttitude *out)
     y.feedforward[0] = 2. * (q.x * q.z - q.w * q.y) * r.yaw_rate;
     y.feedforward[1] = 2. * (q.y * q.z + q.w * q.x) * r.yaw_rate;
     y.feedforward[2] = (1. - 2. * (q.x * q.x + q.y * q.y)) * r.yaw_rate;
+    // Roll is about the desired body X axis. Express that axis in the
+    // measured body frame before adding the turn-entry rate.
+    const auto& a = relative;
+    y.feedforward[0] += (1. - 2. * (a.y * a.y + a.z * a.z)) * r.roll_rate;
+    y.feedforward[1] += 2. * (a.x * a.y + a.w * a.z) * r.roll_rate;
+    y.feedforward[2] += 2. * (a.x * a.z - a.w * a.y) * r.roll_rate;
     for (unsigned i = 0; i < 2; ++i)
         y.body_rate[i] = clamp(3.6 * y.tilt_error[i] + y.feedforward[i], -.90, .90);
     y.body_rate[2] =

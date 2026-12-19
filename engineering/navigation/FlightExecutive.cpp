@@ -166,6 +166,7 @@ bool FlightExecutive::valid_proposal() const noexcept
     const double step = (out.mode == OT_RELOAD ? .30 : .34) * F11_DT;
     const double ceiling = std::max(performance.tilt_ceiling_rad, previous_.tilt_radians[0] - step);
     if (!performance.within_limits() || performance.forecast_axial_mps > air.axial_speed_mps ||
+        std::abs(performance.roll_feedforward_rad_s) > .12 * out.bank_weight ||
         performance.combined_support_fraction !=
             air.wing_support_fraction + performance.measured_rotor_fraction ||
         (!performance.level_support_possible && !(out.protection_flags & OT_ROTOR_SHORTFALL)) ||

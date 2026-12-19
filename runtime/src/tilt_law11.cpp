@@ -119,7 +119,7 @@ static bool managed_reference(F11Law *s, const F11Sense *m, const AirframeEstima
         s->tilt_ref = x.tilt_command;
     const OtTrack *t = &y->wing.track;
     r->course = t->course;
-    r->course_rate = bound(r->speed * t->curvature, -.09, .09);
+    r->course_rate = bound(r->speed * t->turn_curvature, -.09, .09);
     /* Project onto the local tangent. The rotor and wing laws can now
      * share the same path error, including on a clockwise orbit. */
     r->path_n = m->nav.p[0] + t->error * rm11_sin(t->course);
@@ -473,7 +473,8 @@ bool rate_demand(F11Law& state, const F11Sense& sample, const F11Action& action,
                                    .pitch = state.pitch_ref,
                                    .yaw = action.yaw_ref,
                                    .yaw_rate = yaw_rate,
-                                   .heading_gain = heading_gain};
+                                   .heading_gain = heading_gain,
+                                   .roll_rate = action.wing.roll_rate_ff};
         for (unsigned i = 0; i < 4; ++i)
             desired.q[i] = sample.nav.q[i];
         OtAttitude geometric{};

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #ifndef OT_WING_INTERNAL_H
 #define OT_WING_INTERNAL_H
-#include "wing.h"
+#include "route.h"
 #include <math.h>
 
 namespace wing
@@ -52,5 +52,9 @@ void energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh);
 void reserve_turn_authority(const OtWingInput& x, OtWingCommand& y);
 bool load_consistent(const OtWingCommand& y);
 double coordinated_yaw_rate(const OtTrackSample& sample, double lateral);
+bool preview_turn(const OtPlan& plan, OtCursor& cursor, double progress, OtTurnPreview& turn);
+bool valid_preview(const OtFlightRequest& request);
+bool guided_track(const OtPath& path, const OtTrackSample& sample, const OtTurnPreview& turn,
+                  OtTrack& result);
 } // namespace wing
 #endif

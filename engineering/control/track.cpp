@@ -47,21 +47,18 @@ double coordinated_yaw_rate(const OtTrackSample& s, double lateral)
     const double ratio = fmax(0., projection) / fmax(225., an * an + ae * ae);
     return clamp(lateral * ratio, -.09, .09);
 }
-} // namespace wing
-
-extern "C" bool ot_track(const OtPath *path, const OtTrackSample *sample, OtTrack *out)
+bool guided_track(const OtPath& path, const OtTrackSample& s, const OtTurnPreview& turn,
+                  OtTrack& out)
 {
-    using namespace wing;
-    if (!path || !sample || !out)
-        return false;
-    const OtTrackSample& s = *sample;
     if (!bounded(s.north, 50000.) || !bounded(s.east, 50000.) || !bounded(s.vn, 120.) ||
         !bounded(s.ve, 120.) || !bounded(s.wind_n, 30.) || !bounded(s.wind_e, 30.) ||
         !ok(s.ground_speed, 0., 80.) || !ok(s.lateral_budget, .1, 5.))
         return false;
     OtTrack r{};
-    if (!geometry(*path, s, r))
+    if (!geometry(path, s, r))
         return false;
+    r.turn_curvature = turn.half_width_m > 0. ? turn.curvature_per_m : r.curvature;
+    r.turn_gradient = turn.gradient_per_m2;
 
     // Bound the intercept at large deviations and avoid integrating
     // heading error on reverse or nearly stationary ground tracks.
@@ -72,8 +69,9 @@ extern "C" bool ot_track(const OtPath *path, const OtTrackSample *sample, OtTrac
     const double track_error = atan2(r.across, fmax(1., r.along));
     const double eta = clamp(r.intercept - track_error, -half_pi, half_pi);
     const double correction = 2.4 * vg * vg / r.lookahead * sin(eta);
-    const double capture = 1. - ramp(fabs(r.error) / r.lookahead, .35, 1.);
-    const double curvature = capture * r.curvature * fmax(0., r.along) * fmax(0., r.along);
+    r.capture_weight = 1. - ramp(fabs(r.error) / r.lookahead, .35, 1.);
+    const double curvature =
+        r.capture_weight * r.turn_curvature * fmax(0., r.along) * fmax(0., r.along);
     const double lateral = curvature + correction;
     r.lateral = clamp(lateral, -s.lateral_budget, s.lateral_budget);
     if (r.lateral != lateral)
@@ -94,6 +92,12 @@ extern "C" bool ot_track(const OtPath *path, const OtTrackSample *sample, OtTrac
         r.flags |= OT_WIND_LIMIT;
     r.yaw = wrap(r.bearing + r.crab);
     r.yaw_rate = coordinated_yaw_rate(s, r.lateral);
-    *out = r;
+    out = r;
     return true;
+}
+} // namespace wing
+
+extern "C" bool ot_track(const OtPath *path, const OtTrackSample *sample, OtTrack *out)
+{
+    return path && sample && out && wing::guided_track(*path, *sample, {}, *out);
 }

@@ -4,6 +4,7 @@
 #include "tilt_internal.h"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "RotorSupport.hpp"
+#include "wing_internal.h"
 #endif
 
 bool f11_bounds(const F11Actuators *a)
@@ -118,6 +119,9 @@ static bool credible_guidance(const OtWingCommand& wing)
          rm11_hypot(load.vertical_mps2, wing.lateral_limit) > load.available_mps2 + 1.e-9))
         return false;
     return valid(track.course, -pi, pi) && valid(track.bearing, -pi, pi) &&
+           valid(track.turn_curvature, -.02, .02) &&
+           valid(track.turn_gradient, -.000027, .000027) && valid(track.capture_weight, 0., 1.) &&
+           valid(wing.roll_rate_ff, -.12 * wing.lateral_blend, .12 * wing.lateral_blend) &&
            valid(track.yaw, -pi, pi) && valid(track.curvature, -.02, .02) &&
            valid(track.error, -200000., 200000.) && valid(track.along, -170., 170.) &&
            valid(track.across, -170., 170.) && valid(track.intercept, -.60, .60) &&
@@ -149,7 +153,13 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
             !valid(sample.nav.v[i], -100., 100.) || !valid(sample.wind[i], -30., 30.))
             return false;
     const auto& wing = action.wing;
-    if (!credible_guidance(wing))
+    if (!credible_guidance(wing) || !::wing::valid_preview(flight.request))
+        return false;
+    const auto& turn = flight.request.turn;
+    const double reference = turn.half_width_m > 0. ? turn.curvature_per_m : wing.track.curvature;
+    if (reference != wing.track.turn_curvature ||
+        turn.gradient_per_m2 != wing.track.turn_gradient ||
+        (turn.half_width_m == 0. && wing.roll_rate_ff != 0.))
         return false;
     const unsigned intent = flight.request.intent;
     if (wing.mode == OT_FALLBACK)

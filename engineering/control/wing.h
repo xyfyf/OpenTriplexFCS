@@ -49,11 +49,17 @@ typedef struct {
     unsigned kind;
     double north, east, course, curvature, radius;
 } OtPath;
+/* Only affects feed-forward. Zero half-width keeps the geometric
+ * curvature of the path. Measured fix passage never uses this window. */
+typedef struct {
+    double half_width_m, curvature_per_m, gradient_per_m2;
+} OtTurnPreview;
 typedef struct {
     uint32_t frame;
     unsigned intent;
     OtPath path;
     double heading_limit; /* zero for full circle, otherwise |yaw| in rad */
+    OtTurnPreview turn;
 } OtFlightRequest;
 typedef struct {
     double north, east, vn, ve, wind_n, wind_e;
@@ -63,6 +69,7 @@ typedef struct {
     double course, curvature, error, along, across, intercept, bearing;
     double crab, yaw, bank, yaw_rate, lateral, speed_air, lookahead;
     unsigned flags;
+    double turn_curvature, turn_gradient, capture_weight;
 } OtTrack;
 
 /* Nominal, common-tilt geometry only. An upper bound on the next
@@ -109,11 +116,13 @@ typedef struct {
     double thrust_accel, vertical_accel, pitch_upper, rate_ff;
     OtWingLoad load;
     OtRotorSupport rotor;
+    double roll_rate_ff;
 } OtWingCommand;
 
 typedef struct {
     double q[4]; /* unit body-to-NED quaternion, scalar first */
     double roll, pitch, yaw, yaw_rate, heading_gain;
+    double roll_rate; /* derivative about the desired body X axis */
 } OtAttitudeInput;
 typedef struct {
     double tilt_error[2], heading_error, heading_weight;

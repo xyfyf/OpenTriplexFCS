@@ -236,6 +236,7 @@ void course_reference(OtModeState& state, unsigned selected, const OtTrack& nomi
     // Use a moving tangent through this lane's measured position. Cross
     // track for the underlying route remains available for corridor checks.
     route.request.path = {OT_TANGENT, sample.north, sample.east, state.course_rad, 0., 0.};
+    route.request.turn = {};
     result.course_rad = state.course_rad;
 }
 
@@ -365,7 +366,8 @@ extern "C" bool ot_select_modes(OtModeState *state, const OtModeInput *input, Ot
         (frame - next.frame == 0 || frame - next.frame >= UINT32_C(0x80000000)))
         return false;
     OtTrack nominal{};
-    if (!ot_track(&route.request.path, &x.ground, &nominal))
+    if (!valid_preview(route.request) ||
+        !guided_track(route.request.path, x.ground, route.request.turn, nominal))
         return false;
     result.course_rad = nominal.bearing;
     if (route.phase != OT_ENROUTE || route.request.path.kind != OT_LINE) {

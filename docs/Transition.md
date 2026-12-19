@@ -43,6 +43,15 @@ For each arc, the code checks both endpoints and the interior extrema of along-w
 4. **Check the airspeed trend.** A filtered negative airspeed slope is projected 0.75 s ahead, with incidence and sideslip held constant. A positive trend earns no lift credit. `OT_LIFT_FORECAST` identifies a predicted crossing below 1.08 when current reserve still meets that limit. A frame gap resets the derivative. The extrapolation cannot predict a gust.
 5. **Share the lift.** Divide forecast maximum wing lift by mass and by 1.08 to obtain `A` in m/s². At the measured bank angle `φ`, the positive climb-acceleration limit is `clamp(A cos φ − g, 0, 2)`. Reserve `Z = g + max(0, a_up)`. The remaining lateral acceleration is bounded by `sqrt(max(0, A² − Z²))` and the guidance limit. A descent does not create extra turning credit. Recompute coordinated yaw rate after limiting the turn. See the [analytic checks](../engineering/control/test_wing_load.cpp).
 
+## Entering and leaving a fixed-wing turn
+
+[TurnPreview.cpp](../engineering/control/TurnPreview.cpp) integrates signed curvature around the measured station. A raised cosine weights the nearby segments. Straight legs contribute zero and short arcs only their share of the window. After the first entry the terminal orbit continues across laps. Braking and selected moving tangents cancel the preview. No future aircraft state is calculated.
+
+The half-width `h` is 1.5 seconds times planned speed. At 60 m/s with a 3,000 m turn radius, `h = 90 m`. An isolated entry requests 0.6 m/s² at tangency and 1.2 m/s² from 90 m inside the arc. In `FlightOutput::wing`, `path_curvature_per_m` describes the measured leg. `turn_curvature_per_m` supplies load, wind and turn feed-forward. Geometric gate logic is unchanged.
+
+[WingLoad.cpp](../engineering/control/WingLoad.cpp) differentiates the planned bank angle at fixed vertical demand. Authority, path error and limits reduce or suppress `roll_feedforward_rad_s`. [Attitude control](../engineering/control/attitude.cpp) rotates the desired roll axis into the measured body frame. The [analytic examples](../engineering/control/test_turn_preview.cpp) check mirrored turns, short arcs and orbit wrap. Flight performance remains unverified.
+
+
 ## Why speed can change in a turn
 
 With constant wind, the rate of change of kinetic energy per unit mass equals the dot product of air velocity and commanded acceleration. The terms below are in W/kg. `W_down` is positive down, while `climb` and `a_up` are positive up. `a_turn` comes from signed planned curvature. A brief path correction does not enter as a sustained turn.

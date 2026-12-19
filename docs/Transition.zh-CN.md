@@ -43,6 +43,15 @@ const CruiseReview review = review_cruise(aircraft, route, air);
 4. **查看空速趋势。** 假设迎角与侧滑角暂时不变，按滤波后的负空速变化率向前推算 0.75 秒。正变化率不会提前增加可用升力。当前余量仍满足 1.08、预测值会跌破时置位 `OT_LIFT_FORECAST`。丢帧会重置导数。这种外推不能预测阵风。
 5. **分配升力。** 预测最大机翼升力除以质量，再除以 1.08，得到 `A`，单位为米/秒²。在实测坡度角 `φ` 下，向上加速度上限是 `clamp(A cos φ − g, 0, 2)`。先预留 `Z = g + max(0, a_up)`，剩余横向加速度受 `sqrt(max(0, A² − Z²))` 和制导上限共同约束。下降不能额外增加转弯余量。限幅后重新计算协调转弯偏航率。可对照[解析检查](../engineering/control/test_wing_load.cpp)。
 
+## 固定翼怎样进弯和出弯
+
+[TurnPreview.cpp](../engineering/control/TurnPreview.cpp)沿航线在实测进度前后对有符号曲率积分。升余弦函数给附近的航段更大权重，直线贡献为零，短弧只占窗口中相应的份额。完成首次进入后，末端盘旋按连续圆弧处理。制动或使用选定的移动切线时取消航线预瞄。计算无需推演未来机体状态。
+
+窗口半宽 `h` 是计划速度乘 1.5 秒。在 60 米/秒、半径 3,000 米的转弯中，`h = 90 m`。单次进弯在切点处请求 0.6 米/秒² 的法向加速度，进入圆弧 90 米后为 1.2 米/秒²。`FlightOutput::wing` 中的 `path_curvature_per_m` 描述所在航段，`turn_curvature_per_m` 用于计划载荷、风补偿和转弯前馈。航点通过仍按实测几何位置判定。
+
+[WingLoad.cpp](../engineering/control/WingLoad.cpp)在竖直需求不变的假设下求计划坡度角的导数。控制权、航迹偏差和当前限幅会减小或抑制 `roll_feedforward_rad_s`。[姿态控制器](../engineering/control/attitude.cpp)把目标滚转轴转换到实测机体系。[解析用例](../engineering/control/test_turn_preview.cpp)核对左右转弯、短弧和盘旋跨圈时的公式。实际飞行表现仍待验证。
+
+
 ## 转弯为什么会改变空速需求
 
 风恒定时，单位质量动能的变化率等于空速向量和指令加速度的点积。下式各项单位为瓦/千克。`W_down` 向下为正，`climb` 和 `a_up` 向上为正。`a_turn` 来自有符号的计划曲率，短时修正航迹不会被当成持续转弯。

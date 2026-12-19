@@ -87,7 +87,8 @@ bool valid_state(const OtCursor& s, const OtPlan& p)
            s.phase <= OT_HOLD && s.clock <= 100000u && bounded(s.heading, pi) &&
            bounded(s.anchor_n, 50000.) && bounded(s.anchor_e, 50000.) &&
            ok(s.height, s.phase >= OT_BRAKE ? 2. : 0., 80.) && ok(s.entry_speed, 0., 80.) &&
-           bounded(s.entry_accel, 3.) && bounded(s.entry_climb, 2.);
+           bounded(s.entry_accel, 3.) && bounded(s.entry_climb, 2.) && s.established_orbit <= 1u &&
+           (!s.established_orbit || s.phase == OT_LOITER);
 }
 bool admitted(const OtPlan& plan, const OtPosition& p, const Projection& r)
 {
@@ -249,6 +250,7 @@ extern "C" bool ot_follow(const OtPlan *plan, OtCursor *cursor, const OtPosition
                              y.remaining <= plan->braking_distance;
         if (planned || p.brake) {
             s.phase = OT_BRAKE;
+            s.established_orbit = 0;
             s.clock = 0;
             s.heading = r.course;
             s.height = y.altitude;
@@ -266,7 +268,8 @@ extern "C" bool ot_follow(const OtPlan *plan, OtCursor *cursor, const OtPosition
                 !bounded(s.anchor_e + stop.stop_distance * sin(s.heading), 5000.))
                 return false;
             y.climb = y.climb_accel = 0.;
-        }
+        } else if (!preview_turn(*plan, s, y.progress, y.request.turn))
+            return false;
     }
     if (s.phase >= OT_BRAKE && !returning(s, p, y))
         return false;

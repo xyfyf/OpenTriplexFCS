@@ -139,6 +139,11 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
                 .path_error_m = transfer.track.error,
                 .lateral_mps2 = transfer.track.lateral,
                 .yaw_rate_rad_s = transfer.rate_ff,
+                .path_curvature_per_m = transfer.track.curvature,
+                .turn_curvature_per_m = transfer.track.turn_curvature,
+                .turn_gradient_per_m2 = transfer.track.turn_gradient,
+                .preview_half_width_m = result.target.request.turn.half_width_m,
+                .roll_feedforward_rad_s = transfer.roll_rate_ff,
                 .energy_error_j_kg = transfer.energy,
                 .energy_rate_request_w_kg = transfer.power_sp,
                 .measured_rotor_fraction = transfer.rotor.measured_fraction,
@@ -164,7 +169,11 @@ bool WingDiagnostics::within_limits() const noexcept
            in_range(min_true_airspeed_mps, 0., 76.) &&
            in_range(airspeed_feedforward_mps2, -3., 3.) &&
            in_range(path_error_m, -200000., 200000.) && in_range(lateral_mps2, -5., 5.) &&
-           in_range(yaw_rate_rad_s, -.11, .11) && std::isfinite(energy_error_j_kg) &&
+           in_range(yaw_rate_rad_s, -.11, .11) && in_range(path_curvature_per_m, -.02, .02) &&
+           in_range(turn_curvature_per_m, -.02, .02) &&
+           in_range(turn_gradient_per_m2, -.000027, .000027) &&
+           (preview_half_width_m == 0. || in_range(preview_half_width_m, 60., 112.5)) &&
+           in_range(roll_feedforward_rad_s, -.12, .12) && std::isfinite(energy_error_j_kg) &&
            std::isfinite(energy_rate_request_w_kg) && in_range(measured_rotor_fraction, -3., 3.) &&
            in_range(combined_support_fraction, -4., 5.) &&
            in_range(tilt_ceiling_rad, 0., F11_HALF_PI);
