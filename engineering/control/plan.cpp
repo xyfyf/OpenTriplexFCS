@@ -4,6 +4,8 @@
 #include "wing_internal.h"
 #include "route.h"
 #include "FinalApproach.hpp"
+#include "Departure.hpp"
+#include "CorridorProtection.hpp"
 
 namespace wing
 {
@@ -100,6 +102,12 @@ extern "C" unsigned ot_plan(const OtRoute *route, OtPlan *out)
         return OT_PLAN_RADIUS;
     // Symmetric jerk ramps at both ends of each speed profile.
     p.takeoff_distance = p.entry == OT_FROM_HOVER ? .5 * p.speed * (p.speed / 1.8 + 3.) : 0.;
+    if (!opentriplex::valid_launch_limits(route->launch, p.entry) ||
+        !wing::valid_corridor_limits(route->corridor))
+        return OT_PLAN_INPUT;
+    p.launch = route->launch;
+    p.corridor = route->corridor;
+    p.takeoff_distance += p.speed * p.launch.extra_straight_s;
     p.braking_distance = .5 * p.speed * (p.speed / 1.2 + 3.);
     const auto& limits = route->approach;
     if (limits.deceleration_mps2 != 0. || limits.jerk_mps3 != 0. || limits.response_s != 0. ||
@@ -158,6 +166,14 @@ extern "C" unsigned ot_plan(const OtRoute *route, OtPlan *out)
         }
         if (result != OT_PLAN_OK)
             return result;
+    }
+    if (p.launch.max_lead_mps > 0.) {
+        // A tangent return must fit before the first turn even if the
+        // aircraft reaches cruise speed without acquiring wing authority.
+        OtBrake stop{};
+        if (!ot_brake(p.speed, 0., 0., &stop) ||
+            p.leg[0].length < p.takeoff_distance + stop.stop_distance + .5 * p.speed)
+            return OT_PLAN_LENGTH;
     }
     *out = p;
     return OT_PLAN_OK;

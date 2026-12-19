@@ -2,6 +2,9 @@
  * Controller-only input fixtures. No vehicle equations or fake timebase. */
 #include "pilot11.h"
 #include "FinalApproach.hpp"
+#include "Departure.hpp"
+#include "CorridorProtection.hpp"
+#include "ProtectionVote.hpp"
 #include "vote11.h"
 #include <assert.h>
 #include <math.h>
@@ -543,8 +546,213 @@ static void final_gate()
     assert(out.target.diverted && out.target.speed > 62.);
 }
 
+static void controlled_launch(unsigned valid)
+{
+    start(OT_FROM_HOVER, 201);
+    auto path = route(OT_FROM_HOVER);
+    path.launch = opentriplex::example_launch;
+    assert(f11_pilot_init(&pilot, &path, &in.lane[0].feedback, in.frame) == OT_PLAN_OK);
+    in.valid = valid;
+}
+
+static void departure_disagreement()
+{
+    // A 2 cm split around the height threshold cannot be resolved
+    // by averaging positions. Both lanes keep their real height.
+    controlled_launch(3u);
+    in.lane[0].nav.p[2] = -11.01;
+    in.lane[1].nav.p[2] = -10.99;
+    accept();
+    assert(out.gate_rule == F11_GATE_DEPARTURE && out.realigned == 1u);
+    assert(out.votes == 3u && (out.target.launch.flags & OT_LAUNCH_PAUSE));
+    assert(out.action.wing.flags & OT_TRANSFER_PAUSED);
+    assert(!pilot.lane[0].route.launch.paused && pilot.lane[1].route.launch.paused);
+    assert(fabs(out.target.launch.height_loss_m - (out.selected == 0u ? .99 : 1.01)) < 1.e-8);
+    for (auto& x : in.lane)
+        x.nav.p[2] = -12.;
+    // The first command hit the per-station thrust slew limit. Its
+    // residual remains evidence on the first good altitude sample.
+    accept();
+    assert(out.target.launch.flags & OT_LAUNCH_ALLOCATION);
+    assert(!pilot.lane[0].route.launch.clear_samples && !pilot.lane[1].route.launch.clear_samples);
+    for (unsigned j = 0; j < 39; ++j) {
+        accept();
+        assert(out.target.launch.flags & OT_LAUNCH_PAUSE);
+    }
+    accept();
+    assert(!(out.target.launch.flags & OT_LAUNCH_PAUSE));
+    assert(out.target.acceleration > 0.);
+
+    controlled_launch(7u);
+    in.lane[0].nav.p[2] = -10.99;
+    in.lane[1].nav.p[2] = in.lane[2].nav.p[2] = -11.01;
+    accept();
+    assert(out.votes == 6u && out.quarantine == 1u);
+    assert(!(out.target.launch.flags & OT_LAUNCH_PAUSE));
+
+    controlled_launch(3u);
+    in.lane[0].nav.p[2] = -10.01;
+    in.lane[1].nav.p[2] = -9.99;
+    accept();
+    assert(out.votes == 3u && out.brake && out.target.diverted);
+    assert(out.target.phase == OT_HOLD && out.realigned == 1u);
+    assert(out.target.launch.flags & OT_LAUNCH_ABORT);
+    assert(!(out.action.wing.flags & OT_TRANSFER_PAUSED));
+}
+
+static void before_takeover(unsigned valid)
+{
+    // Construct the prior committed state directly. No integrated
+    // position, rotor model or synthetic climb is used in this test.
+    start(OT_FROM_CRUISE, 8001u);
+    in.valid = valid;
+    auto path = route(OT_FROM_HOVER);
+    path.launch = opentriplex::example_launch;
+    assert(ot_plan(&path, &pilot.plan) == OT_PLAN_OK);
+    pilot.launch = {1u, 60., 0.};
+    for (unsigned i = 0; i < 3; ++i) {
+        auto& lane = pilot.lane[i];
+        in.lane[i].nav.p[0] = 1120.;
+        lane.route = {.frame = 8000u, .started = 1u, .phase = OT_DEPART, .clock = 8000u};
+        lane.route.launch = {.initialized = 1u,
+                             .stable_samples = 19u,
+                             .speed_mps = 60.,
+                             .progress_speed_mps = 60.,
+                             .frame = 8000u,
+                             .total_frames = 8000u};
+        lane.control.pitch_ref = .13;
+        lane.control.wing = {.frame = 8000u,
+                             .started = 1u,
+                             .mode = OT_WING,
+                             .stable = 60u,
+                             .blend = 1.,
+                             .lateral_blend = 1.,
+                             .heading_blend = 1.,
+                             .tas = 60.};
+    }
+}
+
+static void current_wing_authority()
+{
+    before_takeover(3u);
+    pilot.lane[1].route.launch.stable_samples = 18;
+    accept();
+    assert(out.target.phase == OT_DEPART && out.realigned == 1u);
+    assert(out.target.launch.stable_samples == 19 && !out.brake);
+    accept();
+    assert(out.target.phase == OT_ENROUTE && (out.target.launch.flags & OT_LAUNCH_ACQUIRED));
+    assert(out.votes == 3u && !pilot.launch.active);
+
+    before_takeover(7u);
+    for (auto& lane : in.lane) {
+        lane.wind[0] = 20.;
+        lane.speed = 40. * cos(.13);
+    }
+    accept();
+    assert(out.action.wing.mode == OT_RELOAD && out.brake);
+    assert(out.target.phase == OT_DEPART && !out.target.launch.stable_samples);
+    assert(out.target.launch.flags & OT_LAUNCH_GUARD);
+    assert(!(out.target.launch.flags & OT_LAUNCH_ACQUIRED));
+    assert(out.votes == 7u && out.realigned == 7u);
+    accept();
+    assert(out.target.phase == OT_BRAKE && out.target.diverted);
+    assert(out.target.launch.flags & OT_LAUNCH_REQUESTED);
+
+    // A small lead difference in a non-selected lane must never
+    // reappear as a speed step after voter turnover.
+    before_takeover(6u);
+    pilot.launch = {1u, 59.8, .3};
+    for (auto& lane : pilot.lane) {
+        lane.route.launch.speed_mps = 59.9;
+        lane.route.launch.acceleration_mps2 = .3;
+        lane.route.launch.stable_samples = 0;
+    }
+    accept();
+    assert(out.votes == 6u && out.target.speed > 59.8 && out.target.speed < 59.802);
+    assert(fabs(out.target.acceleration - .3) <= .00300001);
+}
+
+static void guard_ballot()
+{
+    for (unsigned stricter = 0u; stricter < 2u; ++stricter) {
+        before_takeover(3u);
+        pilot.plan.corridor = opentriplex::example_corridor;
+        accept();
+        for (unsigned i = 0; i < 2; ++i)
+            in.lane[i].nav.p[1] += i == stricter ? 28.01 : 27.99;
+        accept();
+        assert(out.votes == 3u && out.selected == stricter);
+        assert(out.action.wing.flags & OT_CORRIDOR_HELD);
+        assert(out.action.wing.corridor.error_m > 28.);
+        F11Action broken = out.action;
+        F11Flight flight = {.request = out.target.request, .previous = in.lane[stricter].feedback};
+        broken.wing.corridor.error_m -= .02;
+        assert(!f11_publication_ok(&in.lane[stricter], &flight, &broken));
+    }
+    using wing::Preference;
+    OtWingCommand a{}, b{};
+    a.energy_guard = {.history = {.active = 1, .held = 1, .ceiling_mps = 1.},
+                      .limiting = 1,
+                      .requested_mps = 1.1,
+                      .permitted_mps = 1.};
+    b.energy_guard = {
+        .history = {.active = 1, .ceiling_mps = 3.5}, .requested_mps = 1.1, .permitted_mps = 1.1};
+    a.flags = OT_ENERGY_DEFICIT;
+    assert(wing::compare_protection(a, b, false) == Preference::Conflict);
+    assert(wing::compare_protection(a, b, true) == Preference::First);
+    assert(wing::compare_protection(b, a, true) == Preference::Second);
+    b.energy_guard.permitted_mps = 1.5;
+    assert(wing::compare_protection(a, b, true) == Preference::Conflict);
+    b.energy_guard.permitted_mps = 1.1;
+    a.corridor.active = b.corridor.active = 1u;
+    b.corridor.history.held = 1u;
+    b.corridor.corrected = 1;
+    b.corridor.command_mps2 = b.corridor.boundary_mps2 = -.1;
+    // Neither complete offer dominates. Never take climb from one
+    // lane and bank from the other.
+    assert(wing::compare_protection(a, b, true) == Preference::Conflict);
+}
+
+static void protected_bank_after_blend()
+{
+    start(OT_FROM_CRUISE, 10);
+    auto& sample = in.lane[0];
+    sample.nav.p[1] = 28.4;
+    F11Flight flight{.request = {.frame = 10,
+                                 .intent = OT_CRUISE,
+                                 .path = {.kind = OT_TANGENT, .east = 28.4, .course = .05},
+                                 .corridor = opentriplex::example_corridor,
+                                 .corridor_path = {.kind = OT_LINE}},
+                     .previous = sample.feedback};
+    const F11Target ref{.speed = 60., .altitude = 12.};
+    F11Law law{.pitch_ref = .13};
+    law.wing = {.frame = 9,
+                .started = 1,
+                .mode = OT_WING,
+                .stable = 60,
+                .blend = 1.,
+                .lateral_blend = .90,
+                .heading_blend = .90,
+                .tas = 60.};
+    F11Action action{};
+    assert(f11_fly(&law, &sample, &ref, &flight, &action));
+    assert(action.wing.corridor.corrected && action.wing.track.lateral < 0.);
+    assert(action.roll_ref < 0. && action.roll_ref >= -.30 * F11_DT);
+    assert(f11_publication_ok(&sample, &flight, &action));
+    auto forged = action;
+    forged.wing.energy_guard.requested_mps = -1.5;
+    forged.wing.energy_guard.permitted_mps = forged.wing.climb_demand = -1.5;
+    assert(!f11_publication_ok(&sample, &flight, &forged));
+    flight.request.corridor_path.east += .1;
+    assert(!f11_publication_ok(&sample, &flight, &action));
+}
+
 int main(void)
 {
+    protected_bank_after_blend();
+    guard_ballot();
+    departure_disagreement();
+    current_wing_authority();
     capped_lift_ballot();
     cruise_wind();
     terminal_pair();

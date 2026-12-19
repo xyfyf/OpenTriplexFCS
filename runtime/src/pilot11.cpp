@@ -5,9 +5,13 @@
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "vote11.h"
 #include "ThrustBounds.hpp"
+#include "Departure.hpp"
+#include "ProtectionVote.hpp"
 #include "wing_internal.h"
 #include "tilt_internal.h"
 #include <string.h>
+
+using opentriplex::LaunchConstraint;
 
 typedef struct {
     OtSetpoint target;
@@ -89,7 +93,8 @@ static bool synchronize_cursor(const F11Pilot& pilot, const F11PilotInput& sampl
     const auto& b = second.route;
     if (!a.started || !b.started || a.frame != pilot.next - 1u || b.frame != a.frame ||
         a.leg != b.leg || a.leg >= pilot.plan.count || a.phase != b.phase || a.phase >= OT_BRAKE ||
-        a.clock != b.clock || a.clock > 100000u || a.established_orbit != b.established_orbit)
+        a.clock != b.clock || a.clock > 100000u || a.established_orbit != b.established_orbit ||
+        (a.phase == OT_DEPART && pilot.plan.launch.max_lead_mps > 0.))
         return false;
     const auto& left = first.control.wing;
     const auto& right = second.control.wing;
@@ -162,9 +167,11 @@ static bool departure_hold(const F11Pilot& pilot, const F11Sense& sample,
 }
 
 static bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, OtSetpoint *target,
-                          unsigned brake, const F11RotorReference& rotor,
-                          wing::ApproachCrossing crossing = wing::ApproachCrossing::Local)
+                          unsigned brake, const F11PilotInput& frame,
+                          wing::ApproachCrossing crossing = wing::ApproachCrossing::Local,
+                          LaunchConstraint launch = LaunchConstraint::Local)
 {
+    const auto& rotor = frame.rotor;
     if (!n->route.started) {
         double rpy[3];
         euler11(m->nav.q, rpy);
@@ -193,9 +200,19 @@ static bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n,
     // release. Attitude, rate control and allocation still run each frame.
     if (rotor.stage == F11_DEPARTURE_HOLD)
         return !n->route.started && departure_hold(*s, *m, rotor, *target);
-    const OtPosition position = {s->next,     m->nav.p[0],  m->nav.p[1], m->nav.v[0],
-                                 m->nav.v[1], -m->nav.p[2], brake};
-    if (!wing::follow(&s->plan, &n->route, &position, target, crossing))
+    OtPosition position = {s->next,     m->nav.p[0],  m->nav.p[1], m->nav.v[0],
+                           m->nav.v[1], -m->nav.p[2], brake};
+    if (s->plan.launch.max_lead_mps > 0. && n->route.phase == OT_DEPART &&
+        !opentriplex::departure_evidence(*m, s->previous, n->control, frame.thrust_limits, s->next,
+                                         position.launch))
+        return false;
+    if (s->launch.active && n->route.phase == OT_DEPART && n->route.launch.initialized) {
+        // A change of voter must not convert small differences in lead
+        // limiting into a large speed step. Only use the published ramp.
+        n->route.launch.speed_mps = s->launch.speed_mps;
+        n->route.launch.acceleration_mps2 = s->launch.acceleration_mps2;
+    }
+    if (!wing::follow(&s->plan, &n->route, &position, target, crossing, launch))
         return false;
     if (rotor.stage == F11_TERMINAL_HOLD) {
         if (target->phase != OT_HOLD || target->leg + 1u != s->plan.count ||
@@ -242,14 +259,15 @@ static bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned la
     const auto& target = candidate.target;
     const bool last = target.leg + 1u == pilot.plan.count && pilot.plan.loiter_radius == 0.;
     const auto& leg = pilot.plan.leg[target.leg];
-    const bool governing = pilot.plan.wind_speed_margin_mps > 0. && leg.initial_h == leg.final_h &&
-                           wing.mode == OT_WING && !wing.returning &&
+    const bool governing = !target.launch.flags && pilot.plan.wind_speed_margin_mps > 0. &&
+                           leg.initial_h == leg.final_h && wing.mode == OT_WING &&
+                           !wing.returning &&
                            (target.phase == OT_ENROUTE || target.phase == OT_LOITER);
     const double turn = governing && target.phase == OT_LOITER ? wing::planned_turn_limit : 0.;
-    const bool ready = wing.mode == OT_WING && !wing.returning && !wing.protection &&
-                       !wing.flow.held && !wing.poor && wing.blend >= .90 &&
-                       wing.lateral_blend >= .90 && wing.heading_blend >= .90 &&
-                       measurement.wing_fraction >= .80;
+    const bool ready = !target.launch.flags && wing.mode == OT_WING && !wing.returning &&
+                       !wing.protection && !wing.energy_guard.held && !wing.flow.held &&
+                       !wing.poor && wing.blend >= .90 && wing.lateral_blend >= .90 &&
+                       wing.heading_blend >= .90 && measurement.wing_fraction >= .80;
     const OtModeInput data{
         .selection = input.selection,
         .ground = {measurement.nav.p[0], measurement.nav.p[1], measurement.nav.v[0],
@@ -261,6 +279,7 @@ static bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned la
         .established = ready ? 1u : 0u,
         .min_tas_mps = ready || governing ? selection_floor(measurement, turn) : 0.,
         .wind_speed_margin_mps = governing ? pilot.plan.wind_speed_margin_mps : 0.,
+        .corridor_held = wing.corridor.held,
     };
     return ot_select_modes(&next.director, &data, &candidate.target, &candidate.guidance);
 }
@@ -285,6 +304,107 @@ static bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candi
 static bool same_segment(const OtSetpoint *a, const OtSetpoint *b)
 {
     return a->leg == b->leg && a->phase == b->phase && a->diverted == b->diverted;
+}
+
+// Only the control calculation sees the latest incidence, load and
+// energy protections. A previous good command is not takeover evidence
+// for this frame. Recompute a revoked crossing from committed state, so
+// neither the PID nor the wing filter integrates this observation twice.
+static unsigned check_departure(const F11Pilot& pilot, const F11PilotInput& input,
+                                unsigned computed, F11PilotLane next[3], Candidate c[3],
+                                M11Offer offer[3], unsigned brake, unsigned& changed)
+{
+    unsigned blocked = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        const unsigned bit = 1u << i;
+        if (!(computed & bit) || !c[i].target.launch.stable_samples)
+            continue;
+        const auto& wing = c[i].action.wing;
+        if (!opentriplex::wing_ready(wing.mode, wing.flags, wing.blend, wing.lateral_blend,
+                                     wing.heading_blend))
+            blocked |= bit;
+    }
+    if (!blocked)
+        return computed;
+    const unsigned live = computed & ~pilot.quarantine;
+    const bool wait = live != 7u && pair(live) && (blocked & live);
+    for (unsigned i = 0; i < 3; ++i) {
+        const unsigned bit = 1u << i;
+        const bool local = blocked & bit;
+        auto& launch = c[i].target.launch;
+        if (!(computed & bit) || (!local && !(wait && (live & bit))))
+            continue;
+        if (!(launch.flags & OT_LAUNCH_ACQUIRED)) {
+            if (local) {
+                launch.flags |= OT_LAUNCH_GUARD;
+                launch.stable_samples = next[i].route.launch.stable_samples = 0;
+            }
+            continue;
+        }
+        auto lane = pilot.lane[i];
+        Candidate replacement{};
+        const auto rule = local ? LaunchConstraint::Guard : LaunchConstraint::Wait;
+        if (!prepare_route(&pilot, &input.lane[i], &lane, &replacement.target, brake, input,
+                           wing::ApproachCrossing::Local, rule) ||
+            replacement.target.phase != OT_DEPART || !guide(pilot, input, i, lane, replacement) ||
+            !propose(&pilot, &input.lane[i], &lane, &replacement, &offer[i], input.thrust_limits)) {
+            computed &= ~bit;
+            continue;
+        }
+        next[i] = lane;
+        c[i] = replacement;
+        changed |= bit;
+    }
+    return computed;
+}
+
+// A crossing decision based on height, lift, lag or ground speed must
+// never be re-run at a substituted geographic midpoint. Only the more
+// restrictive outcome may be shared, and only by two compatible lanes.
+static unsigned align_departure(const F11Pilot& pilot, const F11PilotInput& input, unsigned live,
+                                F11PilotLane next[3], Candidate c[3], unsigned brake,
+                                unsigned& changed)
+{
+    unsigned abort = 0, pause = 0, released = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        const unsigned bit = 1u << i;
+        if (!(live & bit))
+            continue;
+        const unsigned flags = c[i].target.launch.flags;
+        if (!(flags & OT_LAUNCH_ACTIVE))
+            return F11_GATE_LOCAL;
+        if (flags & OT_LAUNCH_ABORT)
+            abort |= bit;
+        else if (flags & OT_LAUNCH_PAUSE)
+            pause |= bit;
+        else if (flags & OT_LAUNCH_ACQUIRED)
+            released |= bit;
+    }
+    // With a full set the independent votes choose the majority. A
+    // single suspect lane may neither launch nor abort its peers.
+    if (live == 7u)
+        return F11_GATE_LOCAL;
+    const auto rule = abort   ? LaunchConstraint::Abort
+                      : pause ? LaunchConstraint::Pause
+                              : LaunchConstraint::Wait;
+    const unsigned repeat = abort              ? live & ~abort
+                            : pause            ? live & ~pause
+                            : released != live ? released
+                                               : 0u;
+    for (unsigned i = 0; i < 3; ++i) {
+        const unsigned bit = 1u << i;
+        if (!(repeat & bit))
+            continue;
+        auto lane = pilot.lane[i];
+        OtSetpoint target{};
+        if (!prepare_route(&pilot, &input.lane[i], &lane, &target, brake, input,
+                           wing::ApproachCrossing::Local, rule))
+            continue;
+        next[i] = lane;
+        c[i].target = target;
+        changed |= bit;
+    }
+    return changed ? F11_GATE_DEPARTURE : F11_GATE_LOCAL;
 }
 
 // Position alone cannot reconcile a split when the stopping distance
@@ -322,7 +442,7 @@ static unsigned align_terminal(const F11Pilot& pilot, const F11PilotInput& input
         OtSetpoint target{};
         const auto rule =
             begin ? wing::ApproachCrossing::BeginBraking : wing::ApproachCrossing::WaitForStop;
-        if (!prepare_route(&pilot, &input.lane[i], &revised, &target, brake, input.rotor, rule) ||
+        if (!prepare_route(&pilot, &input.lane[i], &revised, &target, brake, input, rule) ||
             target.phase != OT_BRAKE || !(target.approach.flags & OT_APPROACH_ACTIVE))
             continue;
         next[i] = revised;
@@ -365,6 +485,14 @@ static unsigned align_gate(const F11Pilot *s, const F11PilotInput *in, unsigned 
             geometry[i] = M11Offer{s->previous, m->nav, m->density, m->speed};
         }
     M11Ballot b;
+    if (s->plan.launch.max_lead_mps > 0.) {
+        for (unsigned i = 0; i < 3; ++i)
+            if ((live & (1u << i)) && c[i].target.launch.flags) {
+                if (!m11_pick(geometry, live, &b) || b.votes != live)
+                    return F11_GATE_LOCAL;
+                return align_departure(*s, *in, live, next, c, brake, *changed);
+            }
+    }
     if (s->plan.approach.deceleration_mps2 > 0. && m11_pick(geometry, live, &b) &&
         b.votes == live) {
         bool terminal = true;
@@ -408,7 +536,7 @@ static unsigned align_gate(const F11Pilot *s, const F11PilotInput *in, unsigned 
             local.nav.p[0] = gate[0];
             local.nav.p[1] = gate[1];
             OtSetpoint target;
-            if (!prepare_route(s, &local, &revised, &target, brake, in->rotor) ||
+            if (!prepare_route(s, &local, &revised, &target, brake, *in) ||
                 (common && !same_segment(&target, &c[anchor].target)))
                 continue;
             next[i] = revised;
@@ -417,13 +545,18 @@ static unsigned align_gate(const F11Pilot *s, const F11PilotInput *in, unsigned 
         }
     return !*changed ? F11_GATE_LOCAL : common ? F11_GATE_PAIR : F11_GATE_MIDPOINT;
 }
-static bool same_task(const Candidate *a, const Candidate *b)
+static bool same_task(const Candidate *a, const Candidate *b, bool two_remaining = false)
 {
     const unsigned approach = OT_APPROACH_ACTIVE | OT_APPROACH_RESTRICTED;
+    const unsigned launch =
+        OT_LAUNCH_ACTIVE | OT_LAUNCH_ABORT | OT_LAUNCH_ACQUIRED |
+        ((a->target.launch.flags & OT_LAUNCH_ABORT) ? 0u : unsigned(OT_LAUNCH_PAUSE));
     return !((a->target.approach.flags ^ b->target.approach.flags) & approach) &&
+           !((a->target.launch.flags ^ b->target.launch.flags) & launch) &&
            a->target.request.wind_blocked == b->target.request.wind_blocked &&
            same_segment(&a->target, &b->target) && a->guidance.selected == b->guidance.selected &&
-           f11_same_authority(&a->action, &b->action, false) &&
+           (two_remaining ? f11_same_transfer(&a->action, &b->action)
+                          : f11_same_authority(&a->action, &b->action, false)) &&
            fabs(a->target.altitude - b->target.altitude) <= .35 &&
            fabs(a->target.climb - b->target.climb) <= .20 &&
            fabs(a->target.speed - b->target.speed) <= .20;
@@ -439,6 +572,19 @@ static bool choose(const Candidate c[3], const M11Offer p[3], unsigned live, M11
 {
     if (!pair(live))
         return false;
+    if (live != 7u) {
+        const unsigned first = live & 1u ? 0u : 1u;
+        const unsigned second = live & 4u ? 2u : 1u;
+        if (!same_task(c + first, c + second, true) || !m11_pick(p, live, b))
+            return false;
+        const auto preference =
+            wing::compare_protection(c[first].action.wing, c[second].action.wing, true);
+        if (preference == wing::Preference::Conflict)
+            return false;
+        if (preference != wing::Preference::Either)
+            b->selected = preference == wing::Preference::First ? first : second;
+        return true;
+    }
     if (live == 7u && same_task(c, c + 1) && same_task(c, c + 2) && same_task(c + 1, c + 2))
         return m11_pick(p, live, b);
     unsigned found = 0;
@@ -490,8 +636,7 @@ unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput
                 continue;
             resynchronized |= bit;
         }
-        if (!prepare_route(s, sample->lane + i, next + i, &candidates[i].target, brake,
-                           sample->rotor))
+        if (!prepare_route(s, sample->lane + i, next + i, &candidates[i].target, brake, *sample))
             continue;
         paths |= bit;
     }
@@ -518,6 +663,15 @@ unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput
                             sample->thrust_limits))
                     computed |= 1u << i;
             }
+        if (s->plan.launch.max_lead_mps > 0. && (computed == paths || attempt)) {
+            unsigned revised = 0;
+            computed =
+                check_departure(*s, *sample, computed, next, candidates, proposed, brake, revised);
+            if (revised) {
+                gate = F11_GATE_DEPARTURE;
+                realigned |= revised;
+            }
+        }
         if (!pair(computed))
             return F11_PILOT_CONTROL;
         if (computed == paths || attempt)
@@ -564,7 +718,8 @@ unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput
     unsigned requests = 0;
     for (unsigned i = 0; i < 3; ++i)
         if (ballot.votes & (1u << i))
-            if (candidates[i].action.wing.flags & OT_RETURN_LATCH)
+            if ((candidates[i].action.wing.flags & OT_RETURN_LATCH) ||
+                (candidates[i].target.launch.flags & OT_LAUNCH_ABORT))
                 requests |= 1u << i;
     if (pair(requests))
         brake = 1u;
@@ -583,6 +738,11 @@ unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput
                                   .resynchronized = resynchronized & computed};
     memcpy(s->lane, next, sizeof next);
     s->previous = chosen->action.command;
+    const auto& departure = chosen->target.launch;
+    s->launch = (departure.flags & OT_LAUNCH_ACTIVE) &&
+                        !(departure.flags & (OT_LAUNCH_ABORT | OT_LAUNCH_ACQUIRED))
+                    ? F11LaunchReference{1u, departure.reference_mps, departure.acceleration_mps2}
+                    : F11LaunchReference{};
     s->quarantine = quarantine;
     s->brake = brake;
     s->consecutive_limited = limited;

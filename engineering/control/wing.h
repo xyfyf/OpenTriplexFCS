@@ -40,7 +40,12 @@ enum OtWingFlag {
     OT_ROTOR_SHORTFALL = 524288u,
     OT_TILT_SUPPORT_LIMIT = 1048576u,
     OT_FLOW_CAUTION = 2097152u,
-    OT_FLOW_LIMIT = 4194304u
+    OT_FLOW_LIMIT = 4194304u,
+    OT_TRANSFER_PAUSED = 8388608u,
+    OT_ENERGY_DEFICIT = 16777216u,
+    OT_CORRIDOR_HELD = 33554432u,
+    OT_CORRIDOR_CORRECTION = 67108864u,
+    OT_CORRIDOR_RESTRICTED = 134217728u
 };
 enum OtPathKind { OT_TANGENT, OT_LINE, OT_ORBIT };
 
@@ -56,13 +61,20 @@ typedef struct {
 typedef struct {
     double half_width_m, curvature_per_m, gradient_per_m2;
 } OtTurnPreview;
+/* Optional fixed-wing lateral containment. Both zero disables it. */
+typedef struct {
+    double half_width_m, response_s;
+} OtCorridorLimits;
 typedef struct {
     uint32_t frame;
     unsigned intent;
     OtPath path;
     double heading_limit; /* zero for full circle, otherwise |yaw| in rad */
     OtTurnPreview turn;
-    unsigned wind_blocked; /* no authorized speed can maintain this bearing */
+    unsigned wind_blocked;   /* no authorized speed can maintain this bearing */
+    unsigned pause_transfer; /* no increase in tilt or wing authority */
+    OtCorridorLimits corridor;
+    OtPath corridor_path; /* original line or orbit even during selected heading */
 } OtFlightRequest;
 typedef struct {
     double north, east, vn, ve, wind_n, wind_e;
@@ -109,12 +121,38 @@ typedef struct {
     double bank_fraction, climb_fraction, pitch_floor_rad, pitch_ceiling_rad;
 } OtFlowProtection;
 
+/* Fixed-wing speed priority during a sustained power shortfall.
+ * Rates are specific energy rates (W/kg). Climb is positive up. */
+typedef struct {
+    unsigned active, held, evidence, recovery;
+    double deficit_w_kg, loss_w_kg, ceiling_mps;
+} OtEnergyHistory;
+typedef struct {
+    OtEnergyHistory history;
+    unsigned limiting;
+    double requested_mps, permitted_mps;
+} OtEnergyProtection;
+
+typedef struct {
+    unsigned held, clear_samples, restricted_samples;
+} OtCorridorHistory;
+typedef struct {
+    OtCorridorHistory history;
+    unsigned active, reasons, corrected;
+    OtCorridorLimits limits;
+    double course_rad, error_m, along_mps, across_mps, curvature_per_m;
+    double turn_mps2, available_mps2, stopping_m, margin_m, max_closing_mps;
+    double original_mps2, boundary_mps2, command_mps2;
+} OtCorridorReport;
+
 typedef struct {
     uint32_t frame;
     unsigned started, mode, stable, elapsed, poor, vertical, returning, timed_out;
     unsigned protection, recovery;
     double blend, lateral_blend, heading_blend, power_i, balance_i, tas, accel, yaw_offset;
     OtFlowHistory flow;
+    OtEnergyHistory energy_guard;
+    OtCorridorHistory corridor;
 } OtWing;
 /* Predicted reserve is a short trend extrapolation, not a guarantee.
  * Forces are normalized by mass. Positive climb acceleration is up. */
@@ -136,6 +174,8 @@ typedef struct {
     OtRotorSupport rotor;
     double roll_rate_ff;
     OtFlowProtection flow;
+    OtEnergyProtection energy_guard;
+    OtCorridorReport corridor;
 } OtWingCommand;
 
 typedef struct {

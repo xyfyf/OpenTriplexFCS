@@ -3,6 +3,7 @@
 // and kinetic energy sets vertical acceleration for the lift/trim solver.
 // The solver, actuator geometry and rate loop remain shared in conversion.
 #include "wing_internal.h"
+#include "EnergyProtection.hpp"
 
 namespace wing
 {
@@ -61,7 +62,7 @@ double integrate(double value, double update, double bound, double allocation, d
 }
 } // namespace
 
-void energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh)
+bool energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh)
 {
     protect(s, x, y);
     const bool slow = (s.protection & (OT_LOW_SPEED | OT_HIGH_ALPHA | OT_SINK)) != 0u;
@@ -101,7 +102,25 @@ void energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh)
         y.climb_demand = fmin(y.climb_demand, 0.);
     if (fast && !slow)
         y.climb_demand = fmax(y.climb_demand, .20);
-    const double az = 2.05 * (y.climb_demand - x.climb) + x.climb_accel_sp;
+    // Keep the requested power unchanged. Reducing thrust at the same
+    // time as climb would defeat the purpose of recovering airspeed.
+    const EnergySample observation{
+        .enabled = s.mode == OT_WING && s.blend > 0. && !s.returning && !fast,
+        .fresh = fresh,
+        .thrust_limited = y.thrust_accel >= 2.5 || x.thrust_deficit > 150.,
+        .tas_mps = y.tas,
+        .target_mps = y.tas_sp,
+        .tas_rate_mps2 = s.accel,
+        .requested_w_kg = y.power_sp,
+        .measured_w_kg = y.power_measured,
+        .climb_demand_mps = y.climb_demand};
+    if (!protect_energy(observation, s.energy_guard, y.energy_guard))
+        return false;
+    if (s.energy_guard.held)
+        y.flags |= OT_ENERGY_DEFICIT;
+    y.climb_demand = y.energy_guard.permitted_mps;
+    const double climb_feed = s.energy_guard.held ? fmin(0., x.climb_accel_sp) : x.climb_accel_sp;
+    const double az = 2.05 * (y.climb_demand - x.climb) + climb_feed;
     // A climb request may use only the vertical lift left at the current
     // bank angle. Freeze further integration in the saturated direction.
     const double climb_ceiling = s.blend > 0. ? y.load.climb_limit_mps2 : 2.;
@@ -126,8 +145,11 @@ void energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh)
         const double balance_input = slow || fast ? 0. : .12 * clamp(balance / g, -2., 2.);
         s.power_i = integrate(s.power_i, authority * power_input, 30., x.thrust_deficit,
                               thrust - y.thrust_accel);
-        s.balance_i = integrate(s.balance_i, authority * balance_input, .75, x.pitch_deficit,
-                                az - y.vertical_accel);
+        // A saturated positive climb must not leave a hidden climb
+        // integral waiting for the very first frame of resumed authority.
+        const double limit = s.energy_guard.held && balance_input > 0. ? 1. : az - y.vertical_accel;
+        s.balance_i =
+            integrate(s.balance_i, authority * balance_input, .75, x.pitch_deficit, limit);
     }
     const double commanded = clamp(y.track.crab + y.track.intercept, -.50, .50);
     if (fresh || s.blend == 0.)
@@ -135,5 +157,6 @@ void energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh)
     else
         s.yaw_offset =
             clamp(s.yaw_offset + clamp(commanded - s.yaw_offset, -.09 * dt, .09 * dt), -.50, .50);
+    return true;
 }
 } // namespace wing

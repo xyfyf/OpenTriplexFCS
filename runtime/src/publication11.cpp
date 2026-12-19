@@ -5,6 +5,9 @@
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "RotorSupport.hpp"
 #include "ThrustBounds.hpp"
+#include "EnergyProtection.hpp"
+#include "CorridorProtection.hpp"
+#include "ProtectionVote.hpp"
 #include "wing_internal.h"
 #endif
 
@@ -39,12 +42,18 @@ void f11_reacquire(F11Law *s, unsigned intent, uint32_t frame)
         w->stable = w->elapsed = w->poor = 0;
     }
 }
+bool f11_same_transfer(const F11Action *a, const F11Action *b)
+{
+    const OtWingCommand *x = &a->wing, *y = &b->wing;
+    return !((x->flags ^ y->flags) & (OT_NO_AUTHORITY | OT_RETURN_LATCH | OT_ROTOR_SHORTFALL)) &&
+           x->rotor.can_support == y->rotor.can_support &&
+           x->flow.history.held == y->flow.history.held && x->flow.limiting == y->flow.limiting;
+}
 bool f11_same_authority(const F11Action *a, const F11Action *b, bool reentry)
 {
     const OtWingCommand *x = &a->wing, *y = &b->wing;
-    if ((x->flags ^ y->flags) & (OT_NO_AUTHORITY | OT_RETURN_LATCH | OT_ROTOR_SHORTFALL) ||
-        x->rotor.can_support != y->rotor.can_support ||
-        x->flow.history.held != y->flow.history.held || x->flow.limiting != y->flow.limiting)
+    if (!f11_same_transfer(a, b) ||
+        wing::compare_protection(*x, *y, false) == wing::Preference::Conflict)
         return false;
     /* Adjacent schedulers can cross an evidence threshold on different
      * frames. Active lanes still have to match in physical command space.
@@ -103,12 +112,20 @@ static bool credible_guidance(const OtWingCommand& wing)
     const auto& track = wing.track;
     const double pi = 2. * F11_HALF_PI;
     const unsigned track_flags = OT_BANK_LIMIT | OT_WIND_LIMIT | OT_OUTSIDE_PATH;
-    if (!::wing::flow_consistent(wing) || (track.flags & ~track_flags) ||
+    if (!::wing::valid_corridor_report(wing.corridor, wing.lateral_limit, track.lateral) ||
+        !::wing::corridor_flags_match(wing.corridor, wing.flags) ||
+        (wing.corridor.history.held && wing.roll_rate_ff != 0.) ||
+        !::wing::valid_energy_report(wing.energy_guard) ||
+        wing.energy_guard.permitted_mps != wing.climb_demand ||
+        bool(wing.energy_guard.history.held) != bool(wing.flags & OT_ENERGY_DEFICIT) ||
+        (wing.energy_guard.history.active && (wing.mode != OT_WING || wing.blend <= 0.)) ||
+        !::wing::flow_consistent(wing) || (track.flags & ~track_flags) ||
         (track.flags & ~wing.flags) ||
-        (wing.flags &
-         ~static_cast<unsigned>(65535u | OT_LIFT_FORECAST | OT_CLIMB_LIMIT | OT_ALLOCATION_LIMIT |
-                                OT_ROTOR_SHORTFALL | OT_TILT_SUPPORT_LIMIT | OT_FLOW_CAUTION |
-                                OT_FLOW_LIMIT)))
+        (wing.flags & ~static_cast<unsigned>(
+                          65535u | OT_LIFT_FORECAST | OT_CLIMB_LIMIT | OT_ALLOCATION_LIMIT |
+                          OT_ROTOR_SHORTFALL | OT_TILT_SUPPORT_LIMIT | OT_FLOW_CAUTION |
+                          OT_FLOW_LIMIT | OT_TRANSFER_PAUSED | OT_ENERGY_DEFICIT |
+                          OT_CORRIDOR_HELD | OT_CORRIDOR_CORRECTION | OT_CORRIDOR_RESTRICTED)))
         return false;
     // Recheck load sharing without the scheduler's pressure calculation.
     // Positive vertical acceleration cannot be counted twice as bank margin.
@@ -162,6 +179,33 @@ static bool matches_flow(const F11Sense& sample, const OtWingCommand& wing)
            wing.pitch_upper <= flow.pitch_ceiling_rad;
 }
 
+// Re-project the selected sample on the original route, independently
+// of any selected heading. Reject even a self-consistent report from
+// another path or another lane.
+static bool matches_corridor(const F11Sense& sample, const OtFlightRequest& request,
+                             const OtWingCommand& wing)
+{
+    if (!::wing::valid_corridor_request(request))
+        return false;
+    const auto& report = wing.corridor;
+    const bool expected =
+        request.corridor.half_width_m > 0. && wing.mode == OT_WING && wing.lateral_blend >= .90;
+    if (!expected)
+        return !report.active;
+    const OtTrackSample data = {.north = sample.nav.p[0],
+                                .east = sample.nav.p[1],
+                                .vn = sample.nav.v[0],
+                                .ve = sample.nav.v[1],
+                                .lateral_budget = 1.4};
+    OtTrack observed{};
+    return report.active && ot_track(&request.corridor_path, &data, &observed) &&
+           report.limits.half_width_m == request.corridor.half_width_m &&
+           report.limits.response_s == request.corridor.response_s &&
+           report.error_m == observed.error && report.course_rad == observed.course &&
+           report.along_mps == observed.along && report.across_mps == observed.across &&
+           report.curvature_per_m == observed.curvature;
+}
+
 static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
                                const F11Action& action)
 {
@@ -179,7 +223,7 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
             return false;
     const auto& wing = action.wing;
     if (!credible_guidance(wing) || !matches_flow(sample, wing) ||
-        !::wing::valid_preview(flight.request))
+        !matches_corridor(sample, flight.request, wing) || !::wing::valid_preview(flight.request))
         return false;
     const auto& turn = flight.request.turn;
     const double reference = turn.half_width_m > 0. ? turn.curvature_per_m : wing.track.curvature;
@@ -188,11 +232,22 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
         (turn.half_width_m == 0. && wing.roll_rate_ff != 0.))
         return false;
     const unsigned intent = flight.request.intent;
+    if (flight.request.pause_transfer > 1u ||
+        bool(flight.request.pause_transfer) != bool(wing.flags & OT_TRANSFER_PAUSED) ||
+        (flight.request.pause_transfer &&
+         (intent != OT_OUTBOUND || wing.tilt_ceiling > flight.previous.tilt[0])))
+        return false;
     if (flight.request.wind_blocked > 1u ||
         (flight.request.wind_blocked && (intent != OT_CRUISE || !(wing.flags & OT_WIND_LIMIT))))
         return false;
     if (wing.mode == OT_FALLBACK)
         return true;
+    const double feed =
+        wing.energy_guard.history.held ? fmin(0., flight.climb_accel) : flight.climb_accel;
+    const double demand = 2.05 * (wing.energy_guard.permitted_mps + sample.nav.v[2]) + feed;
+    const double ceiling = wing.blend > 0. ? wing.load.climb_limit_mps2 : 2.;
+    if (wing.vertical_accel != bound(demand, -2., ceiling))
+        return false;
     const bool returning = wing.mode == OT_RELOAD || wing.mode == OT_DECELERATE;
     if (returning != bool(wing.flags & OT_RETURN_LATCH))
         return false;

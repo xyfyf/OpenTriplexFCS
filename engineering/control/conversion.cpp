@@ -2,6 +2,8 @@
 // Measured transfer of control between the rotor and wing laws. All
 // thresholds are explicit hypotheses for the local six-station model.
 #include "wing_internal.h"
+#include "EnergyProtection.hpp"
+#include "CorridorProtection.hpp"
 
 namespace wing
 {
@@ -18,7 +20,8 @@ bool state_ok(const OtWing& s)
            ok(s.blend, 0., 1.) && ok(s.lateral_blend, 0., s.blend) &&
            ok(s.heading_blend, 0., s.blend) && bounded(s.power_i, 30.) &&
            bounded(s.balance_i, .75) && ok(s.tas, 0., 180.) && bounded(s.accel, 8.) &&
-           bounded(s.yaw_offset, .50) && valid_flow(s.flow);
+           bounded(s.yaw_offset, .50) && valid_flow(s.flow) &&
+           valid_energy_history(s.energy_guard) && valid_corridor_history(s.corridor);
 }
 bool sample_ok(const OtWingInput& x)
 {
@@ -30,7 +33,9 @@ bool sample_ok(const OtWingInput& x)
           !ok(rotor.tilt_ceiling, 0., half_pi) ||
           fabs(rotor.combined_fraction - (x.support + rotor.measured_fraction)) > 1.e-9)))
         return false;
-    return x.request.intent <= OT_INHIBIT && x.request.wind_blocked <= 1u &&
+    return valid_corridor_request(x.request) && x.request.intent <= OT_INHIBIT &&
+           x.request.wind_blocked <= 1u && x.request.pause_transfer <= 1u &&
+           (!x.request.pause_transfer || x.request.intent == OT_OUTBOUND) &&
            (!x.request.wind_blocked || x.request.intent == OT_CRUISE) &&
            ok(x.request.heading_limit, 0., pi) && x.degraded <= 1u &&
            ok(x.altitude, -100., 5000.) && bounded(x.climb, 30.) && ok(x.airspeed, 0., 100.) &&
@@ -50,19 +55,21 @@ void release(OtWing& s)
 }
 } // namespace
 
-static void coordinate(OtWing& s, const OtWingInput& x, OtWingCommand& y)
+static bool coordinate(OtWing& s, const OtWingInput& x, OtWingCommand& y)
 {
     // Relinquish wind-triangle heading control before bank guidance
     // when measured sideslip exceeds the range of the local model.
     const double lateral = s.blend * ramp(x.tilt_min, 1., 1.40) * ramp(x.support, .55, .80);
     const double heading = lateral * (1. - ramp(fabs(x.beta), .10, .22));
-    s.lateral_blend =
-        clamp(s.lateral_blend + clamp(lateral - s.lateral_blend, -2. * dt, .90 * dt), 0., s.blend);
-    s.heading_blend =
-        clamp(s.heading_blend + clamp(heading - s.heading_blend, -2. * dt, .65 * dt), 0., s.blend);
+    const double lateral_rise = x.request.pause_transfer ? 0. : .90 * dt;
+    const double heading_rise = x.request.pause_transfer ? 0. : .65 * dt;
+    s.lateral_blend = clamp(
+        s.lateral_blend + clamp(lateral - s.lateral_blend, -2. * dt, lateral_rise), 0., s.blend);
+    s.heading_blend = clamp(
+        s.heading_blend + clamp(heading - s.heading_blend, -2. * dt, heading_rise), 0., s.blend);
     y.lateral_blend = s.lateral_blend;
     y.heading_blend = s.heading_blend;
-    reserve_turn_authority(x, y);
+    return reserve_turn_authority(s, x, y);
 }
 
 void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
@@ -92,7 +99,7 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     const bool unloaded =
         x.support >= .80 && x.support <= 1.22 && y.reserve >= acquisition_margin &&
         x.tilt_min >= 1.46 && !lag && fabs(x.beta) < .18 && !incidence && fabs(x.climb) < 3. &&
-        x.track.ground_speed >= 30. && !flow_limited &&
+        x.track.ground_speed >= 30. && !flow_limited && !x.request.pause_transfer &&
         !(y.flags & (OT_WIND_LIMIT | OT_OUTSIDE_PATH | OT_FRAME_GAP | OT_LIFT_FORECAST |
                      OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL));
     const bool weak = x.support < .65 || y.reserve < 1.04 || x.tilt_min < 1.30 ||
@@ -170,8 +177,8 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     // A modelled lift shortfall blocks any increase. A signed allocation
     // residual blocks full acquisition but retains bounded transfer control
     // so a command in the corrective direction can unwind the integrators.
-    if (flow_limited || (y.flags & (OT_LIFT_FORECAST | OT_ROTOR_SHORTFALL)) ||
-        (hold_transfer && s.mode == OT_WING))
+    if (x.request.pause_transfer || flow_limited ||
+        (y.flags & (OT_LIFT_FORECAST | OT_ROTOR_SHORTFALL)) || (hold_transfer && s.mode == OT_WING))
         goal = fmin(goal, s.blend);
     s.blend = clamp(s.blend + clamp(goal - s.blend, -1.25 * dt, .75 * dt), 0., 1.);
     y.mode = s.mode;
@@ -182,7 +189,7 @@ void schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
         // Do not continue increasing tilt against a lagged station.
         // Initial acceleration is possible at zero indicated airspeed.
         y.tilt_ceiling = .55 + (half_pi - .55) * ramp(y.reserve, .28, 1.04);
-        if (lag || s.returning || flow_limited ||
+        if (x.request.pause_transfer || lag || s.returning || flow_limited ||
             ((incidence || hold_transfer) && x.tilt_min > .50))
             y.tilt_ceiling = fmin(y.tilt_ceiling, x.tilt_command);
         if (s.returning)
@@ -223,6 +230,8 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
         !guided_track(x.request.path, x.track, x.request.turn, y.track))
         return false;
     y.flags = y.track.flags;
+    if (x.request.pause_transfer)
+        y.flags |= OT_TRANSFER_PAUSED;
     if (x.request.wind_blocked)
         y.flags |= OT_WIND_LIMIT;
     if (gap) {
@@ -236,7 +245,8 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
     measure_airspeed(s, x, y, !s.started || gap);
     protect_flow(s, x, y, !s.started || gap);
     schedule(s, x, y);
-    energy(s, x, y, !s.started || gap);
+    if (!energy(s, x, y, !s.started || gap))
+        return false;
     if (s.mode == OT_RELOAD) {
         // A protection conflict can supersede acquisition in this frame.
         // Use the incoming authority, never the provisional increase.
@@ -244,7 +254,8 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
         s.stable = 0;
         y.flags &= ~static_cast<unsigned>(OT_WAIT_STABLE);
     }
-    coordinate(s, x, y);
+    if (!coordinate(s, x, y))
+        return false;
     s.started = 1;
     s.frame = x.request.frame;
     if (!state_ok(s) || !load_consistent(y) || !flow_consistent(y) ||

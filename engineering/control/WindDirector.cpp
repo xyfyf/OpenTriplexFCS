@@ -88,19 +88,9 @@ bool wind_reference(OtModeState& next, const OtModeInput& x, const OtTrack& nomi
     next.height_m = target.altitude;
     next.climb_mps = target.climb;
     auto& out = result.wind;
-    if (!room_to_rejoin(x, target) || nominal.along < 20.) {
-        // Leave time for the normal plan to take over. Do not credit a
-        // marginal solution on a lane that has lost wing authority.
-        if (next.wind_active) {
-            out = {.status = OT_WIND_RESUMING,
-                   .planned_mps = target.speed,
-                   .goal_mps = target.speed,
-                   .bearing_rad = nominal.bearing};
-            shape(next, target.speed, target, out);
-        }
-        return true;
-    }
-
+    // Withdrawing permission to change speed does not restore a missing
+    // wind solution. Keep monitoring right up to the handover.
+    const bool rejoin = !room_to_rejoin(x, target) || nominal.along < 20.;
     const auto limits = request(x, nominal, target);
     const auto fit = opentriplex::solve_wind_triangle(limits);
     if (fit.status == opentriplex::WindStatus::Invalid)
@@ -124,7 +114,7 @@ bool wind_reference(OtModeState& next, const OtModeInput& x, const OtTrack& nomi
         target.request.wind_blocked = 1u;
         out.status = OT_WIND_BLOCKED;
         goal = next.wind_active ? next.speed_mps : target.speed;
-    } else if (!x.established) {
+    } else if (!x.established || rejoin) {
         // Do not alternate a wind alarm with a clear frame just because
         // the preceding alarm removed command authority. Only a feasible
         // wind triangle may clear it. Rejoin until authority returns.

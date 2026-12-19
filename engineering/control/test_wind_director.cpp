@@ -151,9 +151,19 @@ void protection()
     sample.input.ground.wind_n = 20.;
     sample.step();
     assert(sample.target.request.wind_blocked);
+    sample.input.distance_to_gate = 830.;
+    sample.input.established = 0;
+    sample.step();
+    assert(sample.report.wind.status == OT_WIND_BLOCKED && sample.target.request.wind_blocked);
+    assert(sample.credible(OT_WIND_LIMIT));
     // The twentieth adverse observation comes from the speed interval,
     // even though the plain ground-track request has zero drift.
-    OtWing state{.started = 1, .mode = OT_WING, .poor = 19, .blend = 1., .tas = 60.};
+    OtWing state{.frame = sample.target.request.frame - 1u,
+                 .started = 1,
+                 .mode = OT_WING,
+                 .poor = 19,
+                 .blend = 1.,
+                 .tas = 60.};
     OtWingInput input{
         .request = sample.target.request,
         .track = {.vn = 80., .wind_n = 20., .ground_speed = 60., .lateral_budget = 1.4},
@@ -169,7 +179,7 @@ void protection()
     OtWingCommand out{};
     assert(ot_wing_step(&state, &input, &out));
     assert(out.mode == OT_RELOAD && (out.flags & OT_WIND_LIMIT) && (out.flags & OT_RETURN_LATCH));
-    assert(!(out.track.flags & OT_WIND_LIMIT));
+    assert(!(out.track.flags & OT_WIND_LIMIT) && !(out.flags & OT_FRAME_GAP));
 }
 
 void invalid()

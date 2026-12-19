@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "FlightController.hpp"
 #include "wing_internal.h"
+#include "EnergyProtection.hpp"
+#include "CorridorProtection.hpp"
+#include "PathRetiming.hpp"
 #include <cmath>
 
 namespace opentriplex
@@ -153,10 +156,17 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
                 .tilt_ceiling_rad = transfer.tilt_ceiling,
                 .level_support_possible = transfer.rotor.can_support != 0,
                 .flow = transfer.flow,
+                .energy_guard = transfer.energy_guard,
+                .corridor = transfer.corridor,
             },
         .approach = result.target.approach,
         .wind = result.guidance.wind,
         .thrust_bound_n = transfer.rotor.thrust_bound_n,
+        .launch = result.target.launch,
+        .target_acceleration_mps2 = result.target.acceleration,
+        .target_climb_accel_mps2 = result.target.climb_accel,
+        .vertical_path = wing::published_profile(result.target, result.guidance.selected |
+                                                                    result.guidance.rejoining),
     };
 }
 } // namespace
@@ -197,7 +207,9 @@ bool Actuators::follows(const Actuators& previous, unsigned mode) const noexcept
 
 bool WingDiagnostics::within_limits() const noexcept
 {
-    return wing::valid_flow_report(flow) && lateral_limit_mps2 <= 5. * flow.bank_fraction &&
+    return wing::valid_corridor_report(corridor, lateral_limit_mps2, lateral_mps2) &&
+           wing::valid_energy_report(energy_guard) && wing::valid_flow_report(flow) &&
+           lateral_limit_mps2 <= 5. * flow.bank_fraction &&
            climb_limit_mps2 <= 2. * flow.climb_fraction && in_range(lift_ratio, 0., 10.) &&
            in_range(forecast_lift_ratio, 0., lift_ratio) &&
            in_range(forecast_axial_mps, 0., 100.) && in_range(available_lift_mps2, 0., 80.) &&
@@ -223,6 +235,8 @@ bool FlightPlan::geometry(OtRoute& route) const noexcept
     route.count = count;
     route.approach = approach;
     route.wind_speed_margin_mps = wind_speed_margin_mps;
+    route.launch = launch;
+    route.corridor = corridor;
     route.entry = entry == Entry::Hover ? OT_FROM_HOVER : OT_FROM_CRUISE;
     route.speed = cruise_ground_speed_mps;
     route.loiter_radius = final_orbit_radius_m;

@@ -78,6 +78,47 @@ void admission()
     assert(!f.report.selected);
 }
 
+void changing_speed_on_slope()
+{
+    for (double direction : {-1., 1.}) {
+        Fixture f;
+        f.plan.progress = 600.;
+        f.plan.profile = {30. - direction * 10., 30. + direction * 10., 0., 1200.};
+        f.plan.altitude = 30.;
+        f.plan.climb = direction * 1.875;
+        f.input.selection = {.speed_mode = OT_GROUND_SPEED, .speed_mps = 62.};
+        f.update();
+        assert(f.report.selected == OT_SPEED_AXIS && f.target.acceleration > 0.);
+        const double slope = direction / 32.;
+        assert(std::abs(f.target.climb - slope * f.target.speed) < 1.e-10);
+        assert(std::abs(f.target.climb_accel - slope * f.target.acceleration) < 1.e-10);
+        assert(f.state.climb_mps == f.target.climb);
+        f.input.selection.speed_mps = 65.; // would require 2.03125 m/s
+        f.update();
+        assert(!f.report.selected && (f.report.flags & OT_VERTICAL_PATH_LIMIT));
+        assert(f.target.climb == slope * f.target.speed);
+
+        // A coupled TAS solution includes vertical speed and downwind.
+        f.input.wind_down = 10.;
+        f.input.selection = {.speed_mode = OT_TRUE_AIRSPEED,
+                             .speed_mps = std::hypot(62., 10. + 62. * slope)};
+        f.state = {.axes = OT_SPEED_AXIS, .speed_mps = 62.};
+        f.update();
+        assert(f.report.selected == OT_SPEED_AXIS);
+        assert(std::abs(f.target.speed - 62.) < 1.e-9);
+        assert(std::abs(f.target.climb - 62. * slope) < 1.e-9);
+        assert(std::abs(f.target.acceleration) < 1.e-8);
+        f.input.selection = {.vertical = OT_ALTITUDE_SELECT, .height_m = 32.};
+        f.update();
+        assert(f.report.selected == OT_VERTICAL_AXIS && f.target.altitude != f.plan.altitude);
+        const auto saved = f.state;
+        f.plan.profile.final_m = NAN;
+        ++f.plan.request.frame;
+        assert(!ot_select_modes(&f.state, &f.input, &f.plan, &f.report));
+        assert(f.state.frame == saved.frame);
+    }
+}
+
 void gate_reentry()
 {
     Fixture f;
@@ -447,6 +488,7 @@ void through_controller()
 int main()
 {
     admission();
+    changing_speed_on_slope();
     gate_reentry();
     wind_triangle();
     capture_and_resume();

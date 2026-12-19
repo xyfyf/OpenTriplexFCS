@@ -3,6 +3,7 @@
 // All loads below are accelerations. A rotor may carry part of the
 // aircraft in transition, but that never counts as additional wing lift.
 #include "wing_internal.h"
+#include "CorridorProtection.hpp"
 
 namespace wing
 {
@@ -33,7 +34,7 @@ double planned_roll_rate(const OtWingInput& x, const OtWingCommand& y)
         y.lateral_limit == 0. ||
         (y.flags & (OT_BANK_LIMIT | OT_WIND_LIMIT | OT_OUTSIDE_PATH | OT_HIGH_ALPHA |
                     OT_RETURN_LATCH | OT_LIFT_FORECAST | OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL |
-                    OT_FLOW_CAUTION | OT_FLOW_LIMIT)))
+                    OT_FLOW_CAUTION | OT_FLOW_LIMIT | OT_CORRIDOR_HELD)))
         return 0.;
 
     const double speed = x.track.ground_speed;
@@ -123,7 +124,7 @@ void airspeed_reference(const OtWing& s, const OtWingInput& x, OtWingCommand& y)
             : rate;
 }
 
-void reserve_turn_authority(const OtWingInput& x, OtWingCommand& y)
+bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y)
 {
     // Reserve climb first. A descent must never increase the available
     // turning budget. Keep the rotor contribution outside this calculation.
@@ -138,11 +139,15 @@ void reserve_turn_authority(const OtWingInput& x, OtWingCommand& y)
         y.flags |= OT_BANK_LIMIT;
         y.track.flags |= OT_BANK_LIMIT;
     }
+    // Use the remaining roll budget, not the larger nominal track limit.
+    if (!protect_corridor(s.corridor, x, y))
+        return false;
     y.track.bank = atan2(y.track.lateral, load.vertical_mps2);
     // A reduction in bank also reduces coordinated yaw feed-forward.
     // The sideslip damper has its own independent small limit.
     y.rate_ff = clamp(y.track.yaw_rate + clamp(.18 * x.beta, -.025, .025), -.11, .11);
     y.roll_rate_ff = planned_roll_rate(x, y);
+    return true;
 }
 
 bool load_consistent(const OtWingCommand& y)

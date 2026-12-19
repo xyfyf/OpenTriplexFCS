@@ -184,6 +184,42 @@ void allocation_blocks_acquisition()
     const auto resuming = run(state, x);
     assert(!(resuming.flags & OT_ALLOCATION_LIMIT) && state.stable == 1);
 }
+
+void sustained_power_shortfall()
+{
+    auto x = input(60.);
+    auto state = cruise(60.);
+    state.accel = -.8;
+    state.energy_guard = {
+        .active = 1, .evidence = 29, .deficit_w_kg = 40., .loss_w_kg = 30., .ceiling_mps = 3.5};
+    x.track.ground_speed = 63.;
+    x.height_sp = 14.;
+    x.climb_sp = .5;
+    x.climb_accel_sp = .4;
+    const auto y = run(state, x);
+    assert(y.mode == OT_WING && (y.flags & OT_ENERGY_DEFICIT) && (y.flags & OT_POWER_LIMIT));
+    assert(y.thrust_accel == 2.5 && y.energy_guard.limiting && state.balance_i == 0.);
+    close(y.climb_demand, y.energy_guard.requested_mps - .01);
+    close(y.vertical_accel, std::min(2.05 * y.climb_demand, 2.));
+    // Zero demand is not measured recovery. Positive feed-forward
+    // cannot bypass a held zero ceiling even when limiting is false.
+    state = cruise(60.);
+    state.energy_guard = {.active = 1, .held = 1};
+    x = input(60.);
+    x.climb_accel_sp = .4;
+    const auto held = run(state, x);
+    assert(!held.energy_guard.limiting && held.energy_guard.history.held);
+    close(held.climb_demand, 0.);
+    close(held.vertical_accel, 0.);
+    ++x.request.frame;
+    x.climb_sp = -.5;
+    const auto descending = run(state, x);
+    assert(descending.climb_demand < 0. && descending.vertical_accel < 0.);
+    ++x.request.frame;
+    x.request.intent = OT_INBOUND;
+    const auto released = run(state, x);
+    assert(!released.energy_guard.history.active && !(released.flags & OT_ENERGY_DEFICIT));
+}
 } // namespace
 
 int main()
@@ -192,4 +228,5 @@ int main()
     shared_lift();
     load_prediction();
     allocation_blocks_acquisition();
+    sustained_power_shortfall();
 }

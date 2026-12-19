@@ -23,7 +23,8 @@ enum OtModeFlag {
     OT_COURSE_LIMITED = 512u,
     OT_SPEED_LIMITED = 1024u,
     OT_SELECTION_LOW_AIRSPEED = 2048u,
-    OT_SELECTION_HIGH_AIRSPEED = 4096u
+    OT_SELECTION_HIGH_AIRSPEED = 4096u,
+    OT_VERTICAL_PATH_LIMIT = 8192u
 };
 enum { OT_SELECTION_MAX_AGE = 40 };
 
@@ -62,6 +63,7 @@ typedef struct {
      * value keeps the standalone kinematic director's lower limit off. */
     double min_tas_mps;
     double wind_speed_margin_mps; /* zero selects manual/plan modes only */
+    unsigned corridor_held;       /* previous accepted protection on the original path */
 } OtModeInput;
 
 typedef struct {

@@ -3,6 +3,8 @@
 #include "FlightExecutive.hpp"
 #include "FinalApproach.hpp"
 #include "WindDirector.hpp"
+#include "Departure.hpp"
+#include "CorridorProtection.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -179,8 +181,39 @@ bool FlightExecutive::valid_proposal() const noexcept
             (preview_ && !(sample.air.axial_speed_mps <= preview_->supply.axial_speed_upper_mps)))
             return false;
     }
-    if (!valid_vertical_guidance(out))
+    const auto& profile = out.vertical_path;
+    if (!valid_vertical_guidance(out) || !valid_vertical_path_report(profile) ||
+        !in_range(out.target_acceleration_mps2, -3., 3.) ||
+        !in_range(out.target_climb_accel_mps2, -.5, .5) ||
+        (profile.flags &&
+         (!profile.within_limits() || out.route_phase != OT_ENROUTE ||
+          ((out.selected_axes | out.rejoining_axes) & OT_VERTICAL_AXIS) ||
+          profile.speed_mps != out.target_ground_speed_mps ||
+          profile.acceleration_mps2 != out.target_acceleration_mps2 ||
+          profile.height_m != out.target_height_m || profile.climb_mps != out.target_climb_mps ||
+          profile.climb_accel_mps2 != out.target_climb_accel_mps2)))
         return false;
+    if (!valid_launch_report(out.launch))
+        return false;
+    const unsigned launch = out.launch.flags;
+    const bool aborting = launch & OT_LAUNCH_ABORT;
+    if (bool(out.protection_flags & OT_TRANSFER_PAUSED) !=
+        (bool(launch & OT_LAUNCH_PAUSE) && !aborting))
+        return false;
+    if (launch) {
+        const unsigned expected = launch & OT_LAUNCH_ACQUIRED ? OT_ENROUTE : OT_DEPART;
+        if ((out.launch.stable_samples &&
+             !wing_ready(out.mode, out.protection_flags, out.energy_weight, out.bank_weight,
+                         out.heading_weight)) ||
+            out.leg || out.selected_axes || out.rejoining_axes ||
+            (aborting ? (!out.diverted || !out.returning || out.route_phase < OT_BRAKE)
+                      : out.route_phase != expected) ||
+            out.target_ground_speed_mps != out.launch.reference_mps ||
+            out.wing.combined_support_fraction != out.launch.combined_fraction ||
+            out.launch.climb_mps !=
+                -estimates_.lanes[out.selected_lane].navigation.velocity_mps.down)
+            return false;
+    }
     if (!valid_approach_report(out.approach) ||
         (out.diverted &&
          (out.approach.flags || out.route_phase < OT_BRAKE || out.rotor.clearance_lanes)))
@@ -223,6 +256,15 @@ bool FlightExecutive::valid_proposal() const noexcept
     if (!performance.within_limits() || performance.forecast_axial_mps > air.axial_speed_mps ||
         bool(performance.flow.history.active) != (air.axial_speed_mps >= 25.) ||
         bool(performance.flow.history.held) != bool(out.protection_flags & OT_FLOW_LIMIT) ||
+        bool(performance.energy_guard.history.held) !=
+            bool(out.protection_flags & OT_ENERGY_DEFICIT) ||
+        (performance.energy_guard.history.active &&
+         (out.mode != OT_WING || out.energy_weight <= 0.)) ||
+        !wing::corridor_flags_match(performance.corridor, out.protection_flags) ||
+        (performance.corridor.active &&
+         (out.mode != OT_WING || out.bank_weight < .90 ||
+          (out.route_phase != OT_ENROUTE && out.route_phase != OT_LOITER))) ||
+        (performance.corridor.history.held && performance.roll_feedforward_rad_s != 0.) ||
         (performance.flow.limiting && performance.roll_feedforward_rad_s != 0.) ||
         performance.lateral_limit_mps2 > 1.4 * performance.flow.bank_fraction ||
         std::abs(performance.roll_feedforward_rad_s) > .12 * out.bank_weight ||

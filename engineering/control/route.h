@@ -21,6 +21,49 @@ enum OtPlanResult {
 typedef struct {
     double north, east, height, radius; /* turn radius at this fix, unsigned */
 } OtFix;
+/* Optional measured departure from an airborne hover. An all-zero
+ * configuration selects the original clock-based acceleration. */
+typedef struct {
+    double max_lead_mps, extra_straight_s, height_loss_m, sink_mps;
+} OtLaunchLimits;
+enum OtLaunchFlag {
+    OT_LAUNCH_ACTIVE = 1u,
+    OT_LAUNCH_LEAD = 2u,
+    OT_LAUNCH_HEIGHT = 4u,
+    OT_LAUNCH_SINK = 8u,
+    OT_LAUNCH_SUPPORT = 16u,
+    OT_LAUNCH_LAG = 32u,
+    OT_LAUNCH_CORRIDOR = 64u,
+    OT_LAUNCH_GAP = 128u,
+    OT_LAUNCH_PAUSE = 256u,
+    OT_LAUNCH_NO_PROGRESS = 512u,
+    OT_LAUNCH_DISTANCE = 1024u,
+    OT_LAUNCH_SPEED = 2048u,
+    OT_LAUNCH_TIMEOUT = 4096u,
+    OT_LAUNCH_ABORT = 8192u,
+    OT_LAUNCH_ACQUIRED = 16384u,
+    OT_LAUNCH_ALLOCATION = 32768u,
+    OT_LAUNCH_REQUESTED = 65536u,
+    OT_LAUNCH_PEER = 131072u, /* stricter decision by a compatible peer */
+    OT_LAUNCH_GUARD = 262144u /* present wing command blocks handover */
+};
+typedef struct {
+    uint32_t frame;
+    unsigned valid, can_support, wing_established, allocation_limited;
+    double climb_mps, combined_fraction, tilt_lag_rad, tilt_spread_rad, axial_mps;
+} OtLaunchEvidence;
+typedef struct {
+    unsigned initialized, paused, clear_samples, slow_samples, stalled_samples, stable_samples;
+    double speed_mps, acceleration_mps2, progress_speed_mps;
+    uint32_t frame, total_frames;
+    unsigned finished; /* acquired or aborted, no automatic second departure */
+} OtLaunchState;
+typedef struct {
+    unsigned flags, stable_samples, slow_samples, stalled_samples;
+    double along_mps, lead_mps, reference_mps, acceleration_mps2, jerk_mps3;
+    double height_loss_m, climb_mps, combined_fraction, tilt_lag_rad, tilt_spread_rad;
+    double reserve_m, stop_m, straight_remaining_m;
+} OtLaunchReport;
 /* Optional distance-based terminal deceleration. An all-zero record
  * selects the original clock-based profile. Positive braking opposes travel. */
 typedef struct {
@@ -52,6 +95,8 @@ typedef struct {
     double speed, loiter_radius; /* signed metres, zero selects final braking */
     OtApproachLimits approach;
     double wind_speed_margin_mps; /* opt-in managed speed authority, 0..12 */
+    OtLaunchLimits launch;
+    OtCorridorLimits corridor;
 } OtRoute;
 typedef struct {
     OtPath path;
@@ -64,6 +109,8 @@ typedef struct {
     double speed, takeoff_distance, braking_distance, loiter_radius;
     OtApproachLimits approach;
     double wind_speed_margin_mps;
+    OtLaunchLimits launch;
+    OtCorridorLimits corridor;
 } OtPlan;
 typedef struct {
     uint32_t frame;
@@ -74,12 +121,19 @@ typedef struct {
     unsigned established_orbit; /* suppress entry blending on later laps */
     OtApproachState approach;
     unsigned diverted; /* tangent return, never release a planned descent */
+    OtLaunchState launch;
 } OtCursor;
 typedef struct {
     uint32_t frame;
     double north, east, vn, ve, altitude;
     unsigned brake;
+    OtLaunchEvidence launch;
 } OtPosition;
+/* Spatial reference retained while the speed director owns ds/dt.
+ * Four zeros indicate a level leg or a separate vertical procedure. */
+typedef struct {
+    double initial_m, final_m, start_m, end_m;
+} OtHeightProfile;
 typedef struct {
     OtFlightRequest request;
     unsigned leg, phase;
@@ -87,6 +141,8 @@ typedef struct {
     double progress, remaining, cross_track;
     OtApproachReport approach;
     unsigned diverted;
+    OtLaunchReport launch;
+    OtHeightProfile profile;
 } OtSetpoint;
 typedef struct {
     double speed, acceleration, distance, stop_distance;

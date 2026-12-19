@@ -171,16 +171,31 @@ AccelerationDemand acceleration_demand(F11Law& state, const F11Sense& sample,
         rotor_weight = 1. - wing.blend;
         forward += wing.blend * (wing.thrust_accel - forward);
         up += wing.blend * (wing.vertical_accel - up);
+        if (wing.energy_guard.history.held)
+            up = fmin(up, wing.vertical_accel);
         state.speed_i *= 1. - wing.blend * F11_DT / 2.;
         state.height_i *= 1. - wing.blend * F11_DT / 2.;
     }
 #endif
     // A previous shortfall prevents further integral growth on both axes.
     if (fabs(state.residual[0]) < 150.) {
+        const double correction = rotor_weight * .12 * F11_DT * speed_error;
+        double next_speed_i = bound(state.speed_i + correction, -.75, .75);
+#if defined(OT_RATE_PID) && OT_RATE_PID
+        if (action.wing.flags & OT_TRANSFER_PAUSED) {
+            // Permit unwind, including a last partial step to zero.
+            // Never accumulate in the opposite direction during a pause.
+            next_speed_i = bound(next_speed_i, fmin(state.speed_i, 0.), fmax(state.speed_i, 0.));
+        }
+#endif
         if (fabs(speed_error) < 1.6 && fabs(forward) < 2.1)
-            state.speed_i =
-                bound(state.speed_i + rotor_weight * .12 * F11_DT * speed_error, -.75, .75);
-        if (fabs(height_error) < 1.5 && fabs(up) < 2.)
+            state.speed_i = next_speed_i;
+        bool add_height = true;
+#if defined(OT_RATE_PID) && OT_RATE_PID
+        if (action.wing.energy_guard.history.held && height_error > 0.)
+            add_height = false;
+#endif
+        if (add_height && fabs(height_error) < 1.5 && fabs(up) < 2.)
             state.height_i =
                 bound(state.height_i + rotor_weight * .32 * F11_DT * height_error, -1., 1.);
     }
@@ -449,6 +464,12 @@ void blend_lateral(const F11Law& state, const F11Sense& sample, const F11Flight 
         const double limit = wing.lateral_limit;
         const double bank = bound(wing.track.lateral - ref.side_force_mps2, -limit, limit);
         ref.bank_accel_mps2 += wing.lateral_blend * (bank - ref.bank_accel_mps2);
+        // Use the constrained bank while the original route owns the
+        // correction. Even a 10% rotor contribution on a selected
+        // tangent could otherwise steer back towards the closing edge.
+        // The aerodynamic side force was subtracted exactly once above.
+        if (wing.corridor.history.held)
+            ref.bank_accel_mps2 = bank;
         ref.vertical_mps2 += wing.lateral_blend * (wing.load.vertical_mps2 - F11_G);
     }
     if (state.wing.started)

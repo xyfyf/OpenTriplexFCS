@@ -18,7 +18,13 @@ enum F11PilotStatus {
     F11_PILOT_CONSENSUS,
     F11_PILOT_LIMIT
 };
-enum F11GateRule { F11_GATE_LOCAL, F11_GATE_PAIR, F11_GATE_MIDPOINT, F11_GATE_TERMINAL };
+enum F11GateRule {
+    F11_GATE_LOCAL,
+    F11_GATE_PAIR,
+    F11_GATE_MIDPOINT,
+    F11_GATE_TERMINAL,
+    F11_GATE_DEPARTURE
+};
 enum F11RotorStage { F11_ROUTE_REFERENCE, F11_DEPARTURE_HOLD, F11_TERMINAL_HOLD };
 /* Optional airborne hover guidance. A nonzero evidence mask must share
  * at least two lanes with the eventual complete-command vote. */
@@ -40,12 +46,19 @@ typedef struct {
     unsigned healthy;
     OtModeState director;
 } F11PilotLane;
+/* Continuity belongs to the issued reference. Acquisition counters and
+ * sensor evidence always belong to the individual lane. */
+typedef struct {
+    unsigned active;
+    double speed_mps, acceleration_mps2;
+} F11LaunchReference;
 typedef struct {
     OtPlan plan;
     F11PilotLane lane[3];
     F11Actuators previous;
     uint32_t next;
     unsigned active, quarantine, brake, consecutive_limited;
+    F11LaunchReference launch;
 } F11Pilot;
 typedef struct {
     uint32_t frame;

@@ -4,6 +4,9 @@
 #include "wing_internal.h"
 #include "route.h"
 #include "FinalApproach.hpp"
+#include "Departure.hpp"
+#include "CorridorProtection.hpp"
+#include "VerticalPath.hpp"
 
 namespace wing
 {
@@ -68,24 +71,26 @@ bool project(const OtLeg& leg, const OtPosition& p, bool loiter, Projection& r)
         return false;
     return bounded(r.along, 320000.) && bounded(r.cross, 150.);
 }
-void height(const OtLeg& leg, double along, double speed, OtSetpoint& y)
+bool height(const OtLeg& leg, double along, OtSetpoint& y)
 {
-    const double length = leg.climb_end - leg.climb_start;
-    const double u = clamp((along - leg.climb_start) / length, 0., 1.);
-    const double dh = leg.final_h - leg.initial_h;
-    const double rate = speed / length;
-    const double interpolation = leg.initial_h + dh * u * u * u * (10. + u * (-15. + 6. * u));
-    y.altitude =
-        clamp(interpolation, fmin(leg.initial_h, leg.final_h), fmax(leg.initial_h, leg.final_h));
-    y.climb = dh * 30. * u * u * (1. - u) * (1. - u) * rate;
-    y.climb_accel = dh * 60. * u * (1. - u) * (1. - 2. * u) * rate * rate;
+    opentriplex::VerticalPathReport path{};
+    if (!opentriplex::vertical_path(leg, along, y.speed, y.acceleration, path) ||
+        !path.within_limits())
+        return false;
+    y.altitude = path.height_m;
+    y.climb = path.climb_mps;
+    y.climb_accel = path.climb_accel_mps2;
+    return true;
 }
 bool valid_state(const OtCursor& s, const OtPlan& p)
 {
     return p.count >= 1u && p.count <= OT_MAX_LEGS && ok(p.speed, 40., 75.) &&
-           p.entry <= OT_FROM_CRUISE && bounded(p.loiter_radius, 50000.) &&
-           ok(p.wind_speed_margin_mps, 0., 12.) && ok(p.braking_distance, 0., 6000.) &&
-           s.leg < p.count && s.started <= 1u && s.approach.active <= 1u && s.diverted <= 1u &&
+           opentriplex::valid_launch_limits(p.launch, p.entry) &&
+           valid_corridor_limits(p.corridor) &&
+           (!s.launch.initialized || p.launch.max_lead_mps > 0.) && p.entry <= OT_FROM_CRUISE &&
+           bounded(p.loiter_radius, 50000.) && ok(p.wind_speed_margin_mps, 0., 12.) &&
+           ok(p.braking_distance, 0., 6000.) && s.leg < p.count && s.started <= 1u &&
+           s.approach.active <= 1u && s.diverted <= 1u &&
            (!s.diverted || (s.phase >= OT_BRAKE && !s.approach.active)) &&
            (!s.approach.active ||
             (s.phase >= OT_BRAKE && s.leg + 1u == p.count && p.loiter_radius == 0. &&
@@ -150,6 +155,47 @@ bool returning(OtCursor& s, const OtPosition& p, OtSetpoint& y)
     } else
         y.request.intent = OT_INBOUND;
     return bounded(y.cross_track, 150.);
+}
+
+bool controlled_departure(const OtPlan& plan, const OtPosition& p, const Projection& r,
+                          unsigned elapsed, OtCursor& s, OtSetpoint& y,
+                          opentriplex::LaunchConstraint constraint)
+{
+    if (s.leg || plan.entry != OT_FROM_HOVER || plan.leg[0].path.kind != OT_LINE)
+        return false;
+    const auto& first = plan.leg[0];
+    const double along = p.vn * cos(r.course) + p.ve * sin(r.course);
+    const double remaining = first.length - r.along;
+    double reserve = first.climb_start - r.along;
+    // On a single straight, faster actual motion or gentle braking
+    // can bring the terminal gate inside the nominal departure area.
+    // Never issue both a cruise takeover and an arrival on one frame.
+    if (plan.count == 1u && plan.approach.deceleration_mps2 > 0.) {
+        const auto stop = opentriplex::stopping_distance(plan.approach, fmax(plan.speed, along));
+        if (!stop)
+            return false;
+        reserve = fmin(reserve, remaining - (stop->total_m + opentriplex::hover_capture_m));
+    }
+    const opentriplex::LaunchPoint point{.frame = p.frame,
+                                         .elapsed_frames = elapsed,
+                                         .total_frames = s.clock,
+                                         .plan_speed_mps = plan.speed,
+                                         .along_mps = along,
+                                         .cross_track_m = r.cross,
+                                         .height_loss_m = first.initial_h - p.altitude,
+                                         .straight_remaining_m = remaining,
+                                         .reserve_m = reserve,
+                                         .request_return = p.brake != 0,
+                                         .constraint = constraint};
+    if (!opentriplex::update_departure(plan.launch, point, p.launch, s.launch, y.launch))
+        return false;
+    y.speed = y.launch.reference_mps;
+    y.acceleration = y.launch.acceleration_mps2;
+    if (y.launch.flags & OT_LAUNCH_ACQUIRED)
+        s.phase = OT_ENROUTE;
+    if ((y.launch.flags & OT_LAUNCH_PAUSE) && !(y.launch.flags & OT_LAUNCH_ABORT))
+        y.request.pause_transfer = 1u;
+    return true;
 }
 
 bool final_approach(const OtPlan& plan, OtCursor& s, const OtPosition& p, unsigned elapsed,
@@ -256,11 +302,12 @@ extern "C" bool ot_brake(double speed, double acceleration, double elapsed, OtBr
 extern "C" bool ot_follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *position,
                           OtSetpoint *out)
 {
-    return wing::follow(plan, cursor, position, out, wing::ApproachCrossing::Local);
+    return wing::follow(plan, cursor, position, out, wing::ApproachCrossing::Local,
+                        opentriplex::LaunchConstraint::Local);
 }
 
 bool wing::follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *position, OtSetpoint *out,
-                  ApproachCrossing crossing)
+                  ApproachCrossing crossing, opentriplex::LaunchConstraint launch)
 {
     using namespace wing;
     if (!plan || !cursor || !position || !out || !valid_state(*cursor, *plan))
@@ -272,7 +319,7 @@ bool wing::follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *positi
     OtCursor s = *cursor;
     OtSetpoint y{};
     y.request.frame = p.frame;
-    const uint32_t elapsed = p.frame - s.frame;
+    const uint32_t elapsed = s.started ? p.frame - s.frame : 0u;
     if (s.started && (!elapsed || elapsed > 200u))
         return false;
     if (s.started)
@@ -292,12 +339,16 @@ bool wing::follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *positi
         if (!project(*leg, p, s.phase == OT_LOITER, r))
             return false;
         y.speed = plan->speed;
-        if (s.phase == OT_DEPART) {
+        if (s.phase == OT_DEPART && plan->launch.max_lead_mps > 0.) {
+            if (!controlled_departure(*plan, p, r, elapsed, s, y, launch))
+                return false;
+        } else if (s.phase == OT_DEPART) {
             accelerate(plan->speed, dt * static_cast<double>(s.clock), y);
             if (y.speed >= plan->speed)
                 s.phase = OT_ENROUTE;
         }
-        if (r.along >= leg->length && s.leg + 1u < plan->count) {
+        const bool aborting = (y.launch.flags & OT_LAUNCH_ABORT) != 0u;
+        if (!aborting && r.along >= leg->length && s.leg + 1u < plan->count) {
             // A frame can cross one tangent point. Never silently skip
             // fixes if a position sample jumps across an entire segment.
             if (s.phase == OT_DEPART || fabs(r.cross) > 35. ||
@@ -316,19 +367,23 @@ bool wing::follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *positi
         y.cross_track = r.cross;
         y.request.path = leg->path;
         y.request.intent = s.phase == OT_DEPART ? OT_OUTBOUND : OT_CRUISE;
-        height(*leg, r.along, y.speed, y);
+        if (aborting)
+            y.altitude = leg->initial_h;
+        else if (!height(*leg, r.along, y))
+            return false;
         const bool final_line = s.leg + 1u == plan->count && plan->loiter_radius == 0.;
         const bool by_distance = final_line && plan->approach.deceleration_mps2 != 0.;
-        const bool planned = final_line && !by_distance && y.remaining <= plan->braking_distance;
-        if (by_distance && !p.brake && s.phase == OT_DEPART &&
+        const bool planned =
+            !aborting && final_line && !by_distance && y.remaining <= plan->braking_distance;
+        if (!aborting && by_distance && !p.brake && s.phase == OT_DEPART &&
             y.remaining <= plan->braking_distance)
             return false; // the reserved straight is already being consumed during acceleration
         if (by_distance && !p.brake && s.phase == OT_ENROUTE &&
             !final_approach(*plan, s, p, elapsed, y, crossing))
             return false;
-        if (planned || p.brake) {
+        if (planned || p.brake || aborting) {
             s.phase = OT_BRAKE;
-            s.diverted = p.brake;
+            s.diverted = (p.brake || aborting) ? 1u : 0u;
             s.established_orbit = 0;
             s.clock = 0;
             s.heading = r.course;
@@ -359,6 +414,15 @@ bool wing::follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *positi
     y.leg = s.leg;
     y.phase = s.phase;
     y.diverted = s.diverted;
+    if (s.phase == OT_ENROUTE && !y.launch.flags) {
+        const auto& leg = plan->leg[s.leg];
+        if (leg.initial_h != leg.final_h)
+            y.profile = {leg.initial_h, leg.final_h, leg.climb_start, leg.climb_end};
+    }
+    if (plan->corridor.half_width_m > 0. && y.request.intent == OT_CRUISE && !y.launch.flags) {
+        y.request.corridor = plan->corridor;
+        y.request.corridor_path = y.request.path;
+    }
     if (!valid_state(s, *plan) || !ok(y.speed, 0., 80.) || !bounded(y.acceleration, 3.) ||
         !ok(y.altitude, 2., 80.) || !bounded(y.climb, 2.) || !bounded(y.climb_accel, .5))
         return false;

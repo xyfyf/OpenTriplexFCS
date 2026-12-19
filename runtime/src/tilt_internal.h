@@ -10,6 +10,7 @@ enum { F11_FRAME_US = 1000000 / F11_HZ };
 bool f11_constrain(const F11Sense *sense,const F11Flight *flight,F11Problem *p);
 void f11_reacquire(F11Law *s,unsigned intent,uint32_t frame);
 bool f11_same_authority(const F11Action *a,const F11Action *b,bool reentry);
+bool f11_same_transfer(const F11Action *a,const F11Action *b);
 unsigned f11_slew_mask(const F11Sense *sense,const F11Flight *flight,const F11Actuators *a);
 #else
 /* The historical baseline never receives a managed-flight request. */

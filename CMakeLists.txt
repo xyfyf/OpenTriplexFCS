@@ -93,6 +93,9 @@ if(OPENTRIPLEX_RATE_PID)
             engineering/control/PowerBudget.hpp engineering/control/CruiseReview.hpp
             engineering/control/RotorSupport.hpp engineering/control/RotorDirector.hpp
             engineering/control/FinalApproach.hpp engineering/control/WindTriangle.hpp
+            engineering/control/Departure.hpp engineering/control/TrackCapture.hpp
+            engineering/control/EnergyProtection.hpp engineering/control/CorridorProtection.hpp
+            engineering/control/VerticalPath.hpp
             DESTINATION include/opentriplex COMPONENT Flight)
     if(NOT OPENTRIPLEX_NAV STREQUAL "15")
         # The same sensor drivers and ESKF objects serve the standalone
@@ -105,7 +108,8 @@ if(OPENTRIPLEX_RATE_PID)
     if(BUILD_TESTING)
         foreach(name IN ITEMS rate wing wing_load rotor_support route pilot attitude controller
                               modes power_budget cruise_review air_data turn_preview rotor_director
-                              flow_protection final_approach wind_triangle wind_director power_allocation)
+                              flow_protection final_approach wind_triangle wind_director power_allocation
+                              track_capture energy_protection departure corridor vertical_path)
             set(test_name test_${name})
             if(name STREQUAL "rate")
                 set(test_name test_rate_pid)

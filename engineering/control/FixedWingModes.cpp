@@ -6,6 +6,9 @@
 #include "wing_internal.h"
 #include "WindDirector.hpp"
 #include "WindTriangle.hpp"
+#include "CorridorProtection.hpp"
+#include "TrackCapture.hpp"
+#include "PathRetiming.hpp"
 
 namespace wing
 {
@@ -71,7 +74,8 @@ bool valid_state(const OtModeState& s)
 bool valid_inputs(const OtModeInput& x, const OtSetpoint& route)
 {
     const auto& t = x.ground;
-    return x.established <= 1u && ok(x.min_tas_mps, 0., 150.) &&
+    return x.established <= 1u && x.corridor_held <= 1u &&
+           valid_corridor_limits(route.request.corridor) && ok(x.min_tas_mps, 0., 150.) &&
            ok(x.wind_speed_margin_mps, 0., 12.) && route.request.wind_blocked <= 1u &&
            ok(x.distance_to_gate, -320000., 320000.) && bounded(x.wind_down, 30.) &&
            bounded(t.wind_n, 30.) && bounded(t.wind_e, 30.) && bounded(t.north, 50000.) &&
@@ -236,17 +240,51 @@ unsigned speed_restriction(const OtModeInput& x, double course, double ground, d
     return 0u;
 }
 
+// Selecting TAS on a slope couples horizontal speed and climb. Rebuild
+// the triangle at the prospective vertical rate. The bounded iteration
+// also covers selected heading, where the ground bearing is not given.
+unsigned wind_goal(const OtSelection& choice, const OtModeInput& input, const OtSetpoint& route,
+                   double bearing, bool geometric, WindSolution& solution)
+{
+    OtSetpoint next = route;
+    const bool coupled = geometric && has_profile(route);
+    for (unsigned pass = 0; pass < 10u; ++pass) {
+        if (!resolve_wind(choice, input, next, bearing, solution))
+            return OT_WIND_UNREACHABLE;
+        if (choice.speed_mode != OT_PLAN_SPEED &&
+            !speed_admissible(route, solution.ground_speed, horizontal_limit))
+            return OT_VERTICAL_PATH_LIMIT;
+        if (!coupled)
+            return 0u;
+        opentriplex::VerticalPathReport path{};
+        if (!profile_at(route, solution.ground_speed, 0., path) || !path.within_limits())
+            return OT_VERTICAL_PATH_LIMIT;
+        if (choice.speed_mode != OT_TRUE_AIRSPEED || fabs(path.climb_mps - next.climb) < 1.e-10)
+            return 0u;
+        next.climb = path.climb_mps;
+    }
+    return OT_WIND_UNREACHABLE;
+}
+
 unsigned shape_references(OtModeState& state, unsigned axes, const OtModeInput& input,
                           const OtTrack& nominal, OtSetpoint& route, OtModeReport& result)
 {
     const auto& selection = input.selection;
+    const auto previous = state;
+    const bool geometric = !((axes | state.axes) & OT_VERTICAL_AXIS);
     height_reference(state, axes, selection, route, result);
     WindSolution wind{};
     if (axes) {
-        if (!resolve_wind(selection, input, route, nominal.bearing, wind))
-            return OT_WIND_UNREACHABLE;
+        const auto reason = wind_goal(selection, input, route, nominal.bearing, geometric, wind);
+        if (reason)
+            return reason;
+        auto destination = route;
+        destination.speed = wind.ground_speed;
+        destination.acceleration = 0.;
+        if (geometric && !retime(destination))
+            return OT_VERTICAL_PATH_LIMIT;
         const unsigned limit =
-            speed_restriction(input, wind.course, wind.ground_speed, route.climb);
+            speed_restriction(input, wind.course, wind.ground_speed, destination.climb);
         if (limit)
             return limit;
     }
@@ -259,10 +297,23 @@ unsigned shape_references(OtModeState& state, unsigned axes, const OtModeInput& 
         auto tangent = selection;
         tangent.lateral = OT_TRACK_SELECT;
         tangent.angle_rad = result.course_rad;
-        if (!resolve_wind(tangent, input, route, nominal.bearing, wind))
-            return OT_WIND_UNREACHABLE;
+        const auto reason = wind_goal(tangent, input, route, nominal.bearing, geometric, wind);
+        if (reason)
+            return reason;
     }
     speed_reference(state, axes, wind, route, result);
+    if (has_profile(route) && !(axes & OT_VERTICAL_AXIS)) {
+        if (!retime(route))
+            return OT_VERTICAL_PATH_LIMIT;
+        // Rejoin a moving target from the original history. Do not
+        // spend the vertical acceleration allowance twice in one tick.
+        state.height_m = previous.height_m;
+        state.climb_mps = previous.climb_mps;
+        result.rejoining &= ~unsigned(OT_VERTICAL_AXIS);
+        height_reference(state, axes, selection, route, result);
+        if (!(result.rejoining & OT_VERTICAL_AXIS) && !retime(route))
+            return OT_VERTICAL_PATH_LIMIT;
+    }
     if (axes) {
         // An admissible destination can still require an inadmissible
         // intermediate state while course, speed and height are slewing.
@@ -320,11 +371,21 @@ unsigned admission(OtModeState& state, const OtModeInput& x, const OtSetpoint& r
     }
     // Stop turning away before using the full route corridor. Latch until
     // the operator releases the lateral selection to prevent chatter.
-    const double drift = nominal.across;
-    const double projected =
-        route.cross_track + drift * 1.5 + drift * fabs(drift) / (2. * lateral_budget);
-    if ((axes & OT_LATERAL) && (fabs(projected) >= 40. || fabs(route.cross_track) >= 50.))
-        state.path_lock = OT_CORRIDOR_LOCK;
+    if (axes & OT_LATERAL) {
+        const auto& guard = route.request.corridor;
+        const double width = guard.half_width_m > 0. ? fmin(40., .8 * guard.half_width_m) : 40.;
+        const auto capture = opentriplex::assess_track_capture(
+            {.error_m = nominal.error,
+             .along_mps = nominal.along,
+             .across_mps = nominal.across,
+             .curvature_per_m = nominal.curvature,
+             .lateral_limit_mps2 = fmin(x.ground.lateral_budget, lateral_budget),
+             .half_width_m = width,
+             .response_s = fmax(1.5, guard.response_s)});
+        if (x.corridor_held || capture.restricted() || capture.margin_m <= 0. ||
+            fabs(route.cross_track) >= width)
+            state.path_lock = OT_CORRIDOR_LOCK;
+    }
     if (state.path_lock == OT_CORRIDOR_LOCK) {
         result.flags |= OT_PATH_GUARD;
         return 0;
@@ -339,7 +400,7 @@ extern "C" bool ot_select_modes(OtModeState *state, const OtModeInput *input, Ot
 {
     using namespace wing;
     if (!state || !input || !target || !report || target->request.wind_blocked ||
-        !valid_state(*state) || !valid_inputs(*input, *target))
+        !valid_state(*state) || !valid_inputs(*input, *target) || !matches_profile(*target))
         return false;
     OtModeState next = *state;
     OtSetpoint route = *target;
@@ -373,11 +434,15 @@ extern "C" bool ot_select_modes(OtModeState *state, const OtModeInput *input, Ot
             result.flags |= OT_SELECTION_INTERRUPTED;
         // A still-held selection must not re-enter on the next straight
         // leg merely because an intervening arc cleared its shaping state.
+        const bool corridor_lock =
+            (requested(x.selection) & OT_LATERAL) && next.path_lock == OT_CORRIDOR_LOCK;
         const bool keep_lock =
             requested(x.selection) && (next.axes || next.path_lock == OT_GATE_LOCK);
         next = {};
         if (keep_lock)
             next.path_lock = OT_GATE_LOCK;
+        else if (corridor_lock)
+            next.path_lock = OT_CORRIDOR_LOCK;
     } else {
         if (!ok(route.speed, 40., 75.) || route.request.intent != OT_CRUISE)
             return false;
@@ -406,7 +471,8 @@ extern "C" bool ot_select_modes(OtModeState *state, const OtModeInput *input, Ot
     result.ground_speed_mps = route.speed;
     result.height_m = route.altitude;
     result.climb_mps = route.climb;
-    if (!valid_state(next) || !valid_inputs(x, route))
+    if (!valid_state(next) || !valid_inputs(x, route) ||
+        (!((result.selected | result.rejoining) & OT_VERTICAL_AXIS) && !matches_profile(route)))
         return false;
     *state = next;
     *target = route;

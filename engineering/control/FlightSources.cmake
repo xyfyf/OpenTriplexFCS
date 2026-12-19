@@ -14,6 +14,9 @@ set(flight_sources
     runtime/src/vote11.cpp
     engineering/control/rate.cpp
     engineering/control/track.cpp
+    engineering/control/TrackCapture.cpp
+    engineering/control/CorridorProtection.cpp
+    engineering/control/ProtectionVote.cpp
     engineering/control/TurnPreview.cpp
     engineering/control/attitude.cpp
     engineering/control/FlightController.cpp
@@ -24,8 +27,13 @@ set(flight_sources
     engineering/control/CruiseReview.cpp
     engineering/control/plan.cpp
     engineering/control/route.cpp
+    engineering/control/VerticalPath.cpp
+    engineering/control/PathRetiming.cpp
     engineering/control/StoppingDistance.cpp
     engineering/control/FinalApproach.cpp
+    engineering/control/Departure.cpp
+    engineering/control/DepartureEvidence.cpp
+    engineering/control/AccelerationProfile.cpp
     engineering/control/WindTriangle.cpp
     engineering/control/WindDirector.cpp
     engineering/control/FixedWingModes.cpp
@@ -37,6 +45,7 @@ set(flight_sources
     engineering/control/WingLoad.cpp
     engineering/control/RotorSupport.cpp
     engineering/control/energy.cpp
+    engineering/control/EnergyProtection.cpp
 )
 set(computer_sources
     engineering/sensors/drivers/bmp280.cpp

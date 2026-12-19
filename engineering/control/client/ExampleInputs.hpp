@@ -3,6 +3,8 @@
 // independent sensor installations or represent a qualified aircraft.
 #pragma once
 #include <FlightComputer.hpp>
+#include <Departure.hpp>
+#include <CorridorProtection.hpp>
 
 namespace example
 {
@@ -47,6 +49,8 @@ inline Alignments initial_alignment()
 inline FlightPlan local_route()
 {
     FlightPlan route{.count = 2, .cruise_ground_speed_mps = 60.};
+    route.launch = example_launch;
+    route.corridor = example_corridor;
     route.waypoints[0].height_m = height_m;
     route.waypoints[1] = {.north_m = 4200., .height_m = height_m};
     return route;

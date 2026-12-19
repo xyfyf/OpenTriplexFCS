@@ -4,6 +4,7 @@
 #pragma once
 #include "AirDataMonitor.hpp"
 #include "RotorDirector.hpp"
+#include "VerticalPath.hpp"
 
 namespace opentriplex
 {
@@ -23,6 +24,8 @@ struct FlightPlan {
     RotorProcedure rotor{};
     OtApproachLimits approach{};    // optional final straight, zero disables
     double wind_speed_margin_mps{}; // automatic excursion on level straights and terminal orbits
+    OtLaunchLimits launch{};        // measured acceleration and wing takeover from hover
+    OtCorridorLimits corridor{};    // optional boundary relative to the compiled line or arc
 
     // Convert units and field names once for both review and activation.
     // ot_plan validates lengths, turn radii, bounds and height profiles.
@@ -81,6 +84,8 @@ struct WingDiagnostics {
     double measured_rotor_fraction{}, combined_support_fraction{}, tilt_ceiling_rad{};
     bool level_support_possible{};
     OtFlowProtection flow{};
+    OtEnergyProtection energy_guard{};
+    OtCorridorReport corridor{};
 
     // Scalar sanity and internal ordering only. The executive also
     // compares the selected report against the sample and last command.
@@ -109,6 +114,9 @@ struct FlightOutput {
     // Distinguish which limits were imposed and which the solver reached.
     unsigned capped_stations{}, binding_stations{};
     double thrust_bound_n{};
+    OtLaunchReport launch{};
+    double target_acceleration_mps2{}, target_climb_accel_mps2{};
+    VerticalPathReport vertical_path{}; // only while a non-level route owns height
 };
 
 struct Decision {
