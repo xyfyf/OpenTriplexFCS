@@ -25,6 +25,10 @@ inline bool bounded(double x, double limit)
 {
     return ok(x, -limit, limit);
 }
+inline bool valid_projected_support(double fraction)
+{
+    return fraction == 0. || ok(fraction, .90, 1.);
+}
 inline double ramp(double x, double low, double high)
 {
     const double a = clamp((x - low) / (high - low), 0., 1.);
@@ -69,7 +73,10 @@ bool flow_consistent(const OtWingCommand& command);
 void protect_flow(OtWing& state, const OtWingInput& input, OtWingCommand& command, bool fresh);
 void measure_airspeed(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh);
 void predict_lift(const OtWing& s, const OtWingInput& x, OtWingCommand& y);
-bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y);
+// Used only by the managed law when the proposed allocation limits transfer.
+// Neither condition is a substitute for a physical readback.
+enum class AllocationHold { None, Tilt, Support };
+bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, AllocationHold hold);
 void airspeed_reference(const OtWing& s, const OtWingInput& x, OtWingCommand& y);
 bool energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh);
 bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y);

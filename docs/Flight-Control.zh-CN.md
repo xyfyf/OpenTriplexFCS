@@ -20,6 +20,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/wind_client"
 "$b/client/transition_client"
 "$b/client/turn_client"
+"$b/client/vector_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -33,6 +34,7 @@ target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(wind_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(transition_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(turn_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(vector_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -72,8 +74,13 @@ flowchart TD
     Z --> P
     P --> H
     P --> A
+    P --> VC[Optional six-axis thrust fit]
+    H --> VC
+    VC -->|sum and station preferences| A
     R --> A[Bounded thrust and surface allocation]
-    A --> D[Independent effort reconstruction]
+    A --> VS[Check each tilt path against allocated thrust]
+    VS -->|hold authority and retry once if needed| H
+    VS --> D[Independent effort reconstruction]
     D --> R2[Confirm wing and rotor handover]
     R2 --> V[Vote on complete proposals]
     V --> D1[Accepted candidate]
@@ -93,6 +100,8 @@ flowchart TD
 ```
 
 ### 第一遍读源码，沿一帧走
+
+打开 [vector.cpp](../engineering/control/client/vector.cpp)，先看第 1 段。设置 `plan.min_projected_support = .95` 后，六站实测向上分力为 23,539.25 N。把读回推力换成本帧分配值，保持角度不变，得到 23,531.49 N。允许每台短舱独立运动后，保守下界是 23,530.31 N。三个数字分别来自 `thrust_vector.measured_up_n`、`allocated_up_n` 和 `allowed_up_n`。后两项是计算值。首次使用时请重编库和应用，航线、请求和输出结构的大小均有变化。
 
 想看一个完整算法，可以先打开 [turn.cpp](../engineering/control/client/turn.cpp)。只跟三个数。输入是离切点的距离 `650 m`，[TurnSchedule.cpp](../engineering/control/TurnSchedule.cpp) 给出目标地速 `57 m/s`，[TurnDirector.cpp](../engineering/control/TurnDirector.cpp) 将本帧参考值 `59.9999925 m/s` 送到后续控制器。这个例子同时打印了横向还能剩下多少米。
 

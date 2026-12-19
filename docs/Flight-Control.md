@@ -20,6 +20,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/wind_client"
 "$b/client/transition_client"
 "$b/client/turn_client"
+"$b/client/vector_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -33,6 +34,7 @@ target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(wind_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(transition_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(turn_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(vector_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -72,8 +74,13 @@ flowchart TD
     Z --> P
     P --> H
     P --> A
+    P --> VC[Optional six-axis thrust fit]
+    H --> VC
+    VC -->|sum and station preferences| A
     R --> A[Bounded thrust and surface allocation]
-    A --> D[Independent effort reconstruction]
+    A --> VS[Check each tilt path against allocated thrust]
+    VS -->|hold authority and retry once if needed| H
+    VS --> D[Independent effort reconstruction]
     D --> R2[Confirm wing and rotor handover]
     R2 --> V[Vote on complete proposals]
     V --> D1[Accepted candidate]
@@ -93,6 +100,8 @@ flowchart TD
 ```
 
 ### Follow one frame through the source
+
+Open [vector.cpp](../engineering/control/client/vector.cpp) at step 1. With `plan.min_projected_support = .95`, the six measured motors provide 23,539.25 N of upward force. Applying the allocated thrusts at the measured angles gives 23,531.49 N. Allowing each nacelle to move independently lowers the bound to 23,530.31 N. Inspect `thrust_vector.measured_up_n`, `allocated_up_n` and `allowed_up_n` in that order. The last two are calculated. Rebuild the library and the client together because the route, request and output structures have changed size.
 
 For a single algorithm, open [turn.cpp](../engineering/control/client/turn.cpp) and follow three values. The input station is `650 m` from the tangent. [TurnSchedule.cpp](../engineering/control/TurnSchedule.cpp) computes a goal of `57 m/s`. [TurnDirector.cpp](../engineering/control/TurnDirector.cpp) passes the current reference of `59.9999925 m/s` to the controller. The example also prints the remaining lateral margin.
 

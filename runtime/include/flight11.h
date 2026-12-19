@@ -37,6 +37,27 @@ typedef struct {
     double climb_accel;
     F11ThrustLimits thrust_limits;
 } F11Flight;
+
+/* Projected forces are conditional on frozen attitude and thrust.
+ * Only the measured fields use actual thrust readback. All forces are N.
+ * One-axis authority intervals are separate, without moment constraints. */
+enum OtVectorFlag {
+    OT_VECTOR_ACTIVE = 1u,
+    OT_VECTOR_HELD = 2u,   /* forward movement reduced */
+    OT_VECTOR_SHORT = 4u,  /* allowed angle still lacks support */
+    OT_VECTOR_SPLIT = 8u,  /* current split short, same-total upper bound sufficient */
+    OT_VECTOR_TOTAL = 16u, /* even the same-total upper bound is too small */
+    OT_VECTOR_BACK = 32u   /* reverse travel is never delayed by this guard */
+};
+typedef struct {
+    unsigned flags;
+    double course_rad, floor_fraction, required_up_n, total_n;
+    double measured_up_n, measured_along_n, measured_right_n;
+    double allocated_up_n, allocated_along_n, allocated_right_n;
+    double min_up_n, max_up_n, min_along_n, max_along_n;
+    double previous_up_n, proposed_up_n, allowed_up_n, margin_n;
+    double previous_tilt_rad, proposed_tilt_rad, allowed_tilt_rad;
+} OtVectorReport;
 #endif
 typedef struct {
     double speed, acceleration, altitude, climb;
@@ -67,6 +88,7 @@ typedef struct {
     OtWingCommand wing;
     unsigned slew_mask;
     double yaw_rate_rad_s; /* yaw feed-forward applied to attitude control */
+    OtVectorReport thrust_vector;
 #endif
 } F11Action;
 typedef struct {

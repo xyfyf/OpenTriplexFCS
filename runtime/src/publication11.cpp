@@ -11,6 +11,7 @@
 #include "CorridorProtection.hpp"
 #include "RollBudget.hpp"
 #include "ProtectionVote.hpp"
+#include "VectorDirector.hpp"
 #include "wing_internal.h"
 #endif
 
@@ -129,7 +130,7 @@ static bool credible_guidance(const OtWingCommand& wing)
                                 OT_ROTOR_SHORTFALL | OT_TILT_SUPPORT_LIMIT | OT_FLOW_CAUTION |
                                 OT_FLOW_LIMIT | OT_TRANSFER_PAUSED | OT_ENERGY_DEFICIT |
                                 OT_CORRIDOR_HELD | OT_CORRIDOR_CORRECTION | OT_CORRIDOR_RESTRICTED |
-                                OT_RELOAD_LIMITED | OT_WAIT_FOR_ROTORS)))
+                                OT_RELOAD_LIMITED | OT_WAIT_FOR_ROTORS | OT_VECTOR_LIMIT)))
         return false;
     // Recheck load sharing without the scheduler's pressure calculation.
     // Positive vertical acceleration cannot be counted twice as bank margin.
@@ -273,8 +274,11 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
             !valid(sample.nav.v[i], -100., 100.) || !valid(sample.wind[i], -30., 30.))
             return false;
     const auto& wing = action.wing;
-    if ((action.limited && wing.reload.samples) ||
-        (!action.limited && (wing.reload.flags & OT_RELOAD_COMMAND_LIMIT)))
+    const bool limited = action.limited || (wing.flags & OT_VECTOR_LIMIT) ||
+                         (action.thrust_vector.flags &&
+                          wing.rotor.combined_fraction < action.thrust_vector.floor_fraction);
+    if ((limited && wing.reload.samples) ||
+        (!limited && (wing.reload.flags & OT_RELOAD_COMMAND_LIMIT)))
         return false;
     if (!credible_guidance(wing) || !matches_flow(sample, wing) ||
         !matches_reload(sample, flight, wing) || !matches_corridor(sample, flight.request, wing) ||
@@ -320,7 +324,8 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
     if (!m || !flight || !y ||
         !opentriplex::valid_thrust_bounds(flight->previous, flight->thrust_limits) ||
         !credible_reference(*m, *flight, *y) || !f11_bounds(&flight->previous) ||
-        !f11_recheck(m, y))
+        !wing::valid_projected_support(flight->request.min_projected_support) ||
+        !opentriplex::review_allocated_tilt(*m, *flight, *y) || !f11_recheck(m, y))
         return false;
     const F11Actuators *last = &flight->previous, *a = &y->command;
     const double heading = flight->request.heading_limit;
@@ -362,12 +367,25 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
         reported.thrust_bound_n != expected.thrust_bound_n ||
         y->wing.tilt_ceiling > expected.tilt_ceiling ||
         (returning && y->wing.tilt_ceiling > last->tilt[0]) ||
-        (!expected.can_support && !(y->wing.flags & OT_ROTOR_SHORTFALL)))
+        ((!expected.can_support ||
+          (flight->request.min_projected_support > 0. &&
+           expected.combined_fraction < flight->request.min_projected_support)) &&
+         !(y->wing.flags & OT_ROTOR_SHORTFALL)))
         return false;
     const double rate = returning ? opentriplex::maximum_return_tilt_rate : .34;
     const double step = rate * F11_DT;
     if (y->wing.tilt_rate != rate)
         return false;
+    if (flight->request.min_projected_support > 0.) {
+        const bool shortfall = !expected.can_support ||
+                               expected.combined_fraction < flight->request.min_projected_support;
+        const double proposed = y->thrust_vector.proposed_tilt_rad;
+        if (shortfall != bool(y->wing.flags & OT_ROTOR_SHORTFALL) ||
+            proposed > fmax(expected.tilt_ceiling, last->tilt[0] - step) + 1.e-12 ||
+            ((shortfall || flight->request.pause_transfer) &&
+             (y->wing.tilt_ceiling > last->tilt[0] || proposed > last->tilt[0])))
+            return false;
+    }
     if (y->wing.flow.history.held && y->wing.mode != OT_DECELERATE && y->wing.mode != OT_ROTOR &&
         y->wing.tilt_ceiling > last->tilt[0])
         return false;

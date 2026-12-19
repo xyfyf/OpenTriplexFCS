@@ -3,6 +3,7 @@
 #include "PilotCycle.hpp"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "ProtectionVote.hpp"
+#include "VectorDirector.hpp"
 #include "Reload.hpp"
 #include "tilt_internal.h"
 
@@ -15,8 +16,54 @@ static wing::TurnReference speed_reference(const Candidate& lane)
 
 static bool supported_by(const Candidate& proposal, const Candidate& supporter)
 {
+    const auto& r = supporter.action.thrust_vector;
+    if (r.flags) {
+        const auto& wing = supporter.action.wing;
+        const double step = wing.tilt_rate * F11_DT;
+        const double ceiling = fmax(wing.tilt_ceiling, r.previous_tilt_rad - step);
+        if (!supporter.observation || proposal.action.command.tilt[0] > ceiling + 1.e-12 ||
+            !supports_vector(*supporter.observation, r, proposal.action.command))
+            return false;
+    }
     return wing::respects_guards(proposal.action.wing, supporter.action.wing) &&
            wing::respects_turn(speed_reference(proposal), speed_reference(supporter));
+}
+
+// Two readbacks can straddle the configured support floor while both
+// lanes are moving back or holding still. This exception never starts a return,
+// qualifies a new wing mode or releases a hover dwell.
+static bool compatible_return(const Candidate& a, const Candidate& b)
+{
+    const auto& x = a.action.wing;
+    const auto& y = b.action.wing;
+    const auto& first = a.action.thrust_vector;
+    const auto& second = b.action.thrust_vector;
+    const auto inbound = [](const OtVectorReport& r) {
+        return (r.flags & OT_VECTOR_ACTIVE) && !(r.flags & OT_VECTOR_HELD) &&
+               r.proposed_tilt_rad <= r.previous_tilt_rad &&
+               r.allowed_tilt_rad == r.proposed_tilt_rad;
+    };
+    // SPLIT and TOTAL explain each lane's local deficit. The other
+    // lane's actual command is checked on this measurement in select_pair.
+    constexpr unsigned dwell = OT_RELOAD_COMMAND_LIMIT | OT_RELOAD_REPEAT | OT_RELOAD_PEER;
+    const bool reversing =
+        (x.mode == OT_RELOAD || x.mode == OT_DECELERATE) && (x.flags & y.flags & OT_RETURN_LATCH);
+    const auto stationary = [](const Candidate& c) {
+        return c.target.phase == OT_HOLD && c.target.request.intent == OT_VERTICAL &&
+               c.target.speed == 0. && c.target.climb == 0. && c.action.wing.mode == OT_ROTOR &&
+               c.action.wing.blend == 0. && !c.action.wing.reload.flags &&
+               !(c.action.wing.flags & OT_RETURN_LATCH);
+    };
+    return a.target.phase >= OT_BRAKE && a.target.request.intent == b.target.request.intent &&
+           (a.target.request.intent == OT_INBOUND || a.target.request.intent == OT_VERTICAL) &&
+           x.mode == y.mode && (reversing || (stationary(a) && stationary(b))) &&
+           !((x.flags | y.flags) & OT_NO_AUTHORITY) && ((x.flags ^ y.flags) & OT_ROTOR_SHORTFALL) &&
+           x.rotor.can_support && y.rotor.can_support &&
+           x.flow.history.held == y.flow.history.held && x.flow.limiting == y.flow.limiting &&
+           !((x.reload.flags ^ y.reload.flags) & ~dwell) &&
+           !((x.reload.flags | y.reload.flags) & OT_RELOAD_RELEASE) && inbound(first) &&
+           inbound(second) && !((first.flags ^ second.flags) & OT_VECTOR_SHORT) &&
+           first.floor_fraction == second.floor_fraction;
 }
 
 static bool same_task(const OtPlan& plan, const Candidate *a, const Candidate *b,
@@ -31,8 +78,11 @@ static bool same_task(const OtPlan& plan, const Candidate *a, const Candidate *b
            !((a->target.tangent.flags ^ b->target.tangent.flags) & tangent) &&
            !((a->target.launch.flags ^ b->target.launch.flags) & launch) &&
            a->target.request.wind_blocked == b->target.request.wind_blocked &&
+           a->target.request.min_projected_support == b->target.request.min_projected_support &&
+           (two_remaining || !((a->action.wing.flags ^ b->action.wing.flags) & OT_VECTOR_LIMIT)) &&
            same_segment(&a->target, &b->target) && a->guidance.selected == b->guidance.selected &&
-           f11_same_transfer(&a->action, &b->action) &&
+           (f11_same_transfer(&a->action, &b->action) ||
+            (two_remaining && compatible_return(*a, *b))) &&
            wing::compatible_turns(plan, speed_reference(*a), speed_reference(*b), two_remaining) &&
            wing::compatible_guards(a->action.wing, b->action.wing, two_remaining) &&
            fabs(a->target.altitude - b->target.altitude) <= .35 &&
@@ -48,6 +98,13 @@ static bool select_pair(const Candidate c[3], M11Ballot& ballot)
     const unsigned second = ballot.votes & 4u ? 2u : 1u;
     const bool first_allowed = supported_by(c[first], c[second]);
     const bool second_allowed = supported_by(c[second], c[first]);
+    if (compatible_return(c[first], c[second])) {
+        // Keep the whole conservative proposal, including its readback.
+        // A real force or steering conflict still vetoes this choice.
+        const bool low_first = c[first].action.wing.flags & OT_ROTOR_SHORTFALL;
+        ballot.selected = low_first ? first : second;
+        return low_first ? first_allowed : second_allowed;
+    }
     if (!first_allowed && !second_allowed)
         return false;
     if (first_allowed != second_allowed) {

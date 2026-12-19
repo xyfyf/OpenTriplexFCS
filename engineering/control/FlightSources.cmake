@@ -56,6 +56,12 @@ set(flight_sources
     engineering/control/FlowProtection.cpp
     engineering/control/WingLoad.cpp
     engineering/control/RotorSupport.cpp
+    engineering/control/PropulsionAxes.cpp
+    engineering/control/DirectionalAuthority.cpp
+    engineering/control/VectorCollective.cpp
+    engineering/control/TiltReach.cpp
+    engineering/control/VectorSupport.cpp
+    engineering/control/VectorDirector.cpp
     engineering/control/energy.cpp
     engineering/control/EnergyProtection.cpp
 )

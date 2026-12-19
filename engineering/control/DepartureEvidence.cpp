@@ -14,7 +14,7 @@ bool wing_ready(unsigned mode, unsigned flags, double energy, double bank, doubl
                                  OT_OVERSPEED | OT_WIND_LIMIT | OT_NO_AUTHORITY | OT_FRAME_GAP |
                                  OT_SINK | OT_RETURN_LATCH | OT_OUTSIDE_PATH | OT_LIFT_FORECAST |
                                  OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL | OT_FLOW_LIMIT |
-                                 OT_TRANSFER_PAUSED | OT_ENERGY_DEFICIT;
+                                 OT_TRANSFER_PAUSED | OT_ENERGY_DEFICIT | OT_VECTOR_LIMIT;
     return mode == OT_WING && !(flags & blocked) && energy >= .90 && energy <= 1. && bank >= .90 &&
            bank <= energy && heading >= .90 && heading <= energy;
 }

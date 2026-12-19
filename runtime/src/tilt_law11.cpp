@@ -6,6 +6,8 @@
 #include "RotorSupport.hpp"
 #include "Reload.hpp"
 #include "YawReference.hpp"
+#include "VectorDirector.hpp"
+#include "wing_internal.h"
 #endif
 #include <stddef.h>
 
@@ -77,7 +79,8 @@ static void atmosphere(const F11Sense *m, AirframeEstimate *e)
 
 #if defined(OT_RATE_PID) && OT_RATE_PID
 static bool managed_reference(F11Law *s, const F11Sense *m, const AirframeEstimate *e,
-                              const F11Flight *flight, F11Target *r, F11Action *y)
+                              const F11Flight *flight, F11Target *r, F11Action *y,
+                              wing::AllocationHold hold)
 {
     if (!f11_bounds(&flight->previous))
         return false;
@@ -115,7 +118,7 @@ static bool managed_reference(F11Law *s, const F11Sense *m, const AirframeEstima
     if (!x.degraded && flight->request.intent != OT_INHIBIT &&
         !opentriplex::rotor_support(*m, flight->previous, x.rotor, flight->thrust_limits))
         return false;
-    if (!ot_wing_step(&s->wing, &x, &y->wing))
+    if (!wing::advance_wing(&s->wing, &x, &y->wing, hold))
         return false;
     const auto& evidence = y->wing.reload;
     if (evidence.flags && (evidence.previous_thrust_residual_n != s->residual[0] ||
@@ -382,21 +385,37 @@ double collective_thrust(const F11Sense& sample, const AirframeEstimate& air,
     return bound((1. - transfer) * vertical + transfer * forward, 0., 42000.);
 }
 
-void longitudinal(F11Law& state, const F11Sense& sample, const F11Target& target,
-                  const AirframeEstimate& air, double climb_accel, F11Action& action)
+bool longitudinal(F11Law& state, const F11Sense& sample, const F11Target& target,
+                  const AirframeEstimate& air, double climb_accel, F11Action& action,
+                  [[maybe_unused]] const F11Flight *flight,
+                  [[maybe_unused]] double (&preference)[F11_STATIONS])
 {
     const auto demand = acceleration_demand(state, sample, target, climb_accel, action);
     const auto forces = required_forces(sample, target, air, demand);
     const auto trim = trim_pitch(state, sample, target, air, forces, demand, action);
     schedule_pitch_and_tilt(state, sample, forces, trim, action);
 
-    action.force_goal = collective_thrust(sample, air, forces);
+#if defined(OT_RATE_PID) && OT_RATE_PID
+    if (flight && flight->request.min_projected_support > 0. && action.wing.mode != OT_FALLBACK) {
+        const auto vector = opentriplex::prepare_vector_collective(
+            sample, *flight, target.course, demand.up_mps2, forces.forward_n);
+        if (!vector)
+            return false;
+        // Keep the unconstrained sum as the request so the signed
+        // residual still exposes a propulsion or electrical shortfall.
+        action.force_goal = vector->demand_n;
+        for (unsigned i = 0; i < F11_STATIONS; ++i)
+            preference[i] = vector->preferred_n[i];
+    } else
+#endif
+        action.force_goal = collective_thrust(sample, air, forces);
     action.pitch_ref = state.pitch_ref;
     action.tilt_ref = state.tilt_ref;
     action.demand[0] = action.force_goal;
     for (unsigned i = 0; i < F11_STATIONS; ++i)
         action.command.tilt[i] =
             sample.jammed & (1u << i) ? sample.feedback.tilt[i] : state.tilt_ref;
+    return true;
 }
 } // namespace
 
@@ -608,7 +627,8 @@ bool attitude(F11Law& state, const F11Sense& sample, const F11Target& target,
 }
 } // namespace
 static bool allocate(const F11Sense *m, const AirframeEstimate *e, const F11Effort *request,
-                     const F11Flight *flight, F11Action *y)
+                     const F11Flight *flight, F11Action *y,
+                     [[maybe_unused]] const double (&preference)[F11_STATIONS])
 {
     F11Problem p = {};
     double qs = e->qS, k = .5 / fmax(8., m->speed);
@@ -687,8 +707,13 @@ static bool allocate(const F11Sense *m, const AirframeEstimate *e, const F11Effo
         }
     }
 #if defined(OT_RATE_PID) && OT_RATE_PID
-    if (flight && y->wing.mode != OT_FALLBACK && !f11_constrain(m, flight, &p))
-        return false;
+    if (flight && y->wing.mode != OT_FALLBACK) {
+        if (flight->request.min_projected_support > 0.)
+            for (unsigned i = 0; i < F11_STATIONS; ++i)
+                p.preference[i] = preference[i];
+        if (!f11_constrain(m, flight, &p))
+            return false;
+    }
 #else
     (void)flight;
 #endif
@@ -711,6 +736,72 @@ static bool allocate(const F11Sense *m, const AirframeEstimate *e, const F11Effo
 #endif
     return f11_bounds(&y->command);
 }
+
+#if defined(OT_RATE_PID) && OT_RATE_PID
+namespace
+{
+// 每次从同一份已提交状态开始。首轮指令从未发送，第二轮也不累加首轮积分。
+// The first allocation may expose a shortage that was not present in
+// the readback. In that case repeat only the managed law, never the route,
+// filter clock or actuator transport. No control state is committed here.
+bool managed_candidate(const F11Law& before, const F11Sense& sample, const AirframeEstimate& air,
+                       const F11Target& reference, const F11Flight& flight,
+                       wing::AllocationHold hold, F11Law& next, F11Action& result)
+{
+    next = before;
+    result = {};
+    F11Target local = reference;
+    double preference[F11_STATIONS]{};
+    if (!managed_reference(&next, &sample, &air, &flight, &local, &result, hold))
+        return false;
+    ot_rate_frame(&next.rate, flight.request.frame);
+    if (!longitudinal(next, sample, local, air, flight.climb_accel, result, &flight, preference) ||
+        !attitude(next, sample, local, air, &flight, result) ||
+        !allocate(&sample, &air, nullptr, &flight, &result, preference) ||
+        !opentriplex::schedule_allocated_tilt(sample, flight, result))
+        return false;
+    next.tilt_ref = result.tilt_ref;
+    return true;
+}
+
+bool managed_control(const F11Law& before, const F11Sense& sample, const AirframeEstimate& air,
+                     const F11Target& reference, const F11Flight& flight, F11Law& next,
+                     F11Action& result)
+{
+    using Hold = wing::AllocationHold;
+    if (!managed_candidate(before, sample, air, reference, flight, Hold::None, next, result))
+        return false;
+
+    const bool outbound =
+        flight.request.intent == OT_OUTBOUND || flight.request.intent == OT_CRUISE;
+    const auto& old = before.wing;
+    const auto& candidate = next.wing;
+    if (outbound && !candidate.returning && opentriplex::vector_limited(result.thrust_vector)) {
+        // A partial tilt with enough remaining support interrupts the
+        // acquisition dwell. A true deficit also counts towards return.
+        const bool shortfall = result.thrust_vector.flags & OT_VECTOR_SHORT;
+        const bool advancing = (candidate.mode != OT_WING && candidate.stable) ||
+                               candidate.blend > old.blend ||
+                               candidate.lateral_blend > old.lateral_blend ||
+                               candidate.heading_blend > old.heading_blend ||
+                               (candidate.mode == OT_WING && old.mode != OT_WING);
+        if (shortfall || advancing) {
+            const Hold reason = shortfall ? Hold::Support : Hold::Tilt;
+            if (!managed_candidate(before, sample, air, reference, flight, reason, next, result))
+                return false;
+            if (candidate.blend > old.blend || candidate.lateral_blend > old.lateral_blend ||
+                candidate.heading_blend > old.heading_blend ||
+                (candidate.mode == OT_WING && old.mode != OT_WING) ||
+                (candidate.mode != OT_WING && candidate.stable))
+                return false;
+        }
+    }
+    opentriplex::confirm_rotor_release(old, next.wing, result);
+    return f11_publication_ok(&sample, &flight, &result);
+}
+} // namespace
+#endif
+
 bool f11_control(F11Law *state, const F11Sense *m, const F11Target *target, F11Action *out)
 {
     return f11_control_profile(state, m, target, 0., out);
@@ -727,44 +818,39 @@ static bool control(F11Law *state, const F11Sense *m, const F11Target *target, d
     F11Law next = *state;
     F11Action result = {};
 #if defined(OT_RATE_PID) && OT_RATE_PID
-    F11Target local = *target;
     if (flight) {
-        if (request || !managed_reference(&next, m, &e, flight, &local, &result))
+        if (request || !managed_control(*state, *m, e, *target, *flight, next, result))
             return false;
-        ot_rate_frame(&next.rate, flight->request.frame);
-        target = &local;
     } else if (next.wing.started)
         return false;
 #endif
-    if (request) {
-        if (m->retain || m->jammed || m->synchronize || !valid(request->step, 0., 7000.) ||
-            !valid(request->demand[0], 0., 42000.))
-            return false;
-        /* The straight-line profile integrators are frozen. This experiment
-         * never blends the new wrench back into normal path tracking. */
-        next.pitch_ref = next.roll_ref = next.tilt_ref = next.crab = 0.;
-#if defined(OT_RATE_PID) && OT_RATE_PID
-        next.rate = OtRate{};
-#endif
-        for (unsigned i = 0; i < 4; i++) {
-            if (!valid(request->demand[i], -1.e6, 1.e6))
+    if (!flight) {
+        double preference[F11_STATIONS]{};
+        if (request) {
+            if (m->retain || m->jammed || m->synchronize || !valid(request->step, 0., 7000.) ||
+                !valid(request->demand[0], 0., 42000.))
                 return false;
-            result.demand[i] = request->demand[i];
-        }
-        result.force_goal = request->demand[0];
-    } else {
-        longitudinal(next, *m, *target, e, climb_accel, result);
-        if (!attitude(next, *m, *target, e, flight, result))
-            return false;
-    }
-    if (!allocate(m, &e, request, flight, &result))
-        return false;
+            /* The straight-line profile integrators are frozen. This experiment
+         * never blends the new wrench back into normal path tracking. */
+            next.pitch_ref = next.roll_ref = next.tilt_ref = next.crab = 0.;
 #if defined(OT_RATE_PID) && OT_RATE_PID
-    if (flight) {
-        opentriplex::confirm_rotor_release(state->wing, next.wing, result);
-        if (!f11_publication_ok(m, flight, &result))
+            next.rate = OtRate{};
+#endif
+            for (unsigned i = 0; i < 4; i++) {
+                if (!valid(request->demand[i], -1.e6, 1.e6))
+                    return false;
+                result.demand[i] = request->demand[i];
+            }
+            result.force_goal = request->demand[0];
+        } else {
+            if (!longitudinal(next, *m, *target, e, climb_accel, result, flight, preference) ||
+                !attitude(next, *m, *target, e, flight, result))
+                return false;
+        }
+        if (!allocate(m, &e, request, flight, &result, preference))
             return false;
     }
+#if defined(OT_RATE_PID) && OT_RATE_PID
     if (!request) {
         double shortfall[3];
         for (unsigned i = 0; i < 3; ++i)

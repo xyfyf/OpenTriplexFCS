@@ -81,6 +81,41 @@ void failed_vote()
     assert(computer.expected_frame() == 1 && computer.estimate(1)->now == step);
 }
 
+void computed_support()
+{
+    static FlightComputer computer;
+    Alignments initial{};
+    initial.fill(alignment());
+    assert(computer.align(initial));
+    auto route = plan();
+    route.min_projected_support = .95;
+    auto previous = hover();
+    previous.tilt_radians.fill(.03);
+    assert(computer.start(aircraft, route, previous, 0, step) == StartStatus::Ready);
+    FlightOutput output{};
+    auto input = frame(0, step);
+    for (auto& lane : input.lanes) {
+        lane.feedback.measured = previous;
+        lane.feedback.measured.tilt_radians[2] = .025;
+        lane.feedback.measured.tilt_radians[4] = .035;
+    }
+    assert(computer.update(input, output).accepted());
+    assert(output.thrust_vector.flags & OT_VECTOR_ACTIVE);
+    assert(output.thrust_vector.allowed_tilt_rad == output.command.tilt_radians[0]);
+    assert(output.thrust_vector.margin_n > 0. && output.voting_mask == 7u);
+    const auto selected = output.selected_lane;
+    auto next = frame(1, 2 * step);
+    next.request_return = true;
+    next.lanes[selected].sensors.imu.reset();
+    for (auto& lane : next.lanes)
+        lane.feedback.measured = previous;
+    assert(computer.update(next, output).accepted());
+    assert(output.selected_lane != selected && output.voting_mask == (7u ^ (1u << selected)));
+    assert(output.thrust_vector.flags & OT_VECTOR_BACK);
+    assert(output.thrust_vector.allowed_tilt_rad < output.thrust_vector.previous_tilt_rad);
+    assert(computer.expected_frame() == 2u);
+}
+
 void restart_isolated_lane()
 {
     static FlightComputer computer;
@@ -115,5 +150,6 @@ int main()
 {
     startup();
     failed_vote();
+    computed_support();
     restart_isolated_lane();
 }

@@ -7,6 +7,9 @@
 #include "Reload.hpp"
 #include "TurnDirector.hpp"
 #include "WindDirector.hpp"
+#include "VectorSupport.hpp"
+#include "ThrustBounds.hpp"
+#include "RotorSupport.hpp"
 #include <cmath>
 
 namespace opentriplex
@@ -145,6 +148,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
                 .min_true_airspeed_mps = transfer.load.tas_floor_mps,
                 .airspeed_feedforward_mps2 = transfer.load.tas_rate_feed_mps2,
                 .path_error_m = transfer.track.error,
+                .path_course_rad = transfer.track.course,
                 .lateral_mps2 = transfer.track.lateral,
                 .yaw_rate_rad_s = action.yaw_rate_rad_s,
                 .path_curvature_per_m = transfer.track.curvature,
@@ -167,6 +171,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
         .tangent = result.target.tangent,
         .wind = result.guidance.wind,
         .turn = result.guidance.turn,
+        .thrust_vector = action.thrust_vector,
         .thrust_bound_n = transfer.rotor.thrust_bound_n,
         .launch = result.target.launch,
         .target_acceleration_mps2 = result.target.acceleration,
@@ -224,7 +229,8 @@ bool WingDiagnostics::within_limits() const noexcept
            in_range(climb_limit_mps2, 0., 2.) && in_range(lateral_limit_mps2, 0., 5.) &&
            in_range(min_true_airspeed_mps, 0., 76.) &&
            in_range(airspeed_feedforward_mps2, -3., 3.) &&
-           in_range(path_error_m, -200000., 200000.) && in_range(lateral_mps2, -5., 5.) &&
+           in_range(path_error_m, -200000., 200000.) &&
+           in_range(path_course_rad, -wing::pi, wing::pi) && in_range(lateral_mps2, -5., 5.) &&
            in_range(yaw_rate_rad_s, -.11, .11) && in_range(path_curvature_per_m, -.02, .02) &&
            in_range(turn_curvature_per_m, -.02, .02) &&
            in_range(turn_gradient_per_m2, -.000027, .000027) &&
@@ -245,6 +251,7 @@ bool FlightPlan::geometry(OtRoute& route) const noexcept
     route.wind_speed_margin_mps = wind_speed_margin_mps;
     route.launch = launch;
     route.corridor = corridor;
+    route.min_projected_support = min_projected_support;
     route.entry = entry == Entry::Hover ? OT_FROM_HOVER : OT_FROM_CRUISE;
     route.speed = cruise_ground_speed_mps;
     route.loiter_radius = final_orbit_radius_m;
@@ -345,17 +352,139 @@ bool FlightController::confirms_reload(const SensorFrame& frame, const FlightOut
            same_reload_observation(out.wing.reload, observation);
 }
 
-bool FlightController::confirms_turn(const SensorFrame& frame,
-                                     const FlightOutput& out) const noexcept
+bool FlightController::reviewable(const SensorFrame& frame, const FlightOutput& out) const noexcept
 {
     const auto& plan = pilot_.plan;
     if (check_epoch(frame.number, frame.release_us) != FrameStatus::Accepted ||
         out.frame != frame.number || out.selected_lane >= lane_count || out.voting_mask > 7u ||
         out.isolated_mask > 7u || !(out.voting_mask & (1u << out.selected_lane)) ||
         !(out.voting_mask & (out.voting_mask - 1u)) || (out.voting_mask & out.isolated_mask) ||
-        qualify(frame, out.selected_lane) != LaneHealth::Available || plan.count > OT_MAX_LEGS ||
-        out.leg >= plan.count)
+        plan.count > OT_MAX_LEGS || out.leg >= plan.count || out.route_phase > OT_HOLD)
         return false;
+    for (unsigned i = 0; i < lane_count; ++i)
+        if ((out.voting_mask & (1u << i)) && qualify(frame, i) != LaneHealth::Available)
+            return false;
+    return true;
+}
+
+bool FlightController::confirms_vector(const SensorFrame& frame,
+                                       const FlightOutput& out) const noexcept
+{
+    if (!reviewable(frame, out))
+        return false;
+    const auto& plan = pilot_.plan;
+    const auto& r = out.thrust_vector;
+    const bool limited = out.protection_flags & OT_VECTOR_LIMIT;
+    if (plan.min_projected_support == 0.)
+        return !limited && same_vector_report(r, {});
+    const auto& lane = frame.lanes[out.selected_lane];
+    const auto previous = unpack(pilot_.previous);
+    const auto limits = frame.thrust_limits ? frame.thrust_limits->encode() : F11ThrustLimits{};
+    if (!valid_thrust_bounds(pilot_.previous, limits))
+        return false;
+    double available = 0.;
+    unsigned capped = 0u;
+    for (unsigned i = 0; i < F11_STATIONS; ++i) {
+        const double ceiling = thrust_upper_bound(pilot_.previous, limits, i);
+        available += ceiling;
+        if (ceiling < std::fmin(7000., previous.thrust_newtons[i] + F11_THRUST_STEP_N))
+            capped |= 1u << i;
+    }
+    const unsigned binding =
+        frame.thrust_limits ? frame.thrust_limits->binding_at(out.command) & capped : 0u;
+    if (out.thrust_bound_n != available || out.capped_stations != capped ||
+        out.binding_stations != binding)
+        return false;
+    OtRotorSupport rotor{};
+    if (!rotor_support(estimate(lane, aircraft_), pilot_.previous, rotor, limits) ||
+        out.wing.measured_rotor_fraction != rotor.measured_fraction ||
+        out.wing.combined_support_fraction != rotor.combined_fraction ||
+        out.wing.level_support_possible != bool(rotor.can_support) ||
+        bool(out.protection_flags & OT_ROTOR_SHORTFALL) !=
+            (!rotor.can_support || rotor.combined_fraction < plan.min_projected_support))
+        return false;
+    if (!out.command.follows(previous, out.mode) ||
+        (frame.thrust_limits && frame.thrust_limits->exceeded_by(out.command)) ||
+        r.allowed_tilt_rad != out.command.tilt_radians[0] || limited != vector_limited(r))
+        return false;
+    const bool returning = out.mode == OT_RELOAD || out.mode == OT_DECELERATE ||
+                           (out.wing.reload.flags & OT_RELOAD_RELEASE);
+    const double step = (returning ? maximum_return_tilt_rate : .34) * F11_DT;
+    const double last = previous.tilt_radians[0];
+    const double ceiling = out.wing.tilt_ceiling_rad;
+    const bool hold =
+        returning || (out.protection_flags & (OT_ROTOR_SHORTFALL | OT_TRANSFER_PAUSED));
+    const bool stationary = out.mode == OT_ROTOR && out.route_phase == OT_HOLD &&
+                            !out.wing.reload.flags && out.energy_weight == 0. &&
+                            out.target_ground_speed_mps == 0. && out.target_climb_mps == 0.;
+    // Reconstruct the raw support bounds for the rest of the claimed
+    // ballot. A staged command may be below the floor during a recovery,
+    // but cannot buy new forward travel with another lane's readback.
+    for (unsigned i = 0; i < lane_count; ++i) {
+        if (i == out.selected_lane || !(out.voting_mask & (1u << i)))
+            continue;
+        OtRotorSupport peer{};
+        if (!rotor_support(estimate(frame.lanes[i], aircraft_), pilot_.previous, peer, limits) ||
+            peer.can_support != rotor.can_support ||
+            r.allowed_tilt_rad > std::fmax(peer.tilt_ceiling, last - step) + 1.e-12)
+            return false;
+        const bool low = !peer.can_support || peer.combined_fraction < plan.min_projected_support;
+        if (low && !(out.protection_flags & OT_ROTOR_SHORTFALL))
+            return false;
+        if (!low && (out.protection_flags & OT_ROTOR_SHORTFALL) &&
+            (out.voting_mask == 7u || (!returning && !stationary) ||
+             (out.wing.reload.flags & OT_RELOAD_RELEASE)))
+            return false;
+    }
+    if (!in_range(ceiling, 0., rotor.tilt_ceiling) ||
+        std::abs(r.proposed_tilt_rad - last) > step + 1.e-12 ||
+        r.proposed_tilt_rad > std::fmax(rotor.tilt_ceiling, last - step) + 1.e-12 ||
+        r.allowed_tilt_rad > std::fmax(ceiling, last - step) + 1.e-12 ||
+        (hold && (ceiling > last || r.proposed_tilt_rad > last)) ||
+        ((r.flags & OT_VECTOR_HELD) && ceiling > r.allowed_tilt_rad))
+        return false;
+    const auto& before = pilot_.lane[out.selected_lane].control.wing;
+    if (limited && !returning &&
+        (!(in_range(out.energy_weight, 0., before.blend) &&
+           in_range(out.bank_weight, 0., before.lateral_blend) &&
+           in_range(out.heading_weight, 0., before.heading_blend)) ||
+         (out.mode == OT_WING && before.mode != OT_WING)))
+        return false;
+
+    // Use the geometric tangent, not the wind-corrected heading or
+    // lateral intercept. A selected moving tangent has its own course.
+    if (out.route_phase < OT_BRAKE && !((out.selected_axes | out.rejoining_axes) & OT_LATERAL)) {
+        const auto& nav = lane.navigation;
+        OtTrackSample ground{.north = nav.position_m.north,
+                             .east = nav.position_m.east,
+                             .vn = nav.velocity_mps.north,
+                             .ve = nav.velocity_mps.east,
+                             .ground_speed = plan.speed,
+                             .lateral_budget = 1.4};
+        OtTrack path{};
+        if (!ot_track(&plan.leg[out.leg].path, &ground, &path) ||
+            path.course != out.wing.path_course_rad)
+            return false;
+    }
+    const auto expected = assess_vector({.attitude = lane.navigation.attitude,
+                                         .measured = lane.measured,
+                                         .previous = previous,
+                                         .allocated_thrust_n = out.command.thrust_newtons,
+                                         .limits = frame.thrust_limits,
+                                         .course_rad = out.wing.path_course_rad,
+                                         .mass_kg = aircraft_.mass_kg,
+                                         .wing_fraction = lane.air.wing_support_fraction,
+                                         .floor_fraction = plan.min_projected_support,
+                                         .proposed_tilt_rad = r.proposed_tilt_rad});
+    return expected && same_vector_report(r, *expected);
+}
+
+bool FlightController::confirms_turn(const SensorFrame& frame,
+                                     const FlightOutput& out) const noexcept
+{
+    if (!reviewable(frame, out))
+        return false;
+    const auto& plan = pilot_.plan;
     const auto& lane = pilot_.lane[out.selected_lane];
     const auto& leg = plan.leg[out.leg];
     auto prior = lane.director;

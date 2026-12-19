@@ -183,7 +183,8 @@ bool FlightComputer::verified_return(const SensorFrame& frame,
         return false;
 
     const auto& sample = frame.lanes[lane];
-    if (!old.confirms_turn(frame, out) || !review_yaw(old.pilot_.yaw, staged.control.yaw, out) ||
+    if (!old.confirms_turn(frame, out) || !old.confirms_vector(frame, out) ||
+        !review_yaw(old.pilot_.yaw, staged.control.yaw, out) ||
         !review_stop(old.pilot_.plan, staged.route, sample, out))
         return false;
     // The previous accepted input bank is independent of the director's
@@ -218,7 +219,10 @@ bool FlightComputer::verified_return(const SensorFrame& frame,
         ((r.flags & (OT_RELOAD_PAIRED | OT_RELOAD_PEER)) && !(out.realigned_mask & (1u << lane))))
         return false;
 
-    const bool limited = std::abs(out.residual_thrust_n) > 150. ||
+    const bool limited = (out.protection_flags & OT_VECTOR_LIMIT) ||
+                         (out.thrust_vector.flags &&
+                          out.wing.combined_support_fraction < out.thrust_vector.floor_fraction) ||
+                         std::abs(out.residual_thrust_n) > 150. ||
                          std::abs(out.residual_torque_nm.forward) > 150. ||
                          std::abs(out.residual_torque_nm.right) > 150. ||
                          std::abs(out.residual_torque_nm.down) > 50.;

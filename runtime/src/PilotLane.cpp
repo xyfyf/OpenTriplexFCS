@@ -164,6 +164,7 @@ bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, OtSetp
     if (rotor.stage == F11_DEPARTURE_HOLD) {
         if (n->route.started || !departure_hold(*s, *m, rotor, *target))
             return false;
+        target->request.min_projected_support = s->plan.min_projected_support;
         target->request.repeated_feedback = repeated;
         return true;
     }
@@ -276,6 +277,9 @@ bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candidate *c
              M11Offer *offer, const F11ThrustLimits& limits)
 {
     const OtSetpoint *t = &candidate->target;
+    if (t->request.min_projected_support != s->plan.min_projected_support)
+        return false;
+    candidate->observation = m;
     const F11Target ref = {.speed = t->speed,
                            .acceleration = t->acceleration,
                            .altitude = t->altitude,

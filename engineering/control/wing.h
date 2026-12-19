@@ -47,7 +47,8 @@ enum OtWingFlag {
     OT_CORRIDOR_CORRECTION = 67108864u,
     OT_CORRIDOR_RESTRICTED = 134217728u,
     OT_RELOAD_LIMITED = 268435456u,
-    OT_WAIT_FOR_ROTORS = 536870912u
+    OT_WAIT_FOR_ROTORS = 536870912u,
+    OT_VECTOR_LIMIT = 1073741824u /* the allocated split restricts forward tilt */
 };
 enum OtPathKind { OT_TANGENT, OT_LINE, OT_ORBIT };
 
@@ -76,10 +77,11 @@ typedef struct {
     unsigned wind_blocked;   /* no authorized speed can maintain this bearing */
     unsigned pause_transfer; /* no increase in tilt or wing authority */
     OtCorridorLimits corridor;
-    OtPath corridor_path;       /* original line or orbit even during selected heading */
-    unsigned repeated_feedback; /* same actuator observation as last accepted frame */
-    unsigned defer_release;     /* compatible peer still needs rotor-borne evidence */
-    unsigned pair_release;      /* peer has just caught up to a one-frame deferral */
+    OtPath corridor_path;         /* original line or orbit even during selected heading */
+    unsigned repeated_feedback;   /* same actuator observation as last accepted frame */
+    unsigned defer_release;       /* compatible peer still needs rotor-borne evidence */
+    unsigned pair_release;        /* peer has just caught up to a one-frame deferral */
+    double min_projected_support; /* nominal six-axis control, zero disables, otherwise .90..1 */
 } OtFlightRequest;
 typedef struct {
     double north, east, vn, ve, wind_n, wind_e;

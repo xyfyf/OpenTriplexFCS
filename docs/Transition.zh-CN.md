@@ -45,10 +45,12 @@ flowchart LR
 #include "Departure.hpp"
 #include "FinalApproach.hpp"
 #include "CorridorProtection.hpp"
+#include "VectorSupport.hpp"
 using namespace opentriplex;
 FlightPlan plan{.count = 2, .cruise_ground_speed_mps = 60.,
                 .approach = example_approach, .launch = example_launch,
-                .corridor = example_corridor};
+                .corridor = example_corridor,
+                .min_projected_support = example_projected_support};
 plan.waypoints[0].height_m = 12.;
 plan.waypoints[1] = {.north_m = 4500., .height_m = 12.};
 ```
@@ -65,6 +67,18 @@ plan.waypoints[1] = {.north_m = 4500., .height_m = 12.};
 2. 计划进近读 `approach`，按时钟或主动中止后的切线返转读 `tangent`。[切线减速](../engineering/control/TangentBrake.cpp)保留原停止点，暂停时按加加速度限制逐步消除加速度，恢复时从上次发布的参考继续。运动距离持续不足会置位限制。切线的主动备降始终置位 `diverted`，不能进入原计划下降。
 3. 水平速度不大于 1.25 米/秒且速度参考与加速度均为零才进入位置保持。交回纯旋翼模式还要有垂直模式请求、最大实测倾角小于 0.05 弧度、爬升率绝对值不超过 0.5 米/秒、合格承载与零机翼权重。每个支持通道独立累计 80 次读回。重复读回不加分，分配残差超限会撤销本帧交接并清除计数。
 4. 三路按完整指令表决。仅有一对相容观测时，先达标的一路可等一帧。若两路 100 Hz 总线交替更新，前一路只能沿用刚才已达标且仍合格的读回，另一路必须在本帧补齐自己的证据。两路都停更不能放行。见[固定输入反例](../engineering/control/test_reload.cpp)。实际下降还由独立的垂直程序检查位置、测距和新指令。
+
+## 六台短舱转得不一样快，怎样限制前倾
+
+[单帧示例](../engineering/control/client/vector.cpp)第 3 段给出一个极端算例。六台各出 1,000 N，三台向上，三台水平，初始向上分力为 3,000 N。若六台都到达目标角，向上分力是 4,200 N。若向上的三台已前倾、水平的三台还没动，向上分力只剩 2,100 N。要求至少 2,700 N 时，[倾角求解](../engineering/control/TiltReach.cpp)把公共目标从 0.7954 减到 0.4510 弧度。这组大角度仅用来说明几何关系。实际控制还限制每帧的运动量。
+
+1. `min_projected_support` 默认值为 0，沿用原总推力控制。设为 0.90 至 1.00 后，正常模式按机重比例计算最低向上分力。故障后备律单独工作。[推力轴投影](../engineering/control/PropulsionAxes.cpp)用姿态、地面航迹切线和每台实测角求沿迹、向右和向上分力，保留负向上分力。
+2. [总推力解算](../engineering/control/VectorCollective.cpp)对沿迹和向上需求加权拟合，再按上次指令、单站每帧 200 N 的变化量和供电上限修正。[单轴可达区间](../engineering/control/DirectionalAuthority.cpp)限制总量并给出六站分配偏好。随后由原有求解器把总推力和三轴力矩一起分给六台推进器及四个舵面。
+3. [分配后复核](../engineering/control/VectorSupport.cpp)将每台从实测角到拟发角之间最小的向上分力相加。`OT_VECTOR_HELD` 表示削减前倾，`OT_VECTOR_SHORT` 表示仍有缺口。实测角下的分配不足时，`OT_VECTOR_SPLIT` 表示同总量还有更好的分法，`OT_VECTOR_TOTAL` 表示同总量的单轴上界也不够。各轴的极值不能证明力矩与升力可同时达到。
+4. [接管检查](../engineering/control/test_vector_transfer.cpp)覆盖第 60 个合格样本。新分配限制交接时，控制器从上次已提交状态最多重算一次，不增加能量、滚转或航向权重。单纯限角会中断接管计数，持续分力不足会加入返转判据。重算不会多推进一次积分器、航线或读回记录。
+5. [双路返转检查](../engineering/control/test_vector_release.cpp)让两路实测承载分居门限两侧。只有两路均已返转或已在纯旋翼模式定点定高、未发出新的交接许可、保护状态相容且整套指令符合双方约束时，才允许保留低侧告警并使用该路指令。不能用这项例外开始前转或放行下降。复核会检查投影、倾角上界和支持者资格。
+
+以上下界假设姿态和已分配推力不变，各站在两个角度之间运动。电机响应、倾转超调、桨翼干扰及真实承载仍需独立证据。
 
 ## 不飞航线，先检查巡航段
 

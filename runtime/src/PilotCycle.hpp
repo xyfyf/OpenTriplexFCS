@@ -13,6 +13,7 @@ struct Candidate {
     OtSetpoint target{};
     F11Action action{};
     OtModeReport guidance{};
+    const F11Sense *observation{}; // valid only during this tentative vote
 };
 
 inline bool pair(unsigned mask)

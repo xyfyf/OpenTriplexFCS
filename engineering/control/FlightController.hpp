@@ -26,6 +26,7 @@ struct FlightPlan {
     double wind_speed_margin_mps{}; // automatic excursion on level legs, fly-by turns and orbits
     OtLaunchLimits launch{};        // measured acceleration and wing takeover from hover
     OtCorridorLimits corridor{};    // optional boundary relative to the compiled line or arc
+    double min_projected_support{}; // zero or .90..1 times weight, nominal vector model
 
     // Convert units and field names once for both review and activation.
     // ot_plan validates lengths, turn radii, bounds and height profiles.
@@ -78,7 +79,7 @@ struct WingDiagnostics {
     double lift_ratio{}, forecast_lift_ratio{}, forecast_axial_mps{};
     double available_lift_mps2{}, climb_limit_mps2{}, lateral_limit_mps2{};
     double min_true_airspeed_mps{}, airspeed_feedforward_mps2{};
-    double path_error_m{}, lateral_mps2{}, yaw_rate_rad_s{};
+    double path_error_m{}, path_course_rad{}, lateral_mps2{}, yaw_rate_rad_s{};
     double path_curvature_per_m{}, turn_curvature_per_m{}, turn_gradient_per_m2{};
     double preview_half_width_m{}, roll_feedforward_rad_s{};
     double energy_error_j_kg{}, energy_rate_request_w_kg{};
@@ -115,6 +116,7 @@ struct FlightOutput {
     OtTangentReport tangent{};
     OtWindReport wind{};
     OtTurnReport turn{};
+    OtVectorReport thrust_vector{};
     // Distinguish which limits were imposed and which the solver reached.
     unsigned capped_stations{}, binding_stations{};
     double thrust_bound_n{};
@@ -160,6 +162,8 @@ class FlightController final
     // actuator publication. This does not advance any state.
     [[nodiscard]] bool confirms_turn(const SensorFrame& frame,
                                      const FlightOutput& output) const noexcept;
+    [[nodiscard]] bool confirms_vector(const SensorFrame& frame,
+                                       const FlightOutput& output) const noexcept;
     [[nodiscard]] FrameStatus check_epoch(FrameNumber frame,
                                           Microseconds release_us) const noexcept;
     [[nodiscard]] FrameNumber expected_frame() const noexcept { return pilot_.next; }
@@ -178,6 +182,8 @@ class FlightController final
         Actuators readback{};
     };
     [[nodiscard]] LaneHealth qualify(const SensorFrame& frame, unsigned lane) const noexcept;
+    [[nodiscard]] bool reviewable(const SensorFrame& frame,
+                                  const FlightOutput& output) const noexcept;
     [[nodiscard]] bool confirms_reload(const SensorFrame& frame, const FlightOutput& output,
                                        bool repeated) const noexcept;
 

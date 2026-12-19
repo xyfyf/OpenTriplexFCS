@@ -257,6 +257,30 @@ void pair_release_and_majority()
     assert(f11_pilot_step(&wait.pilot, &wait.input, &wait.out) == F11_PILOT_INPUT);
 }
 
+void return_with_support_warning()
+{
+    for (unsigned low : {0u, 1u}) {
+        for (unsigned dwell : {0u, 1u, last_sample}) {
+            VotingFrame test;
+            test.pilot.plan.min_projected_support = .95;
+            test.input.valid = 3u;
+            for (unsigned lane = 0; lane < 2; ++lane) {
+                test.pilot.lane[lane].control.wing.vertical = dwell;
+                for (auto& thrust : test.input.lane[lane].feedback.thrust)
+                    thrust = .95 * mass * F11_G / 6. + (lane == low ? -2. : 2.);
+            }
+            test.accept();
+            const auto& wing = test.out.action.wing;
+            assert(test.out.selected == low && wing.mode == OT_DECELERATE);
+            assert(wing.flags & OT_ROTOR_SHORTFALL);
+            assert(wing.reload.flags & OT_RELOAD_COMMAND_LIMIT);
+            assert(!(wing.reload.flags & (OT_RELOAD_PAIRED | OT_RELOAD_PEER | OT_RELOAD_RELEASE)));
+            assert(!wing.reload.samples && !test.pilot.lane[low].control.wing.vertical);
+            assert(test.pilot.lane[1u - low].control.wing.vertical == dwell + 1u);
+        }
+    }
+}
+
 void asynchronous_pair()
 {
     // With alternating 100 Hz feedback no frame contains two new words.
@@ -430,6 +454,7 @@ int main()
     publication_boundary();
     forecast_and_authority();
     pair_release_and_majority();
+    return_with_support_warning();
     asynchronous_pair();
     stop_on_measured_speed();
     pause_vote();

@@ -44,6 +44,8 @@ ctest --test-dir "$b" -L controller --output-on-failure
 
 **How much room does a turn need?** In the [fly-by example](engineering/control/client/turn.cpp), the route turns from north to east. Slowing from 60 to 57 m/s takes 263.25 m. The controller reserves 391.20 m for the manoeuvre, including response, discrete updates and roll-in. Change two wind components to see why checking the entry and exit alone can miss excess airspeed halfway around the bend.
 
+**What if the six nacelles move at different speeds?** The [thrust example](engineering/control/client/vector.cpp) calls the triplex controller, then uses an extreme angle split to explain the forward tilt limit. Upward force starts at 3,000 N and ends at 4,200 N, yet can fall to 2,100 N partway through the movement.
+
 ## Optional aircraft simulation
 
 The reference aircraft has six tilting propulsors, a wing and four control surfaces. Watch it climb from hover, transfer lift to the wing, cruise, convert back, descend and hold a low hover. The simulation ends before touchdown.

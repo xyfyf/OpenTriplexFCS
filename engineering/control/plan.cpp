@@ -103,10 +103,12 @@ extern "C" unsigned ot_plan(const OtRoute *route, OtPlan *out)
     // Symmetric jerk ramps at both ends of each speed profile.
     p.takeoff_distance = p.entry == OT_FROM_HOVER ? .5 * p.speed * (p.speed / 1.8 + 3.) : 0.;
     if (!opentriplex::valid_launch_limits(route->launch, p.entry) ||
-        !wing::valid_corridor_limits(route->corridor))
+        !wing::valid_corridor_limits(route->corridor) ||
+        !valid_projected_support(route->min_projected_support))
         return OT_PLAN_INPUT;
     p.launch = route->launch;
     p.corridor = route->corridor;
+    p.min_projected_support = route->min_projected_support;
     p.takeoff_distance += p.speed * p.launch.extra_straight_s;
     p.braking_distance = .5 * p.speed * (p.speed / 1.2 + 3.);
     const auto& limits = route->approach;

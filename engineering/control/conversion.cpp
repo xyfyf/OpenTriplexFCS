@@ -32,6 +32,8 @@ bool sample_ok(const OtWingInput& x)
 {
     const auto& rotor = x.rotor;
     if (rotor.active > 1u ||
+        (!rotor.active && x.request.min_projected_support > 0. && !x.degraded &&
+         x.request.intent != OT_INHIBIT) ||
         (rotor.active &&
          (rotor.can_support > 1u || !bounded(rotor.measured_fraction, 3.) ||
           !bounded(rotor.combined_fraction, 5.) || !ok(rotor.thrust_bound_n, 1200., 42000.) ||
@@ -47,6 +49,7 @@ bool sample_ok(const OtWingInput& x)
            x.request.wind_blocked <= 1u && x.request.pause_transfer <= 1u &&
            (!x.request.pause_transfer || x.request.intent == OT_OUTBOUND) &&
            (!x.request.wind_blocked || x.request.intent == OT_CRUISE) &&
+           valid_projected_support(x.request.min_projected_support) &&
            ok(x.request.heading_limit, 0., pi) && x.degraded <= 1u &&
            ok(x.altitude, -100., 5000.) && bounded(x.climb, 30.) && ok(x.airspeed, 0., 100.) &&
            bounded(x.alpha, pi) && bounded(x.beta, half_pi) && bounded(x.bank, .70) &&
@@ -65,14 +68,15 @@ void release(OtWing& s)
 }
 } // namespace
 
-static bool coordinate(OtWing& s, const OtWingInput& x, OtWingCommand& y)
+static bool coordinate(OtWing& s, const OtWingInput& x, OtWingCommand& y, AllocationHold hold)
 {
     // Relinquish wind-triangle heading control before bank guidance
     // when measured sideslip exceeds the range of the local model.
     const double lateral = s.blend * ramp(x.tilt_min, 1., 1.40) * ramp(x.support, .55, .80);
     const double heading = lateral * (1. - ramp(fabs(x.beta), .10, .22));
-    const double lateral_rise = x.request.pause_transfer ? 0. : .90 * dt;
-    const double heading_rise = x.request.pause_transfer ? 0. : .65 * dt;
+    const bool freeze = x.request.pause_transfer || hold != AllocationHold::None;
+    const double lateral_rise = freeze ? 0. : .90 * dt;
+    const double heading_rise = freeze ? 0. : .65 * dt;
     s.lateral_blend = clamp(
         s.lateral_blend + clamp(lateral - s.lateral_blend, -2. * dt, lateral_rise), 0., s.blend);
     s.heading_blend = clamp(
@@ -82,7 +86,7 @@ static bool coordinate(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     return reserve_turn_authority(s, x, y);
 }
 
-bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
+static bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y, AllocationHold hold)
 {
     const unsigned intent = x.request.intent;
     const bool from_wing =
@@ -94,7 +98,9 @@ bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
         y.rotor = x.rotor;
         const bool sinking = x.climb < x.climb_sp - .5;
         const bool losing_support = x.rotor.combined_fraction < .90 && sinking;
-        if (!x.rotor.can_support || losing_support)
+        const bool below_floor = x.request.min_projected_support > 0. &&
+                                 x.rotor.combined_fraction < x.request.min_projected_support;
+        if (!x.rotor.can_support || losing_support || below_floor)
             y.flags |= OT_ROTOR_SHORTFALL;
     }
     const bool spread = x.tilt_max - x.tilt_min > .045;
@@ -111,13 +117,15 @@ bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     if (lag)
         y.flags |= OT_TILT_LAG;
     const bool flow_limited = (y.flags & OT_FLOW_LIMIT) != 0u;
+    const bool unsupported = hold == AllocationHold::Support;
     const bool unloaded =
-        x.support >= .80 && x.support <= 1.22 && y.reserve >= acquisition_margin &&
-        x.tilt_min >= 1.46 && !lag && fabs(x.beta) < .18 && !incidence && fabs(x.climb) < 3. &&
-        x.track.ground_speed >= 30. && !flow_limited && !x.request.pause_transfer &&
+        hold == AllocationHold::None && x.support >= .80 && x.support <= 1.22 &&
+        y.reserve >= acquisition_margin && x.tilt_min >= 1.46 && !lag && fabs(x.beta) < .18 &&
+        !incidence && fabs(x.climb) < 3. && x.track.ground_speed >= 30. && !flow_limited &&
+        !x.request.pause_transfer &&
         !(y.flags & (OT_WIND_LIMIT | OT_OUTSIDE_PATH | OT_FRAME_GAP | OT_LIFT_FORECAST |
                      OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL));
-    const bool weak = x.support < .65 || y.reserve < 1.04 || x.tilt_min < 1.30 ||
+    const bool weak = unsupported || x.support < .65 || y.reserve < 1.04 || x.tilt_min < 1.30 ||
                       fabs(x.beta) > .24 || incidence || spread || y.flow.limiting ||
                       (y.flags & (OT_WIND_LIMIT | OT_OUTSIDE_PATH | OT_LIFT_FORECAST |
                                   OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL)) != 0u;
@@ -160,8 +168,9 @@ bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
             // Do not wait for the full outbound timeout if vertical
             // support is persistently inadequate during load transfer.
             const bool poor_flow = y.flow.limiting && x.tilt_min > .50 && x.support > .28;
-            s.poor =
-                ((y.flags & OT_ROTOR_SHORTFALL) || poor_flow) ? increment(s.poor, dropout) : 0u;
+            s.poor = ((y.flags & OT_ROTOR_SHORTFALL) || poor_flow || unsupported)
+                         ? increment(s.poor, dropout)
+                         : 0u;
             if (s.poor == dropout) {
                 s.mode = OT_RELOAD;
                 s.returning = 1;
@@ -208,7 +217,7 @@ bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     // A modelled lift shortfall blocks any increase. A signed allocation
     // residual blocks full acquisition but retains bounded transfer control
     // so a command in the corrective direction can unwind the integrators.
-    if (x.request.pause_transfer || flow_limited ||
+    if (hold != AllocationHold::None || x.request.pause_transfer || flow_limited ||
         (y.flags & (OT_LIFT_FORECAST | OT_ROTOR_SHORTFALL)) || (hold_transfer && s.mode == OT_WING))
         goal = fmin(goal, s.blend);
     s.blend = clamp(s.blend + clamp(goal - s.blend, -1.25 * dt, .75 * dt), 0., 1.);
@@ -244,12 +253,13 @@ bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     return true;
 }
 
-} // namespace wing
-
-extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingCommand *out)
+bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, AllocationHold hold)
 {
-    using namespace wing;
     if (!state || !input || !out || !state_ok(*state) || !sample_ok(*input))
+        return false;
+    if (hold != AllocationHold::None &&
+        (input->request.min_projected_support == 0. || input->degraded || state->returning ||
+         (input->request.intent != OT_OUTBOUND && input->request.intent != OT_CRUISE)))
         return false;
     OtWing s = *state;
     const OtWingInput& x = *input;
@@ -276,7 +286,7 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
     }
     measure_airspeed(s, x, y, !s.started || gap);
     protect_flow(s, x, y, !s.started || gap);
-    if (!schedule(s, x, y))
+    if (!schedule(s, x, y, hold))
         return false;
     if (bool(x.request.pair_release) != bool(y.reload.flags & OT_RELOAD_PAIRED) ||
         bool(x.request.defer_release) != bool(y.reload.flags & OT_RELOAD_PEER))
@@ -296,7 +306,7 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
         s.stable = 0;
         y.flags &= ~static_cast<unsigned>(OT_WAIT_STABLE);
     }
-    if (!coordinate(s, x, y))
+    if (!coordinate(s, x, y, hold))
         return false;
     s.started = 1;
     s.frame = x.request.frame;
@@ -307,6 +317,13 @@ extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingComm
     *state = s;
     *out = y;
     return true;
+}
+
+} // namespace wing
+
+extern "C" bool ot_wing_step(OtWing *state, const OtWingInput *input, OtWingCommand *out)
+{
+    return wing::advance_wing(state, input, out, wing::AllocationHold::None);
 }
 
 extern "C" const char *ot_wing_mode(unsigned mode)

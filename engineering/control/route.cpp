@@ -98,7 +98,7 @@ bool valid_state(const OtCursor& s, const OtPlan& p)
         return false;
     return p.count >= 1u && p.count <= OT_MAX_LEGS && ok(p.speed, 40., 75.) &&
            opentriplex::valid_launch_limits(p.launch, p.entry) &&
-           valid_corridor_limits(p.corridor) &&
+           valid_corridor_limits(p.corridor) && valid_projected_support(p.min_projected_support) &&
            (!s.launch.initialized || p.launch.max_lead_mps > 0.) && p.entry <= OT_FROM_CRUISE &&
            bounded(p.loiter_radius, 50000.) && ok(p.wind_speed_margin_mps, 0., 12.) &&
            ok(p.braking_distance, 0., 6000.) && s.leg < p.count && s.started <= 1u &&
@@ -464,6 +464,7 @@ bool wing::follow(const OtPlan *plan, OtCursor *cursor, const OtPosition *positi
     } else if (s.phase >= OT_BRAKE && !returning(s, p, y, elapsed, crossing))
         return false;
     y.leg = s.leg;
+    y.request.min_projected_support = plan->min_projected_support;
     y.phase = s.phase;
     y.diverted = s.diverted;
     if (s.phase == OT_ENROUTE && !y.launch.flags) {
@@ -492,6 +493,7 @@ extern "C" bool ot_capture_return(OtCursor *cursor, const OtPosition *position, 
         cursor->approach.active || cursor->phase != OT_BRAKE || cursor->frame != position->frame ||
         out->phase != OT_BRAKE || cursor->leg >= OT_MAX_LEGS || out->leg != cursor->leg ||
         out->request.intent != OT_INBOUND || out->request.frame != position->frame ||
+        !valid_projected_support(out->request.min_projected_support) ||
         position->published_reference || !bounded(course, pi) || !ok(height_m, 2., 80.) ||
         !bounded(climb, 2.) || !ok(position->north, -5000., 10000.) ||
         !bounded(position->east, 5000.))
@@ -515,6 +517,7 @@ extern "C" bool ot_capture_return(OtCursor *cursor, const OtPosition *position, 
     next.tangent = {};
     OtSetpoint target{};
     target.request.frame = position->frame;
+    target.request.min_projected_support = out->request.min_projected_support;
     if (!returning(next, *position, target, 0u))
         return false;
     target.leg = next.leg;

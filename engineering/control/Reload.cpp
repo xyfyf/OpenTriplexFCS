@@ -199,12 +199,15 @@ void confirm_rotor_release(const OtWing& previous, OtWing& next, F11Action& acti
 {
     auto& wing = action.wing;
     auto& report = wing.reload;
-    if (!action.limited || !report.samples)
+    const bool low_readback = action.thrust_vector.flags &&
+                              wing.rotor.combined_fraction < action.thrust_vector.floor_fraction;
+    if ((!action.limited && !(wing.flags & OT_VECTOR_LIMIT) && !low_readback) || !report.samples)
         return;
     // Only zero-wing-authority vertical hold can accumulate samples.
     // A provisional release has exactly the same continuous control and
     // slew box as the preceding deceleration mode in this frame.
     next.vertical = next.release_deferred = report.samples = 0u;
+    report.flags &= ~unsigned(OT_RELOAD_PEER);
     report.flags |= OT_RELOAD_COMMAND_LIMIT;
     if (!(report.flags & OT_RELOAD_RELEASE))
         return;

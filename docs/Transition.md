@@ -45,10 +45,12 @@ flowchart LR
 #include "Departure.hpp"
 #include "FinalApproach.hpp"
 #include "CorridorProtection.hpp"
+#include "VectorSupport.hpp"
 using namespace opentriplex;
 FlightPlan plan{.count = 2, .cruise_ground_speed_mps = 60.,
                 .approach = example_approach, .launch = example_launch,
-                .corridor = example_corridor};
+                .corridor = example_corridor,
+                .min_projected_support = example_projected_support};
 plan.waypoints[0].height_m = 12.;
 plan.waypoints[1] = {.north_m = 4500., .height_m = 12.};
 ```
@@ -65,6 +67,18 @@ plan.waypoints[1] = {.north_m = 4500., .height_m = 12.};
 2. Read `approach` for a distance-based arrival and `tangent` for a timed stop or early return. [Tangent braking](../engineering/control/TangentBrake.cpp) retains the original stop, eases acceleration at bounded jerk during a pause and resumes from the last published reference. Persistent lack of room restricts descent. A diverted stop carries `diverted` and cannot authorize descent at the planned site.
 3. Position hold requires measured horizontal speed at most 1.25 m/s, zero reference speed and a completed acceleration ramp. Rotor release also needs vertical intent, maximum measured tilt below 0.05 rad, absolute climb at most 0.5 m/s, adequate measured support and zero wing authority. Each supporting lane must collect 80 qualifying observations independently. Held samples earn no credit. An excessive allocation residual vetoes handover and resets the count.
 4. Three lanes vote on entire commands. With a single compatible pair, a ready lane can wait one frame. For alternating 100 Hz feedback buses it may retain the just-qualified observation while still within limits. Its peer must complete its own dwell on this frame. Two held samples cannot release. See the [fixed-input counterexamples](../engineering/control/test_reload.cpp). Actual descent still requires position, range and command checks in the separate vertical procedure.
+
+## How far can six independently moving nacelles tilt?
+
+Step 3 in the [single-frame example](../engineering/control/client/vector.cpp) gives each motor 1,000 N. Three point up and three point forward, so the initial upward force is 3,000 N. At the proposed common angle, all six would deliver 4,200 N upward. If the three vertical motors move first, the total falls to 2,100 N. For a requirement of 2,700 N, the [tilt solver](../engineering/control/TiltReach.cpp) reduces the common target from 0.7954 to 0.4510 rad. The large changes here illustrate geometry alone. The actual controller also bounds movement each frame.
+
+1. A zero `min_projected_support` keeps the original collective law. Values from 0.90 to 1.00 enable a minimum fraction of weight in nominal operation. The fallback law stays separate. [PropulsionAxes.cpp](../engineering/control/PropulsionAxes.cpp) resolves along-track, rightward and upward force from attitude, ground-track tangent and each measured angle. A downward contribution keeps its sign.
+2. [VectorCollective.cpp](../engineering/control/VectorCollective.cpp) fits the two force demands and corrects the estimate using the last command, the 200 N per-station step and any power ceilings. [DirectionalAuthority.cpp](../engineering/control/DirectionalAuthority.cpp) bounds the total and supplies a preferred split. The allocator then solves for collective and three moments using all six motors and four surfaces.
+3. [VectorSupport.cpp](../engineering/control/VectorSupport.cpp) adds each motor’s lowest upward force between its measured and proposed angles. `OT_VECTOR_HELD` means forward travel was reduced. `OT_VECTOR_SHORT` means support remains short. For a deficit at the measured angles, `OT_VECTOR_SPLIT` means the same total admits enough lift in a different split. `OT_VECTOR_TOTAL` means even the single-axis upper bound is too low. Separate force extrema do not establish simultaneous moment and lift authority.
+4. The [handover test](../engineering/control/test_vector_transfer.cpp) covers sample 60. When a new allocation restricts an advancing transfer, the controller starts again from committed state at most once, without increasing energy, bank or heading authority. A tilt cap interrupts acquisition. A persistent support deficit also counts toward return. The retry consumes no extra integral, route or readback step.
+5. In the [two-lane return test](../engineering/control/test_vector_release.cpp), measured support straddles the floor. Both lanes must already be returning or holding position and height in rotor mode, with no new handover, compatible protections and a whole command that respects both lanes. The lower reading and its warning stay with the selected command. This exception cannot start forward conversion or authorize descent. Review also checks projected forces, ceilings and supporter eligibility.
+
+The bound assumes frozen attitude and allocated thrust while each nacelle stays between its endpoints. Motor response, tilt overshoot, rotor–wing interference and actual load transfer still need independent evidence.
 
 ## Check a plan without running a trajectory
 

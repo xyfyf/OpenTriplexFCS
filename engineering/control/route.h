@@ -132,6 +132,7 @@ typedef struct {
     double wind_speed_margin_mps; /* opt-in managed speed authority, 0..12 */
     OtLaunchLimits launch;
     OtCorridorLimits corridor;
+    double min_projected_support; /* weight fraction, 0 or .90..1 */
 } OtRoute;
 typedef struct {
     OtPath path;
@@ -146,6 +147,7 @@ typedef struct {
     double wind_speed_margin_mps;
     OtLaunchLimits launch;
     OtCorridorLimits corridor;
+    double min_projected_support;
 } OtPlan;
 typedef struct {
     uint32_t frame;
