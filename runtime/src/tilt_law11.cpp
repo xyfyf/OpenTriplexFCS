@@ -7,6 +7,7 @@
 #include "Reload.hpp"
 #include "YawReference.hpp"
 #include "VectorDirector.hpp"
+#include "BalanceDirector.hpp"
 #include "wing_internal.h"
 #endif
 #include <stddef.h>
@@ -722,8 +723,13 @@ static bool allocate(const F11Sense *m, const AirframeEstimate *e, const F11Effo
         return false;
     for (unsigned i = 0; i < 6; i++)
         y->command.thrust[i] = x[i];
-    for (unsigned i = 0; i < 4; i++) {
+    for (unsigned i = 0; i < 4; i++)
         y->command.surface[i] = x[i + 6];
+#if defined(OT_RATE_PID) && OT_RATE_PID
+    if (flight && !opentriplex::rebalance_allocation(p, *m, *flight, *y))
+        return false;
+#endif
+    for (unsigned i = 0; i < 4; i++) {
         /* Keep the original alarm thresholds in physical units. */
         if (request)
             y->residual[i] *= request->divisor[i];

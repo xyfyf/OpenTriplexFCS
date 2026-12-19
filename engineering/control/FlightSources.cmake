@@ -62,6 +62,11 @@ set(flight_sources
     engineering/control/TiltReach.cpp
     engineering/control/VectorSupport.cpp
     engineering/control/VectorDirector.cpp
+    engineering/control/SurfacePolytope.cpp
+    engineering/control/SurfaceReserve.cpp
+    engineering/control/MomentReserve.cpp
+    engineering/control/SupportBalance.cpp
+    engineering/control/BalanceDirector.cpp
     engineering/control/energy.cpp
     engineering/control/EnergyProtection.cpp
 )

@@ -21,6 +21,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/transition_client"
 "$b/client/turn_client"
 "$b/client/vector_client"
+"$b/client/balance_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -35,6 +36,7 @@ target_link_libraries(wind_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(transition_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(turn_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(vector_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(balance_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -78,7 +80,8 @@ flowchart TD
     H --> VC
     VC -->|sum and station preferences| A
     R --> A[Bounded thrust and surface allocation]
-    A --> VS[Check each tilt path against allocated thrust]
+    A --> AB[Keep achieved moments while recovering support if possible]
+    AB --> VS[Check each tilt path against allocated thrust]
     VS -->|hold authority and retry once if needed| H
     VS --> D[Independent effort reconstruction]
     D --> R2[Confirm wing and rotor handover]
@@ -100,6 +103,8 @@ flowchart TD
 ```
 
 ### Follow one frame through the source
+
+The [redistribution example](../engineering/control/client/balance.cpp) keeps the same 6,000 N total and the same three moments throughout. The initial split gives 4,000 N upward. Moving motors alone permits 4,150 N. Allowing 0.01 rad of movement on each tail surface raises that to 4,172 N. Looking only at the total suggests 4,200 N and misses the moment limit. The controller also checks the change in horizontal force. See the [allocation equations](Algorithms.md).
 
 Open [vector.cpp](../engineering/control/client/vector.cpp) at step 1. With `plan.min_projected_support = .95`, the six measured motors provide 23,539.25 N of upward force. Applying the allocated thrusts at the measured angles gives 23,531.49 N. Allowing each nacelle to move independently lowers the bound to 23,530.31 N. Inspect `thrust_vector.measured_up_n`, `allocated_up_n` and `allowed_up_n` in that order. The last two are calculated. Rebuild the library and the client together because the route, request and output structures have changed size.
 

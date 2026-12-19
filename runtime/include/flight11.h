@@ -58,6 +58,21 @@ typedef struct {
     double previous_up_n, proposed_up_n, allowed_up_n, margin_n;
     double previous_tilt_rad, proposed_tilt_rad, allowed_tilt_rad;
 } OtVectorReport;
+
+/* Only an accepted moment-preserving redistribution carries a baseline.
+ * The baseline belongs to this frame's bounded solve, not to a motor
+ * readback or an earlier command. It is never sent to the actuators. */
+enum OtBalanceMethod {
+    OT_BALANCE_NONE = 0u,
+    OT_BALANCE_MOTORS = 1u,
+    OT_BALANCE_COORDINATED = 2u,
+    OT_BALANCE_UNCHANGED = 3u /* enabled, retained the initial allocation */
+};
+typedef struct {
+    unsigned method;
+    double original_thrust_n[F11_STATIONS], original_surface_rad[F11_SURFACES];
+    double check_tilt_rad, before_up_n, after_up_n, delta_along_n, delta_right_n;
+} OtBalanceReport;
 #endif
 typedef struct {
     double speed, acceleration, altitude, climb;
@@ -89,6 +104,7 @@ typedef struct {
     unsigned slew_mask;
     double yaw_rate_rad_s; /* yaw feed-forward applied to attitude control */
     OtVectorReport thrust_vector;
+    OtBalanceReport balance;
 #endif
 } F11Action;
 typedef struct {

@@ -21,6 +21,7 @@ ctest --test-dir "$b/client" --output-on-failure
 "$b/client/transition_client"
 "$b/client/turn_client"
 "$b/client/vector_client"
+"$b/client/balance_client"
 "$b/client/computer_client"
 "$b/client/executive_client"
 "$b/client/link_client"
@@ -35,6 +36,7 @@ target_link_libraries(wind_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(transition_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(turn_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(vector_client PRIVATE OpenTriplex::Flight)
+target_link_libraries(balance_client PRIVATE OpenTriplex::Flight)
 target_link_libraries(computer_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(executive_client PRIVATE OpenTriplex::Computer)
 target_link_libraries(link_client PRIVATE OpenTriplex::Computer)
@@ -78,7 +80,8 @@ flowchart TD
     H --> VC
     VC -->|sum and station preferences| A
     R --> A[Bounded thrust and surface allocation]
-    A --> VS[Check each tilt path against allocated thrust]
+    A --> AB[Keep achieved moments while recovering support if possible]
+    AB --> VS[Check each tilt path against allocated thrust]
     VS -->|hold authority and retry once if needed| H
     VS --> D[Independent effort reconstruction]
     D --> R2[Confirm wing and rotor handover]
@@ -100,6 +103,8 @@ flowchart TD
 ```
 
 ### 第一遍读源码，沿一帧走
+
+看[重分配示例](../engineering/control/client/balance.cpp)时，先固定同一组 6,000 N 总推力和三轴力矩。原分配提供 4,000 N 向上分力。只调整电机，最高到 4,150 N。两片尾舵各有 0.01 弧度行程时，最高到 4,172 N。单看总量会得到 4,200 N，漏算了力矩限制。控制器还要检查水平分力变化，推导见[控制分配](Algorithms.zh-CN.md)。
 
 打开 [vector.cpp](../engineering/control/client/vector.cpp)，先看第 1 段。设置 `plan.min_projected_support = .95` 后，六站实测向上分力为 23,539.25 N。把读回推力换成本帧分配值，保持角度不变，得到 23,531.49 N。允许每台短舱独立运动后，保守下界是 23,530.31 N。三个数字分别来自 `thrust_vector.measured_up_n`、`allocated_up_n` 和 `allowed_up_n`。后两项是计算值。首次使用时请重编库和应用，航线、请求和输出结构的大小均有变化。
 

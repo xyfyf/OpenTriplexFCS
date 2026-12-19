@@ -3,6 +3,9 @@
  * allocator. This second calculation still shares physics and constants.
  * A jointly changed demand and command is outside the comparison. */
 #include "tilt_internal.h"
+#if defined(OT_RATE_PID) && OT_RATE_PID
+#include "BalanceDirector.hpp"
+#endif
 
 static void moment(const double arm[3], const double force[3], double out[3])
 {
@@ -10,6 +13,43 @@ static void moment(const double arm[3], const double force[3], double out[3])
     out[1] += arm[2] * force[0] - arm[0] * force[2];
     out[2] += arm[0] * force[1] - arm[1] * force[0];
 }
+// Compute the force and reaction of one station. This path is independent
+// of the allocation matrix and the surface compensation equations.
+static void motor_effect(const F11Sense& sample, unsigned j, double thrust, double effort[4])
+{
+    const double tilt = sample.feedback.tilt[j];
+    const double force[3] = {thrust * rm11_sin(tilt), 0., -thrust * rm11_cos(tilt)};
+    const double arm[3] = {station_x[j] - sample.cg[0], station_y[j] - sample.cg[1], -sample.cg[2]};
+    effort[0] += thrust;
+    moment(arm, force, effort + 1);
+    for (unsigned k = 0; k < 3; ++k)
+        effort[k + 1] -= force[k] * reaction[j];
+}
+
+#if defined(OT_RATE_PID) && OT_RATE_PID
+bool opentriplex::equivalent_efforts(const F11Sense& m, const F11Actuators& original,
+                                     const F11Actuators& command) noexcept
+{
+    if (!f11_bounds(&original) || !f11_bounds(&command) || !f11_bounds(&m.feedback) ||
+        !valid(m.density, .7, 1.5) || !valid(m.speed, 0., 100.))
+        return false;
+    double change[4]{}, surfaces[F11_SURFACES]{};
+    for (unsigned j = 0; j < F11_STATIONS; ++j)
+        motor_effect(m, j, command.thrust[j] - original.thrust[j], change);
+    for (unsigned j = 0; j < F11_SURFACES; ++j)
+        surfaces[j] = command.surface[j] - original.surface[j];
+    // Aerodynamic trim and gyroscopic terms cancel at a frozen sample.
+    const double qs = 7. * m.density * m.speed * m.speed;
+    change[1] += 10. * qs * .08 * (surfaces[0] - surfaces[1]);
+    change[2] += 1.4 * qs * .22 * (surfaces[2] + surfaces[3]);
+    change[3] += 10. * qs * .06 * (surfaces[2] - surfaces[3]);
+    for (double delta : change)
+        if (!(fabs(delta) <= 1.e-7))
+            return false;
+    return true;
+}
+#endif
+
 bool f11_recheck(const F11Sense *m, const F11Action *y)
 {
     if (!m || !y || !f11_bounds(&y->command) || !f11_bounds(&m->feedback) ||
@@ -29,12 +69,7 @@ bool f11_recheck(const F11Sense *m, const F11Action *y)
             return false;
         if (cmd->tilt[j] != ((m->jammed & (1u << j)) ? a : y->tilt_ref))
             return false;
-        const double force[3] = {t * rm11_sin(a), 0., -t * rm11_cos(a)};
-        const double arm[3] = {station_x[j] - m->cg[0], station_y[j] - m->cg[1], -m->cg[2]};
-        effort[0] += t;
-        moment(arm, force, effort + 1);
-        for (unsigned k = 0; k < 3; k++)
-            effort[k + 1] -= force[k] * reaction[j];
+        motor_effect(*m, j, t, effort);
     }
     for (unsigned j = 0; j < 4; j++)
         if ((m->locked_surface & (1u << j)) && cmd->surface[j] != m->feedback.surface[j])

@@ -33,6 +33,26 @@
 
 可查阅 [PX4 姿态环](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/modules/mc_att_control/AttitudeControl/AttitudeControl.cpp#L148-L215)、[角速度控制](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/lib/rate_control/rate_control.cpp#L71-L122)、[分配残差](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/modules/control_allocator/ControlAllocator.cpp#L690-L709)、[ArduPilot PID](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/libraries/AC_PID/AC_PID.cpp#L242-L350) 和[电机限幅](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/libraries/AP_Motors/AP_MotorsMatrix.cpp#L277-L396)。PX4 对测量角速度求导，所引 ArduPilot 实现对滤波误差求导并另设前馈项。本项目采用测量微分。
 
+## 还能不能换一种分配，补足向上分力
+
+[单帧算例](../engineering/control/client/balance.cpp)把四个力和力矩约束写成矩阵。前六列是推进器，后四列是舵面。令初始分配为 `u0`，新分配为 `u`。首行是六台推力的标量和，后三行是机体系滚转、俯仰和偏航力矩。若初始分配已有残差，换分配后仍须保留该残差。
+
+```text
+B (u - u0) = 0                    lo <= u <= hi
+c[i] = min(up_measured[i], up_at_check_angle[i])
+U(u) = sum(c[i] * u[i], i = 0..5)
+horizontal_change = hypot(delta_along, delta_right)
+```
+
+1. [BalanceDirector.cpp](../engineering/control/BalanceDirector.cpp) 只在启用 `min_projected_support` 的正常控制中工作。若减少前倾已经能守住下限，保留原分配。否则取初次计算中支撑最好的允许角，逐站计算路径上的最小向上投影。
+2. [MomentReserve.cpp](../engineering/control/MomentReserve.cpp) 先固定四片舵面。对可移动电机求约束秩，最多检查 240 个边界组合。用原四行重算载荷，另算分力上界。若数值退化或无法确认最优值，放弃这条候选。
+3. [SurfaceReserve.cpp](../engineering/control/SurfaceReserve.cpp) 利用滚转舵差动、尾舵和差组合来补偿力矩。第六台的变化量等于前五台变化量之和的相反数。[五变量求解](../engineering/control/SurfacePolytope.cpp)从原可行点出发，最多换基 96 次。求解器从原始约束重算上界，返回的完整分配还要通过原始行程和力矩检查。
+4. [SupportBalance.cpp](../engineering/control/SupportBalance.cpp) 只沿可行线段移动到刚好补足缺口的位置，留出极小数值余量。在实测倾角处重新计算水平分力变化。受管控制用 150 N 的研究门限。示例要达到 4,160 N，前向分力会减少 277.13 N，因此原门限下保留原指令。示例把独立函数的预算放宽至 350 N，才展示联动补偿。它没有修改飞控默认值。
+
+在 [test_balance_release.cpp](../engineering/control/test_balance_release.cpp) 看 `f11_fly` 和三路接口。读 `FlightOutput::balance.method` 区分关闭、保留、仅电机、舵面联动。采用新分配时检查 `before_up_n`、`after_up_n`、`delta_along_n` 与 `delta_right_n`。原分配只作为本帧复核依据。更换分配之后仍须通过独立力矩复算、异步倾转下界、限幅、表决和发布检查。
+
+这里的力矩等价只在当前动压、实测角和局部控制效能模型下成立。水平预算只复核两种候选，未穷尽所有满足水平限制的分配。求解次数有界不能证明满足 5 ms 最坏执行时间。
+
 ## 按需复核已有对照
 
 只测试控制器请看[算法库指南](Flight-Control.zh-CN.md)。完整主机构建见 [CMake 指南](../runtime/CMAKE.md)。以下可选命令将结果写到源码树外的新目录。对照构建包括 `15-P`、`22-PID`、`24-P`、`24-PID`。不同布局的可执行文件与头文件不可混用。

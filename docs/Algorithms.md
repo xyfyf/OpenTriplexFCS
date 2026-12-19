@@ -33,6 +33,26 @@ In the [tilt law](../runtime/src/tilt_law11.cpp), inertia and gyroscopic couplin
 
 Compare [PX4 attitude](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/modules/mc_att_control/AttitudeControl/AttitudeControl.cpp#L148-L215), [rate control](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/lib/rate_control/rate_control.cpp#L71-L122), [allocation residuals](https://github.com/PX4/PX4-Autopilot/blob/35836139b395a32ffcb0cd4aba897fa8743d8255/src/modules/control_allocator/ControlAllocator.cpp#L690-L709), [ArduPilot PID](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/libraries/AC_PID/AC_PID.cpp#L242-L350) and [motor limits](https://github.com/ArduPilot/ardupilot/blob/85c7498257be9a4693d2fa4b276455f3f1ee13d5/libraries/AP_Motors/AP_MotorsMatrix.cpp#L277-L396). PX4 differentiates measured rate, while the cited ArduPilot implementation differentiates filtered error and has separate feed-forward terms. This project uses measured-rate D.
 
+## Can a different split restore upward support?
+
+In the [single-frame calculation](../engineering/control/client/balance.cpp) the first six columns represent motors and the last four represent surfaces. The first row sums axial thrust. The remaining rows map to roll, pitch and yaw moments in body axes. Any residual from the initial allocation `u0` must remain unchanged in the proposed allocation `u`.
+
+```text
+B (u - u0) = 0                    lo <= u <= hi
+c[i] = min(up_measured[i], up_at_check_angle[i])
+U(u) = sum(c[i] * u[i], i = 0..5)
+horizontal_change = hypot(delta_along, delta_right)
+```
+
+1. [BalanceDirector.cpp](../engineering/control/BalanceDirector.cpp) runs in nominal control with `min_projected_support` enabled. If reducing tilt already covers the floor, it keeps the original allocation. Otherwise it uses the best angle allowed by the first check and computes the lowest upward projection on each station’s path.
+2. [MomentReserve.cpp](../engineering/control/MomentReserve.cpp) freezes all four surfaces. It determines the rank on movable motors, examines at most 240 boundary combinations, reconstructs all four loads and checks a separate force upper bound. Ambiguous rank or an unconfirmed optimum invalidates this candidate.
+3. [SurfaceReserve.cpp](../engineering/control/SurfaceReserve.cpp) compensates moments with the roll differential and the sum and difference of the two tail surfaces. The sixth thrust change cancels the first five. The [five-variable solver](../engineering/control/SurfacePolytope.cpp) starts at the original feasible point and allows up to 96 pivots. It rebuilds an upper bound from the original constraints and checks the full vector against the original travel and moment rows.
+4. [SupportBalance.cpp](../engineering/control/SupportBalance.cpp) moves along a feasible segment just far enough to fill the deficit, with a small rounding allowance. It checks horizontal force change at the measured angles. The managed controller uses a 150 N research limit. In the example, reaching 4,160 N costs 277.13 N of forward force, so it keeps the original command. The standalone call illustrates coordinated recovery with a 350 N budget without changing the controller’s limit.
+
+See [test_balance_release.cpp](../engineering/control/test_balance_release.cpp) for `f11_fly` and the triplex entry point. Read `FlightOutput::balance.method` to distinguish disabled, unchanged, motors only and coordinated. For an accepted change, inspect `before_up_n`, `after_up_n`, `delta_along_n` and `delta_right_n`. The initial allocation is for review only. Final effort reconstruction, asynchronous tilt, actuator limits, voting and publication checks still apply.
+
+Moment equivalence holds only at the current dynamic pressure, measured angles and local effectiveness model. The horizontal check screens two candidate paths and does not search every split under that budget. Iteration caps do not prove a 5 ms worst-case execution time.
+
 ## Reproduce only the comparison you need
 
 For controller-only tests use the [library guide](Flight-Control.md). For the complete host build use the [CMake guide](../runtime/CMAKE.md). The optional commands below write to new directories outside the source tree. The comparison builds `15-P`, `22-PID`, `24-P` and `24-PID`. Never mix an executable from one layout with the headers of another.

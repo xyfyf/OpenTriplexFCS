@@ -117,6 +117,7 @@ struct FlightOutput {
     OtWindReport wind{};
     OtTurnReport turn{};
     OtVectorReport thrust_vector{};
+    OtBalanceReport balance{};
     // Distinguish which limits were imposed and which the solver reached.
     unsigned capped_stations{}, binding_stations{};
     double thrust_bound_n{};

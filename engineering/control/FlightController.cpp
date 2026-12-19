@@ -8,6 +8,7 @@
 #include "TurnDirector.hpp"
 #include "WindDirector.hpp"
 #include "VectorSupport.hpp"
+#include "BalanceDirector.hpp"
 #include "ThrustBounds.hpp"
 #include "RotorSupport.hpp"
 #include <cmath>
@@ -172,6 +173,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
         .wind = result.guidance.wind,
         .turn = result.guidance.turn,
         .thrust_vector = action.thrust_vector,
+        .balance = action.balance,
         .thrust_bound_n = transfer.rotor.thrust_bound_n,
         .launch = result.target.launch,
         .target_acceleration_mps2 = result.target.acceleration,
@@ -375,11 +377,14 @@ bool FlightController::confirms_vector(const SensorFrame& frame,
     const auto& plan = pilot_.plan;
     const auto& r = out.thrust_vector;
     const bool limited = out.protection_flags & OT_VECTOR_LIMIT;
-    if (plan.min_projected_support == 0.)
-        return !limited && same_vector_report(r, {});
     const auto& lane = frame.lanes[out.selected_lane];
     const auto previous = unpack(pilot_.previous);
     const auto limits = frame.thrust_limits ? frame.thrust_limits->encode() : F11ThrustLimits{};
+    if (!review_balance(estimate(lane, aircraft_), pilot_.previous, limits, pack(out.command), r,
+                        out.balance))
+        return false;
+    if (plan.min_projected_support == 0.)
+        return !limited && same_vector_report(r, {});
     if (!valid_thrust_bounds(pilot_.previous, limits))
         return false;
     double available = 0.;
