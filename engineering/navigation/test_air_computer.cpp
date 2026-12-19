@@ -26,7 +26,7 @@ void pressure_reduction()
     assert(air.reading.differential.us == probe.us);
     const auto direct = AirDataComputer::from_density(probe, air.reading.density_kg_m3);
     assert(direct.status == PitotStatus::SuppliedDensity);
-    assert(direct.axial_speed_mps > air.axial_speed_mps && !direct.mach);
+    assert(direct.axial_speed_mps > air.axial_speed_mps && direct.mach == 0.);
     auto cooler = ambient;
     cooler.celsius -= 10.;
     const auto cold = AirDataComputer::from_static(probe, static_air, cooler);
@@ -46,7 +46,7 @@ void zero_and_bounds()
     assert(value.accepted() && value.reading.differential.pa == 110.f);
     raw.pa = 2.f;
     value = AirDataComputer::from_static(raw, static_air, ambient, trim);
-    assert(value.accepted() && value.calibrated_difference_pa < 0. && !value.axial_speed_mps);
+    assert(value.accepted() && value.calibrated_difference_pa < 0. && value.axial_speed_mps == 0.);
     raw.pa = 1.f;
     assert(AirDataComputer::from_static(raw, static_air, ambient, trim).status ==
            PitotStatus::ReversePressure);
