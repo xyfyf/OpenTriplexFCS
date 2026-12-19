@@ -5,6 +5,7 @@
 #ifndef OT_ROUTE_H
 #define OT_ROUTE_H
 #include "wing.h"
+#include "rate_schedule.h"
 
 enum { OT_MAX_FIXES = 10, OT_MAX_LEGS = 2 * OT_MAX_FIXES - 2 };
 enum OtEntry { OT_FROM_HOVER, OT_FROM_CRUISE };
@@ -135,6 +136,7 @@ typedef struct {
     double min_projected_support; /* weight fraction, 0 or .90..1 */
     OtMomentFloor moment_floor;
     OtAttitudeLimits attitude_limits;
+    OtRateSchedule rate_schedule;
 } OtRoute;
 typedef struct {
     OtPath path;
@@ -152,6 +154,7 @@ typedef struct {
     double min_projected_support;
     OtMomentFloor moment_floor;
     OtAttitudeLimits attitude_limits;
+    OtRateSchedule rate_schedule;
 } OtPlan;
 typedef struct {
     uint32_t frame;

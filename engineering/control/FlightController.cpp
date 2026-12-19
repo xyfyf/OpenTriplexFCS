@@ -10,6 +10,7 @@
 #include "WindReview.hpp"
 #include "WindVote.hpp"
 #include "AttitudeReview.hpp"
+#include "RateReview.hpp"
 #include "WindResponse.hpp"
 #include "VectorSupport.hpp"
 #include "VectorDirector.hpp"
@@ -206,6 +207,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
         .vertical_path = wing::published_profile(result.target, result.guidance.selected |
                                                                     result.guidance.rejoining),
         .attitude_profile = action.attitude_profile,
+        .rates = action.rates,
     };
 }
 } // namespace
@@ -287,6 +289,7 @@ bool FlightPlan::geometry(OtRoute& route) const noexcept
     route.min_projected_support = min_projected_support;
     route.moment_floor = moment_floor;
     route.attitude_limits = attitude_limits;
+    route.rate_schedule = rate_schedule;
     route.entry = entry == Entry::Hover ? OT_FROM_HOVER : OT_FROM_CRUISE;
     route.speed = cruise_ground_speed_mps;
     route.loiter_radius = final_orbit_radius_m;
@@ -652,6 +655,38 @@ bool FlightController::confirms_climb(const SensorFrame& frame,
                               out.wing.climb_power);
 }
 
+bool FlightController::reused_readback(const SensorFrame& frame, unsigned lane) const noexcept
+{
+    const auto& previous = history_[lane];
+    return previous.valid && frame.lanes[lane].readback_time_us == previous.readback_us;
+}
+
+bool FlightController::confirms_rate(const SensorFrame& frame,
+                                     const FlightOutput& out) const noexcept
+{
+    if (!reviewable(frame, out) || out.mode >= OT_FALLBACK ||
+        out.feedback.tracking_mask != (7u ^ out.isolated_mask))
+        return false;
+    for (unsigned i = 0; i < lane_count; ++i) {
+        const auto& feedback = out.feedback.lane[i];
+        if (!(out.feedback.tracking_mask & (1u << i))) {
+            if (!empty_feedback(feedback))
+                return false;
+            continue;
+        }
+        const auto sample = estimate(frame.lanes[i], aircraft_, frame.release_us);
+        const bool repeated = reused_readback(frame, i);
+        if (!review_rate_history(sample, pilot_.plan.rate_schedule, pilot_.rate_history, out.frame,
+                                 out.moment_hold, repeated, feedback))
+            return false;
+        if (i == out.selected_lane &&
+            !review_rate_demand(sample, pilot_.plan.rate_schedule, pilot_.rate_history,
+                                pilot_.lane[i].control.rate, out, repeated))
+            return false;
+    }
+    return true;
+}
+
 bool FlightController::confirms_attitude(const SensorFrame& frame,
                                          const FlightOutput& out) const noexcept
 {
@@ -794,7 +829,7 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
         if (decision.lanes[i] != LaneHealth::Available)
             continue;
         input.valid |= 1u << i;
-        if (history_[i].valid && frame.lanes[i].readback_time_us == history_[i].readback_us)
+        if (reused_readback(frame, i))
             input.reused_feedback |= 1u << i;
         input.sample_frame[i] = frame.number;
         input.lane[i] = estimate(frame.lanes[i], aircraft_, frame.release_us);

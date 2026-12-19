@@ -321,6 +321,14 @@ frame.rotor = {.issued_frame = frame.number, .action = RotorAction::Hold};
 
 两条 100 Hz 总线交替更新时，允许在相邻两个 5 毫秒周期内完成同一请求。前一路必须在上一帧实际获选，读回内容和时间戳不变且仍有效，另一路本帧必须取得新读回。开始下降还要求同一对通道在两帧均有一致的测距。`fresh_stable_lanes` 标识本帧新样本，`carried_lanes` 标识沿用的单路证据。两路都停更、换通道拼接、过期或撤回指令均不能借此放行。见[垂直程序反例](../engineering/control/test_rotor_director.cpp)。
 
+## 倾转与固定翼的角速度参数
+
+将 `FlightPlan::rate_schedule` 设为三套滚转、俯仰、偏航参数，即可在旋翼、倾转过渡和固定翼之间插值。每轴权重受本轴飞控权限、轴向动压、六个实测倾角的最小值及机翼承载共同限制。全零配置沿用默认角速度环。[`example_rate_schedule`](../engineering/control/RateSchedule.hpp) 只供主机开发使用，参数上下限也属于研究假设。
+
+每路从上一帧获选权重开始计算，独立使用本路的惯性、空速和执行器读数。回读时间戳与该路上一帧相同时，本轮禁止增加固定翼权重。若新的空速或承载读数显示余量下降，权重仍可按下降速率回退。下一份有效的新回读最多恢复一个周期的增量。
+
+排查单帧时，查看 `out.rates.schedule` 的目标权重、发布权重和限制标志，再查 `out.rates.axis` 的 P、I、D、前馈和惯性耦合力矩。表决后的各路积分见 `out.feedback.lane[i].integral_rad_s2`。同一行的 `rate_schedule_flags` 标记该路是否复用了回读。需要一起重编库和使用方。[控制器单测](../engineering/control/test_rate_release.cpp)
+
 ## 固定翼选模
 
 稳定巡航的直线段上可以选择航迹或航向、高度或带目标高度捕获的垂速、地速或真空速。未选的轴保持默认值。各通道在航段协调后独立计算[选模制导](../engineering/control/FixedWingModes.cpp)。航线进度继续按实测位置更新。横向选择受偏航线距离限制，接近转弯或计划制动点时退出。

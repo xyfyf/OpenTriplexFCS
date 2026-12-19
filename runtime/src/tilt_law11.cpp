@@ -12,6 +12,7 @@
 #include "BalanceDirector.hpp"
 #include "MomentGuard.hpp"
 #include "RateFeedback.hpp"
+#include "BodyRateControl.hpp"
 #include "AirPathPower.hpp"
 #include "ClimbPower.hpp"
 #include "wing_internal.h"
@@ -597,41 +598,21 @@ bool managed_lateral(F11Law& state, const F11Sense& sample, const F11Flight& fli
     return true;
 }
 
-bool rate_demand(F11Law& state, const F11Sense& sample, const F11Action& action,
-                 const AirframeEstimate& air, const F11Flight *flight, double yaw_rate,
-                 double acceleration[3])
+bool fallback_rate(F11Law& state, const F11Sense& sample, const F11Action& action,
+                   const AirframeEstimate& air, double yaw_rate, double acceleration[3])
 {
+    // The fault branch keeps the original Euler reference and rate gains.
     const double directional = smooth(sample.speed, 12., 32.);
     const double kp[3] = {10., 10., 1.8 + 1.4 * directional};
     const double heading_gain = (1.08 + 2.72 * directional) / kp[2];
-    double command[3]{};
-    if (flight && action.wing.mode != OT_FALLBACK) {
-        const auto& profile = action.attitude_profile;
-        OtAttitudeInput desired = {.roll = state.roll_ref,
-                                   .pitch = state.pitch_ref,
-                                   .yaw = action.yaw_ref,
-                                   .yaw_rate = yaw_rate,
-                                   .heading_gain = heading_gain,
-                                   .roll_rate = profile.flags ? profile.roll_feed_rad_s
-                                                              : action.wing.roll_rate_ff,
-                                   .pitch_rate = profile.pitch_feed_rad_s};
-        for (unsigned i = 0; i < 4; ++i)
-            desired.q[i] = sample.nav.q[i];
-        OtAttitude geometric{};
-        if (!ot_attitude(&desired, &geometric))
-            return false;
-        for (unsigned i = 0; i < 3; ++i)
-            command[i] = geometric.body_rate[i];
-    } else {
-        // Preserve the separately bounded fallback and historical path.
-        const double projected = yaw_rate * rm11_cos(air.rpy[1]);
-        double error = action.yaw_ref - air.rpy[2];
-        if (state.wing.started)
-            error = rm11_atan2(rm11_sin(error), rm11_cos(error));
-        command[0] = 3.6 * (state.roll_ref - air.rpy[0]) - yaw_rate * rm11_sin(air.rpy[1]);
-        command[1] = 3.6 * (state.pitch_ref - air.rpy[1]) + projected * rm11_sin(air.rpy[0]);
-        command[2] = heading_gain * error + projected * rm11_cos(air.rpy[0]);
-    }
+    const double projected = yaw_rate * rm11_cos(air.rpy[1]);
+    double error = action.yaw_ref - air.rpy[2];
+    if (state.wing.started)
+        error = rm11_atan2(rm11_sin(error), rm11_cos(error));
+    const double command[3] = {
+        3.6 * (state.roll_ref - air.rpy[0]) - yaw_rate * rm11_sin(air.rpy[1]),
+        3.6 * (state.pitch_ref - air.rpy[1]) + projected * rm11_sin(air.rpy[0]),
+        heading_gain * error + projected * rm11_cos(air.rpy[0])};
     return ot_rate_step(&state.rate, OT_CONVERSION_RATE, command, sample.nav.omega, kp,
                         acceleration);
 }
@@ -693,7 +674,18 @@ bool attitude(F11Law& state, const F11Sense& sample, const F11Target& target,
     // 2. Convert the attitude request to angular acceleration.
     double accel[3]{};
 #if defined(OT_RATE_PID) && OT_RATE_PID
-    if (!rate_demand(state, sample, action, air, flight, ref.yaw_rate_rad_s, accel))
+    if (flight && action.wing.mode != OT_FALLBACK) {
+        const auto reference = opentriplex::rate_reference(flight->request, action);
+        if (!opentriplex::body_rate_control(sample, reference, flight->rate_schedule,
+                                            state.rate_history, state.rate, action.rates))
+            return false;
+        state.rate_history = action.rates.schedule.issued;
+        for (unsigned i = 0; i < 3u; ++i)
+            action.demand[i + 1u] = action.rates.axis[i].demand_nm;
+        return true;
+    }
+    state.rate_history = {};
+    if (!fallback_rate(state, sample, action, air, ref.yaw_rate_rad_s, accel))
         return false;
 #else
     historical_rate_demand(state, sample, action, air, ref.yaw_rate_rad_s, accel);
@@ -824,6 +816,7 @@ bool managed_candidate(const F11Law& before, const F11Sense& sample, const Airfr
     double preference[F11_STATIONS]{};
     if (!managed_reference(&next, &sample, &air, &flight, &local, &result, hold))
         return false;
+    result.moment_hold = next.moment_hold = hold == wing::AllocationHold::Moments;
     ot_rate_frame(&next.rate, flight.request.frame);
     if (!longitudinal(next, sample, local, air, flight.climb_accel, result, &flight, preference) ||
         !attitude(next, sample, local, air, &flight, result) ||
@@ -831,7 +824,6 @@ bool managed_candidate(const F11Law& before, const F11Sense& sample, const Airfr
         !opentriplex::schedule_allocated_tilt(sample, flight, result) ||
         !opentriplex::evaluate_moments(sample, flight, result))
         return false;
-    result.moment_hold = next.moment_hold = hold == wing::AllocationHold::Moments;
     next.tilt_ref = result.tilt_ref;
     return true;
 }

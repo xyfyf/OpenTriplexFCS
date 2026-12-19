@@ -4,6 +4,7 @@
 #include "CommandFeedback.hpp"
 #include "MomentGuard.hpp"
 #include "RateFeedback.hpp"
+#include "RateSchedule.hpp"
 #include "VectorDirector.hpp"
 #include "ClimbReview.hpp"
 #include "WindVote.hpp"
@@ -54,6 +55,11 @@ bool permits_handover(const F11Sense& sample, const F11Action& local,
 
 bool empty_feedback(const F11LaneFeedback& report) noexcept
 {
+    for (const double value : report.integral_rad_s2)
+        if (value != 0.)
+            return false;
+    if (report.rate_schedule_flags || !same_rate_history(report.rate_history, {}))
+        return false;
     for (unsigned j = 0; j < 4; ++j)
         if (report.demand[j] != 0. || report.residual[j] != 0.)
             return false;
@@ -67,7 +73,8 @@ bool review_issued_feedback(const F11Sense& sample, const F11Actuators& command,
                             const F11Law& staged, const F11LaneFeedback& report) noexcept
 {
     const auto actual = issued_effort(sample, command);
-    if (!actual || report.blocked_rate_axes != staged.rate.blocked)
+    if (!actual || report.blocked_rate_axes != staged.rate.blocked ||
+        !same_rate_history(staged.rate_history, report.rate_history))
         return false;
     unsigned limited = 0u;
     for (unsigned j = 0; j < 4; ++j) {
@@ -87,7 +94,8 @@ bool review_issued_feedback(const F11Sense& sample, const F11Actuators& command,
         return false;
     for (unsigned j = 0; j < 3; ++j)
         if (check.shortfall[j] != staged.rate.shortfall[j] ||
-            check.integral[j] != staged.rate.integral[j])
+            check.integral[j] != staged.rate.integral[j] ||
+            report.integral_rad_s2[j] != staged.rate.integral[j])
             return false;
     return true;
 }
@@ -153,6 +161,10 @@ bool pilot::Cycle::track_issued()
                                    baseline.plan.min_projected_support, r->force))
             return false;
         r->blocked_rate_axes = control.rate.blocked;
+        for (unsigned i = 0; i < 3u; ++i)
+            r->integral_rad_s2[i] = control.rate.integral[i];
+        r->rate_history = control.rate_history;
+        r->rate_schedule_flags = local.rates.schedule.flags;
         r->wind = wind_witness(local.wing, candidates[lane].target.acceleration);
         next[lane].wind = r->wind;
         r->climb = control.force_trial.climb;

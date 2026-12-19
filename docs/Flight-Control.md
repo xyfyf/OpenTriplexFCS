@@ -321,6 +321,14 @@ frame.rotor = {.issued_frame = frame.number, .action = RotorAction::Hold};
 
 For alternating 100 Hz buses, one request can span two consecutive 5 ms frames. The first lane must have voted on the previous frame. Its readback must still be valid and unchanged, and a different lane must supply a new sample now. Descent requires agreeing range data on the same pair in both frames. `fresh_stable_lanes` marks new samples and `carried_lanes` marks one retained observation. Two held packets, a different pair, an expired request or a withdrawn command cannot complete this release. See the [vertical procedure fixtures](../engineering/control/test_rotor_director.cpp).
 
+## Rate gains in conversion and wing-borne flight
+
+Set `FlightPlan::rate_schedule` to interpolate roll, pitch and yaw gains across rotor-borne flight, conversion and wing-borne flight. Each axis is limited by its control authority, axial dynamic pressure, the smallest of the six measured tilt angles and measured wing support. An all-zero configuration retains the default rate loop. [`example_rate_schedule`](../engineering/control/RateSchedule.hpp) and its gain bounds are for host research.
+
+Each lane starts from the previous winning weights and uses its own inertial, air-data and actuator observations. When its readback timestamp equals its last accepted timestamp, that lane can only keep or decrease its wing weight. Fresh air data and support measurements can still drive a bounded reduction. New valid readback permits at most one cycle of growth.
+
+Read `out.rates.schedule` for desired and issued weights and limiting flags. `out.rates.axis` exposes the P, I, D, feed-forward and gyroscopic contributions. Each lane's integral after the vote is in `out.feedback.lane[i].integral_rad_s2`, alongside `rate_schedule_flags` for reused readback. Rebuild the library and clients together. [Controller unit test](../engineering/control/test_rate_release.cpp)
+
 ## Fixed-wing selections
 
 On an established straight cruise leg, the operator can select a track or heading, an altitude or vertical speed with altitude capture, and a ground or true airspeed. Leave any unselected axis at its default. The [director](../engineering/control/FixedWingModes.cpp) runs independently in each lane after segment agreement. The route keeps its measured progress. A lateral selection has a cross-track guard and releases before a turn or planned braking.

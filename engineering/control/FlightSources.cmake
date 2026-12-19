@@ -18,6 +18,9 @@ set(flight_sources
     runtime/src/tilt_recheck11.cpp
     runtime/src/vote11.cpp
     engineering/control/rate.cpp
+    engineering/control/RateSchedule.cpp
+    runtime/src/BodyRateControl.cpp
+    runtime/src/RateReview.cpp
     engineering/control/track.cpp
     engineering/control/YawReference.cpp
     engineering/control/SlipDamper.cpp

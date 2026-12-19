@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Analytic force and energy balances. These samples do not step an aircraft.
 #include "wing.h"
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <initializer_list>

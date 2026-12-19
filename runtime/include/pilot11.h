@@ -85,8 +85,9 @@ typedef struct {
     F11TangentReference tangent;
     F11YawHistory yaw;
     OtAttitudeHistory attitude; /* always the last issued reference, never a losing proposal */
-    unsigned last_selected;     /* owner of the last published automatic speed reference */
-    unsigned last_votes;        /* supporters of this exact command, not all computed lanes */
+    OtRateHistory rate_history;
+    unsigned last_selected; /* owner of the last published automatic speed reference */
+    unsigned last_votes;    /* supporters of this exact command, not all computed lanes */
 } F11Pilot;
 /* One row per non-isolated tracking lane. With overlapping pairs the
  * unselected edge's third lane remains hot without earning a vote.
@@ -101,6 +102,9 @@ typedef struct {
     F11ClimbConstraint climb;
     F11MomentReport moments;
     F11RateBudget rate_budget;
+    double integral_rad_s2[3]; /* after the actual winning allocation and reserve checks */
+    OtRateHistory rate_history;
+    unsigned rate_schedule_flags; /* observation and hold flags for this lane */
     F11WindWitness wind;
 } F11LaneFeedback;
 typedef struct {

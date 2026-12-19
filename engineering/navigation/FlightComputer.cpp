@@ -187,7 +187,7 @@ bool FlightComputer::verified_return(const SensorFrame& frame,
     if (!old.confirms_turn(frame, out) || !old.confirms_vector(frame, out) ||
         !old.confirms_moments(frame, out) || !old.confirms_wind(frame, out) ||
         !old.confirms_slip(frame, out) || !old.confirms_attitude(frame, out) ||
-        !old.confirms_climb(frame, out) ||
+        !old.confirms_rate(frame, out) || !old.confirms_climb(frame, out) ||
         !controls_[1u - committed_].confirms_feedback(frame, out) ||
         !review_yaw(old.pilot_.yaw, staged.control.yaw, out) ||
         !review_stop(old.pilot_.plan, staged.route, sample, out))

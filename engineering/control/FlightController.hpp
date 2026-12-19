@@ -29,6 +29,7 @@ struct FlightPlan {
     double min_projected_support{}; // zero or .90..1 times weight, nominal vector model
     OtMomentFloor moment_floor{};   // N m on both sides of each axis, zeroed disables
     OtAttitudeLimits attitude_limits{}; // roll and pitch accelerations in rad/s^2
+    OtRateSchedule rate_schedule{};     // optional measured rotor, transfer and wing gains
 
     // Convert units and field names once for both review and activation.
     // ot_plan validates lengths, turn radii, bounds and height profiles.
@@ -135,6 +136,7 @@ struct FlightOutput {
     double target_acceleration_mps2{}, target_climb_accel_mps2{};
     VerticalPathReport vertical_path{};  // only while a non-level route owns height
     OtAttitudeReport attitude_profile{}; // common origin and the winning roll/pitch trajectory
+    F11RateReport rates{};               // roll, pitch and yaw contributions before allocation
 };
 
 struct Decision {
@@ -184,6 +186,8 @@ class FlightController final
                                      const FlightOutput& output) const noexcept;
     [[nodiscard]] bool confirms_attitude(const SensorFrame& frame,
                                          const FlightOutput& output) const noexcept;
+    [[nodiscard]] bool confirms_rate(const SensorFrame& frame,
+                                     const FlightOutput& output) const noexcept;
     [[nodiscard]] bool confirms_climb(const SensorFrame& frame,
                                       const FlightOutput& output) const noexcept;
     // Review the most recent successful update on the *post-update*
@@ -208,6 +212,7 @@ class FlightController final
         Actuators readback{};
     };
     [[nodiscard]] LaneHealth qualify(const SensorFrame& frame, unsigned lane) const noexcept;
+    [[nodiscard]] bool reused_readback(const SensorFrame& frame, unsigned lane) const noexcept;
     [[nodiscard]] bool reviewable(const SensorFrame& frame,
                                   const FlightOutput& output) const noexcept;
     [[nodiscard]] bool confirms_reload(const SensorFrame& frame, const FlightOutput& output,

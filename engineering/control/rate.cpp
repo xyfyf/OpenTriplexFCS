@@ -11,12 +11,12 @@ double retention(unsigned mode, unsigned axis)
     const double seconds = mode == OT_CONVERSION_RATE ? 4. : axis == 2 ? 2. : 1.;
     return 1. - dt / seconds;
 }
-struct Axis {
-    double ki, kd, kff, imax, cutoff, fade, rate, slew, deadband;
+// Gain scheduling cannot increase the command, slew or trim limits.
+struct AxisLimits {
+    double imax, fade, rate, slew, deadband;
 };
-constexpr Axis gains[3] = {{3.2, .075, .045, .18, 12., .60, .90, 6., .0001},
-                           {3.2, .075, .045, .18, 12., .60, .90, 6., .0001},
-                           {.32, .030, .008, .04, 8., .24, .40, 2., .00001}};
+constexpr AxisLimits limits[3] = {
+    {.18, .60, .90, 6., .0001}, {.18, .60, .90, 6., .0001}, {.04, .24, .40, 2., .00001}};
 double clip(double x, double bound)
 {
     return x < -bound ? -bound : x > bound ? bound : x;
@@ -31,7 +31,7 @@ bool valid(const OtRate& s)
     if (s.primed > 1 || s.blocked > 7 || s.reseed > 1 || s.mode > OT_CONVERSION_RATE)
         return false;
     for (unsigned i = 0; i < 3; ++i) {
-        const Axis& a = gains[i];
+        const auto& a = limits[i];
         if (!within(s.integral[i], a.imax) || !within(s.prior_i[i], a.imax) ||
             !within(s.free_i[i], a.imax) || !within(s.target[i], a.rate) ||
             !within(s.omega[i], 2.) || !within(s.filtered_accel[i], 800.) || !within(s.p[i], 60.) ||
@@ -41,6 +41,26 @@ bool valid(const OtRate& s)
     return true;
 }
 } // namespace
+
+extern "C" bool ot_rate_gains_valid(const OtRateGains *axis)
+{
+    return axis && axis->kp > 0. && axis->kp <= 20. && axis->ki >= 0. && axis->ki <= 10. &&
+           axis->kd >= 0. && axis->kd <= .075 && axis->kff >= 0. && axis->kff <= .05 &&
+           axis->cutoff_hz >= 2. && axis->cutoff_hz <= 35.;
+}
+
+extern "C" bool ot_rate_default_gains(const double kp[3], OtRateGains gains[3])
+{
+    if (!kp || !gains)
+        return false;
+    const OtRateGains defaults[3] = {
+        {kp[0], 3.2, .075, .045, 12.}, {kp[1], 3.2, .075, .045, 12.}, {kp[2], .32, .030, .008, 8.}};
+    for (const auto& axis : defaults)
+        if (!ot_rate_gains_valid(&axis))
+            return false;
+    std::copy_n(defaults, 3, gains);
+    return true;
+}
 
 extern "C" void ot_rate_frame(OtRate *s, uint32_t frame)
 {
@@ -73,7 +93,16 @@ extern "C" void ot_rate_frame(OtRate *s, uint32_t frame)
 extern "C" bool ot_rate_step(OtRate *s, unsigned mode, const double command[3],
                              const double omega[3], const double kp[3], double accel[3])
 {
-    if (!s || mode > OT_CONVERSION_RATE || !command || !omega || !kp || !accel || !valid(*s))
+    OtRateGains gains[3];
+    return ot_rate_default_gains(kp, gains) &&
+           ot_rate_step_tuned(s, mode, command, omega, gains, accel);
+}
+
+extern "C" bool ot_rate_step_tuned(OtRate *s, unsigned mode, const double command[3],
+                                   const double omega[3], const OtRateGains gains[3],
+                                   double accel[3])
+{
+    if (!s || mode > OT_CONVERSION_RATE || !command || !omega || !gains || !accel || !valid(*s))
         return false;
     if (s->primed && s->mode != mode)
         return false;
@@ -81,9 +110,10 @@ extern "C" bool ot_rate_step(OtRate *s, unsigned mode, const double command[3],
     n.mode = mode;
     double output[3];
     for (unsigned i = 0; i < 3; ++i) {
-        if (!within(command[i], 4.) || !within(omega[i], 2.) || !(kp[i] > 0. && kp[i] <= 20.))
+        const auto& g = gains[i];
+        if (!within(command[i], 4.) || !within(omega[i], 2.) || !ot_rate_gains_valid(&g))
             return false;
-        const Axis& a = gains[i];
+        const auto& a = limits[i];
         const double bounded = clip(command[i], a.rate);
         // The hover plant has a 45 ms thrust lag. Suppress command and
         // gyro noise before applying the rate gain and differentiating.
@@ -97,16 +127,16 @@ extern "C" bool ot_rate_step(OtRate *s, unsigned mode, const double command[3],
             smooth ? s->omega[i] + gyro / (1. + gyro) * (omega[i] - s->omega[i]) : omega[i];
         const double error = n.target[i] - sampled;
         // D acts only on the measured rate. A new setpoint cannot kick D.
-        const double wt = 6.283185307179586 * a.cutoff * dt;
+        const double wt = 6.283185307179586 * g.cutoff_hz * dt;
         const double deriv = (sampled - s->omega[i]) / dt;
         n.filtered_accel[i] =
             s->primed && !s->reseed
                 ? s->filtered_accel[i] + wt / (1. + wt) * (deriv - s->filtered_accel[i])
                 : 0.;
         n.omega[i] = sampled;
-        n.p[i] = kp[i] * error;
-        n.d[i] = -a.kd * n.filtered_accel[i];
-        n.ff[i] = a.kff * n.target[i];
+        n.p[i] = g.kp * error;
+        n.d[i] = -g.kd * n.filtered_accel[i];
+        n.ff[i] = g.kff * n.target[i];
         // Three independent estimates drive one selected plant. Without
         // forgetting, small persistent sensor offsets can walk non-selected
         // lanes away from the voting set even with zero allocation deficit.
@@ -120,7 +150,8 @@ extern "C" bool ot_rate_step(OtRate *s, unsigned mode, const double command[3],
         const double brake = mode == OT_HOVER_RATE && i == 2 && omega[i] * error < 0.
                                  ? clip(omega[i] / .04, 1.)
                                  : 0.;
-        n.free_i[i] = clip(n.prior_i[i] + a.ki * dt * error * (1. - brake * brake) *
+        // 积分已经是角加速度。切换 ki 只影响本次增量，保留原有记忆与衰减。
+        n.free_i[i] = clip(n.prior_i[i] + g.ki * dt * error * (1. - brake * brake) *
                                               (1. - fraction * fraction),
                            a.imax);
         n.integral[i] = n.free_i[i];
@@ -156,7 +187,7 @@ extern "C" bool ot_rate_feedback_limited(OtRate *s, const double shortfall[3],
         n.shortfall[i] = shortfall[i];
         const double current = s->prior_i[i], candidate = s->free_i[i];
         const bool further =
-            !within(shortfall[i], gains[i].deadband) && shortfall[i] * (candidate - current) > 0.;
+            !within(shortfall[i], limits[i].deadband) && shortfall[i] * (candidate - current) > 0.;
         // Permit recovery towards zero even if the command remains clipped.
         // Never let an unwinding integrator cross zero into a blocked direction.
         n.integral[i] = candidate;

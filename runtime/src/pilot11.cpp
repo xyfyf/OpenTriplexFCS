@@ -4,6 +4,7 @@
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "ThrustBounds.hpp"
 #include "AttitudeCommand.hpp"
+#include "RateSchedule.hpp"
 #include "wing_internal.h"
 #include "tilt_internal.h"
 #include <string.h>
@@ -51,6 +52,12 @@ static bool valid_attitude_history(const F11Pilot& pilot)
 static bool valid_yaw_history(const F11Pilot& pilot)
 {
     const auto& yaw = pilot.yaw;
+    const auto& rates = pilot.rate_history;
+    if (!opentriplex::valid_rate_schedule(pilot.plan.rate_schedule) ||
+        !opentriplex::valid_rate_history(rates) ||
+        bool(rates.active) != (pilot.plan.rate_schedule.full_pa > 0. && yaw.active) ||
+        (rates.active && rates.frame + 1u != pilot.next))
+        return false;
     if (pilot.last_selected >= 3u || yaw.active > 1u ||
         (yaw.active && yaw.frame + 1u != pilot.next) ||
         !valid(yaw.yaw_rad, -2. * F11_HALF_PI, 2. * F11_HALF_PI) ||
@@ -66,7 +73,8 @@ static bool valid_yaw_history(const F11Pilot& pilot)
     const auto& selected = pilot.lane[pilot.last_selected];
     const auto& local = selected.control.yaw;
     const auto& director = selected.director;
-    return local.active == 1u && local.frame == yaw.frame && local.yaw_rad == yaw.yaw_rad &&
+    return opentriplex::same_rate_history(rates, selected.control.rate_history) &&
+           local.active == 1u && local.frame == yaw.frame && local.yaw_rad == yaw.yaw_rad &&
            local.heading_blend == yaw.heading_blend && director.frame == yaw.frame &&
            pair(pilot.last_votes) && (pilot.last_votes & (1u << pilot.last_selected)) &&
            !(pilot.quarantine & pilot.last_votes) &&
@@ -131,6 +139,7 @@ void Cycle::commit(F11Pilot& state, F11PilotOutput& output) const
     state.previous = chosen->action.command;
     state.yaw = next[ballot.selected].control.yaw;
     state.attitude = next[ballot.selected].control.attitude;
+    state.rate_history = next[ballot.selected].control.rate_history;
     state.last_selected = ballot.selected;
     state.last_votes = ballot.votes;
     const auto& departure = chosen->target.launch;

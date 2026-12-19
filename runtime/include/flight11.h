@@ -5,6 +5,7 @@
 #include "control10.h"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "wing.h"
+#include "rate_schedule.h"
 #endif
 enum { F11_STATIONS = 6, F11_SURFACES = 4, F11_EFFECTORS = 10, F11_HZ = 200 };
 #define F11_HALF_PI 1.57079632679489661923
@@ -39,7 +40,23 @@ typedef struct {
     OtMomentFloor moment_floor;
     unsigned defer_moments; /* pilot may request a conservative retry, never a release */
     OtAttitudeLimits attitude_limits;
+    OtRateSchedule rate_schedule;
 } F11Flight;
+
+/* One angular acceleration demand, before the allocation residual is
+ * known. The retained integral acts now. The candidate is for next frame. */
+typedef struct {
+    OtRateGains gains;
+    double command_rad_s, target_rad_s, measured_rad_s, filtered_rad_s2;
+    double proportional_rad_s2, retained_rad_s2, derivative_rad_s2, feedforward_rad_s2;
+    double candidate_rad_s2, acceleration_rad_s2, gyroscopic_nm, demand_nm;
+} F11RateAxis;
+typedef struct {
+    unsigned active;
+    uint32_t frame;
+    OtRateScheduleReport schedule;
+    F11RateAxis axis[3];
+} F11RateReport;
 
 /* Single-axis alternatives in the current publication box. Each
  * direction keeps the collective, other two moments and support floor.
@@ -174,6 +191,7 @@ typedef struct {
     F11ForceTrial force_trial;
     unsigned moment_hold; /* this frame was recomputed without growing wing authority */
     OtAttitudeHistory attitude;
+    OtRateHistory rate_history;
 #endif
 } F11Law;
 typedef struct {
@@ -189,6 +207,7 @@ typedef struct {
     F11MomentReport moments;
     unsigned moment_hold;
     OtAttitudeReport attitude_profile;
+    F11RateReport rates;
 #endif
 } F11Action;
 typedef struct {

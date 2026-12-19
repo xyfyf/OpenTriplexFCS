@@ -9,6 +9,7 @@
 #include "SlipControl.hpp"
 #include "WindReview.hpp"
 #include "AttitudeReview.hpp"
+#include "RateReview.hpp"
 #include "ClimbPower.hpp"
 #include "ThrustBounds.hpp"
 #include "EnergyProtection.hpp"
@@ -353,7 +354,7 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
     if (!m || !flight || !y ||
         !opentriplex::valid_thrust_bounds(flight->previous, flight->thrust_limits) ||
         !credible_reference(*m, *flight, *y) || !opentriplex::matches_attitude(*m, *flight, *y) ||
-        !f11_bounds(&flight->previous) ||
+        !opentriplex::matches_rates(*m, *flight, *y) || !f11_bounds(&flight->previous) ||
         !wing::valid_projected_support(flight->request.min_projected_support) ||
         !opentriplex::review_allocated_tilt(*m, *flight, *y) ||
         !opentriplex::review_moments(*m, *flight, *y) ||

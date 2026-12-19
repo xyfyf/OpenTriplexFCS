@@ -296,9 +296,11 @@ bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candidate *c
                               .thrust_limits = limits,
                               .moment_floor = s->plan.moment_floor,
                               .defer_moments = defer_moments,
-                              .attitude_limits = s->plan.attitude_limits};
+                              .attitude_limits = s->plan.attitude_limits,
+                              .rate_schedule = s->plan.rate_schedule};
     n->control.yaw = s->yaw;
     n->control.attitude = s->attitude;
+    n->control.rate_history = s->rate_history;
     if (!f11_fly(&n->control, m, &ref, &flight, &candidate->action) ||
         candidate->action.wing.mode == OT_FALLBACK)
         return false;
