@@ -3,6 +3,48 @@
 
 **从控制器开始。** [C++20 调用示例](../engineering/control/client/main.cpp)传入三组估计值和一条航线。调用成功后得到整套指令，包含六路推力、六个短舱角和四个舵面偏角。独立库无需机体仿真器或 RTOS。参数与限制只描述一种假设的六倾转构型，尚无飞行批准或安全退出保证。
 
+## 两帧看懂三余度
+
+先跑 [`attitude_client`](../engineering/control/client/attitude.cpp)。它送入两帧固定观测。第一帧正常选出一条通道。第二帧前，示例把上一帧获选通道标为不可用，剩余两路继续表决。只需编译两个库和这一个客户端。
+
+```sh
+b="$PWD/../ot-controller"
+cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_FLIGHT_ONLY=ON
+cmake --build "$b" --parallel 4 --target opentriplex_flight opentriplex_computer
+cmake --install "$b" --prefix "$b/pkg" --component Flight
+cmake -S engineering/control/client -B "$b/client" -G Ninja -DCMAKE_PREFIX_PATH="$b/pkg"
+cmake --build "$b/client" --target attitude_client
+"$b/client/attitude_client"
+```
+
+Windows 上在仓库根目录运行以下命令。需要把 CMake、Ninja 和 Zig 加入 PATH。
+
+```powershell
+$zig = (Get-Command zig.exe).Source
+$src = (Get-Location).Path
+$b = (New-Item -ItemType Directory -Force -Path ../ot-controller-zig).FullName
+$client = (New-Item -ItemType Directory -Force -Path "$b/client").FullName
+cmake -E chdir $b cmake -S $src -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_FLIGHT_ONLY=ON
+cmake --build $b --parallel 4 --target opentriplex_flight opentriplex_computer
+cmake --install $b --prefix "$b/pkg" --component Flight
+cmake -E chdir $client cmake -S "$src/engineering/control/client" -B $client -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" "-DCMAKE_PREFIX_PATH=$b/pkg"
+cmake --build $client --target attitude_client
+& "$client/attitude_client.exe"
+```
+
+预期输出如下。
+
+```text
+frame 0, lane 0, roll 0.031985, pitch 0.130012 rad, rates -0.0060 / +0.0050 rad/s
+frame 1, lane 1, roll 0.031940, pitch 0.130050 rad, rates -0.0120 / +0.0100 rad/s
+```
+
+先看 `lane` 从 0 变成 1。再看滚转参考角速度从 −0.0060 继续到 −0.0120 rad/s。示例会比较新通道轨迹的起点与上一帧发布的滚转、俯仰角及其变化率，一项不同就以退出码 3 结束。屏幕上这些数是**控制器发布的参考值**，两帧输入中的机体姿态由示例预先给定。
+
+试着只把示例里的 `roll_accel_rad_s2` 从 `1.2` 改成 `0.6`，重新编译和运行客户端。预期滚转参考角速度变为 −0.0030、−0.0060 rad/s，依然发生换票，俯仰参考角速度不变。每帧为 5 毫秒，所以滚转参考角速度每帧最多变化 `0.6 × 0.005 = 0.003 rad/s`。[参考整形实现](../engineering/control/AttitudeProfile.cpp)
+
+顺着两处代码往下看即可。示例调用 [`FlightController::update`](../engineering/control/FlightController.cpp) 送入三路观测。最终由 [`Cycle::vote`](../runtime/src/PilotVote.cpp) 选择一套完整指令。继续读之前，可以用 `ctest --test-dir "$b/client" -R '^installed_attitude$' --output-on-failure` 检查换票示例。
+
 ## 仅编译控制器
 
 需要 CMake 3.20+、Ninja、C++20 编译器。在仓库根目录构建库，直接输入固定传感器样本运行单元测试，再从第二个工程使用已安装的头文件和静态库。

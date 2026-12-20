@@ -3,6 +3,48 @@
 
 **Start with the controller.** [A small C++20 client](../engineering/control/client/main.cpp) supplies three sets of estimates and a route. One successful call returns a complete command for six thrust values, six nacelle angles and four surface deflections. The library runs without a vehicle simulator or RTOS. All values and limits describe one synthetic six-tilt configuration. No flight approval or safe-exit claim follows.
 
+## Triplex voting in two frames
+
+Run [`attitude_client`](../engineering/control/client/attitude.cpp) first. It feeds the controller two fixed observations. After the first frame it marks the winning lane unavailable, so the remaining pair votes on the second frame. Build the two libraries and this one client.
+
+```sh
+b="$PWD/../ot-controller"
+cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_FLIGHT_ONLY=ON
+cmake --build "$b" --parallel 4 --target opentriplex_flight opentriplex_computer
+cmake --install "$b" --prefix "$b/pkg" --component Flight
+cmake -S engineering/control/client -B "$b/client" -G Ninja -DCMAKE_PREFIX_PATH="$b/pkg"
+cmake --build "$b/client" --target attitude_client
+"$b/client/attitude_client"
+```
+
+On Windows, run this PowerShell block from the repository root with CMake, Ninja, and Zig on PATH.
+
+```powershell
+$zig = (Get-Command zig.exe).Source
+$src = (Get-Location).Path
+$b = (New-Item -ItemType Directory -Force -Path ../ot-controller-zig).FullName
+$client = (New-Item -ItemType Directory -Force -Path "$b/client").FullName
+cmake -E chdir $b cmake -S $src -B $b -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" -DCMAKE_BUILD_TYPE=Release -DOPENTRIPLEX_FLIGHT_ONLY=ON
+cmake --build $b --parallel 4 --target opentriplex_flight opentriplex_computer
+cmake --install $b --prefix "$b/pkg" --component Flight
+cmake -E chdir $client cmake -S "$src/engineering/control/client" -B $client -G Ninja "-DOPENTRIPLEX_ZIG:FILEPATH=$zig" "-DCMAKE_PREFIX_PATH=$b/pkg"
+cmake --build $client --target attitude_client
+& "$client/attitude_client.exe"
+```
+
+Expect the following output.
+
+```text
+frame 0, lane 0, roll 0.031985, pitch 0.130012 rad, rates -0.0060 / +0.0050 rad/s
+frame 1, lane 1, roll 0.031940, pitch 0.130050 rad, rates -0.0120 / +0.0100 rad/s
+```
+
+Notice that `lane` switches from 0 to 1. The roll reference rate moves from −0.0060 to −0.0120 rad/s. The example compares the new lane's starting roll and pitch angles and rates against the previous publication. Any difference returns exit code 3. These displayed values are **issued controller references**. The example supplies the aircraft attitude as a fixed input.
+
+Change only `roll_accel_rad_s2` in the example from `1.2` to `0.6`, then rebuild and rerun the client. Expect roll reference rates of −0.0030 and −0.0060 rad/s, the same lane switch, and the same pitch reference rates. A frame is 5 ms, so the roll reference rate can change by `0.6 × 0.005 = 0.003 rad/s` per frame. [Reference shaping implementation](../engineering/control/AttitudeProfile.cpp)
+
+Follow two calls into the library. The example passes all three observations to [`FlightController::update`](../engineering/control/FlightController.cpp). [`Cycle::vote`](../runtime/src/PilotVote.cpp) selects one complete command. Run `ctest --test-dir "$b/client" -R '^installed_attitude$' --output-on-failure` to check the example.
+
 ## Build the controller only
 
 Use CMake 3.20+, Ninja, a C++20 compiler. From the repository root, build the library, test it with fixed sensor inputs and consume its installed headers and archive from a second project.

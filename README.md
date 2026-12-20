@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>English</b> · <a href="README.zh-CN.md">简体中文</a> ｜
-  <a href="docs/Flight-Control.md">Get started</a> ·
+  <a href="docs/Flight-Control.md#triplex-voting-in-two-frames">Get started</a> ·
   <a href="simulation/distributed/README.md">Simulation cases</a> ·
   <a href="docs/v012/Flow.svg">Control flow</a> ·
   <a href="hardware/README.md">Hardware</a> ·
@@ -27,7 +27,7 @@ Flight software uses C++20 and `.cpp` implementations. The `.h` files expose C-c
 | Calibrated measurements, actuator readback, an external permit and four available power limits | [Supervised publication](engineering/control/client/executive.cpp) | [FlightExecutive](engineering/navigation/FlightExecutive.cpp) |
 | Supply limits and a reduced thrust rating on one motor | [Redistribute thrust](engineering/control/client/power.cpp) | [Power allocation](engineering/control/PowerAllocation.cpp) |
 
-The [two-frame attitude example](engineering/control/client/attitude.cpp) removes the first winning lane. The next winner continues from the angles and rates actually issued. The [tailwind example](engineering/control/client/changing_wind.cpp) shows how a growing tailwind can delay wing takeover at the same indicated axial speed.
+Start with the [two-frame voting walkthrough](docs/Flight-Control.md#triplex-voting-in-two-frames). Build one example, see which lane wins each frame, and change one setting to check the predicted output. The [tailwind example](engineering/control/client/changing_wind.cpp) shows how a growing tailwind can delay wing takeover at the same indicated axial speed.
 
 Follow the published vector in the [two-path example](engineering/control/client/link.cpp). It sends the same command over in-memory paths A and B and collects three separately supplied readbacks for the next frame.
 

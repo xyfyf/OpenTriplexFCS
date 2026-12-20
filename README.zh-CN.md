@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="README.md">English</a> · <b>简体中文</b> ｜
-  <a href="docs/Flight-Control.zh-CN.md">快速开始</a> ·
+  <a href="docs/Flight-Control.zh-CN.md#两帧看懂三余度">快速开始</a> ·
   <a href="simulation/distributed/README.zh-CN.md">仿真场景</a> ·
   <a href="docs/v012/Flow.zh-CN.svg">控制逻辑图</a> ·
   <a href="hardware/README.zh-CN.md">硬件设计</a> ·
@@ -27,7 +27,7 @@
 | 上述测量、外部许可和四个供电区的可用功率 | [检查后发布](engineering/control/client/executive.cpp) | [FlightExecutive](engineering/navigation/FlightExecutive.cpp) |
 | 分区供电受限，某台电机只能提供较小的推力 | [重新分配推力](engineering/control/client/power.cpp) | [功率分配](engineering/control/PowerAllocation.cpp) |
 
-想看三余度有什么用，可以先读两帧的[姿态接管示例](engineering/control/client/attitude.cpp)。第一帧获选的通道退出后，下一路沿用已发布的角度和角速度。[顺风示例](engineering/control/client/changing_wind.cpp)演示相同空速下，持续增强的顺风怎样暂缓固定翼接管。
+第一次跑项目，先跟着[两帧换票教程](docs/Flight-Control.zh-CN.md#两帧看懂三余度)编译和运行一个例子。看获选通道怎样切换，再改一个参数，对照预期输出。[顺风示例](engineering/control/client/changing_wind.cpp)演示相同空速下，持续增强的顺风怎样暂缓固定翼接管。
 
 想继续追踪指令的去向，可以读[双路收发示例](engineering/control/client/link.cpp)。它将同一条已发布指令送入 A、B 两条内存路径，收集三路独立给定的读回，再交给下一帧检查。
 
