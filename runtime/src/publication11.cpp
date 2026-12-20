@@ -143,7 +143,8 @@ static bool credible_guidance(const OtWingCommand& wing)
                                 OT_ROTOR_SHORTFALL | OT_TILT_SUPPORT_LIMIT | OT_FLOW_CAUTION |
                                 OT_FLOW_LIMIT | OT_TRANSFER_PAUSED | OT_ENERGY_DEFICIT |
                                 OT_CORRIDOR_HELD | OT_CORRIDOR_CORRECTION | OT_CORRIDOR_RESTRICTED |
-                                OT_RELOAD_LIMITED | OT_WAIT_FOR_ROTORS | OT_VECTOR_LIMIT)))
+                                OT_RELOAD_LIMITED | OT_WAIT_FOR_ROTORS | OT_VECTOR_LIMIT |
+                                OT_READBACK_HOLD)))
         return false;
     // Recheck load sharing without the scheduler's pressure calculation.
     // Positive vertical acceleration cannot be counted twice as bank margin.
@@ -316,7 +317,8 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
     const unsigned intent = flight.request.intent;
     const bool paused = flight.request.pause_transfer || flight.request.await_readback_pair;
     if (flight.request.pause_transfer > 1u || flight.request.await_readback_pair > 1u ||
-        paused != bool(wing.flags & OT_TRANSFER_PAUSED) ||
+        bool(flight.request.pause_transfer) != bool(wing.flags & OT_TRANSFER_PAUSED) ||
+        bool(flight.request.await_readback_pair) != bool(wing.flags & OT_READBACK_HOLD) ||
         (flight.request.pause_transfer && intent != OT_OUTBOUND) ||
         (flight.request.await_readback_pair && intent != OT_OUTBOUND && intent != OT_CRUISE) ||
         (paused && wing.tilt_ceiling > flight.previous.tilt[0]))

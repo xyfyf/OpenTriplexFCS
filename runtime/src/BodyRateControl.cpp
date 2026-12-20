@@ -36,9 +36,10 @@ RateOperatingPoint rate_operating_point(const F11Sense& m, const RateReference& 
         minimum = std::min(minimum, tilt);
     }
     constexpr unsigned hold = OT_TILT_LAG | OT_LIFT_FORECAST | OT_ROTOR_SHORTFALL |
-                              OT_ALLOCATION_LIMIT | OT_TRANSFER_PAUSED | OT_FLOW_LIMIT |
-                              OT_FLOW_CAUTION | OT_RETURN_LATCH | OT_ENERGY_DEFICIT |
-                              OT_CORRIDOR_HELD | OT_HIGH_ALPHA | OT_NO_AUTHORITY;
+                              OT_ALLOCATION_LIMIT | OT_TRANSFER_PAUSED | OT_READBACK_HOLD |
+                              OT_FLOW_LIMIT | OT_FLOW_CAUTION | OT_RETURN_LATCH |
+                              OT_ENERGY_DEFICIT | OT_CORRIDOR_HELD | OT_HIGH_ALPHA |
+                              OT_NO_AUTHORITY;
     return {.frame = ref.frame,
             .density_kg_m3 = m.density,
             .axial_mps = m.speed,

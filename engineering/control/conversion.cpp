@@ -301,8 +301,10 @@ bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, A
         !guided_track(x.request.path, x.track, x.request.turn, y.track))
         return false;
     y.flags = y.track.flags;
-    if (x.request.pause_transfer || x.request.await_readback_pair)
+    if (x.request.pause_transfer)
         y.flags |= OT_TRANSFER_PAUSED;
+    if (x.request.await_readback_pair)
+        y.flags |= OT_READBACK_HOLD;
     if (x.request.wind_blocked)
         y.flags |= OT_WIND_LIMIT;
     if (gap) {

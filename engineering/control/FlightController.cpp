@@ -415,8 +415,11 @@ bool FlightController::reviewable(const SensorFrame& frame, const FlightOutput& 
         return false;
     // Reconstruct the evidence from the committed timestamps, including
     // when the optional gain tables are disabled. Return has its own dwell.
+    const bool hold = out.protection_flags & OT_READBACK_HOLD;
+    if (hold && out.route_phase > OT_LOITER)
+        return false;
     if (out.route_phase <= OT_LOITER &&
-        (!(fresh & (fresh - 1u)) || !(fresh & (1u << out.selected_lane)))) {
+        (hold || !(fresh & (fresh - 1u)) || !(fresh & (1u << out.selected_lane)))) {
         const auto& last = pilot_.lane[pilot_.last_selected].control.wing;
         if ((out.mode == OT_WING && last.mode != OT_WING) ||
             (out.launch.flags & OT_LAUNCH_ACQUIRED) || out.energy_weight > last.blend ||
@@ -576,7 +579,8 @@ bool FlightController::confirms_vector(const SensorFrame& frame,
     const double last = previous.tilt_radians[0];
     const double ceiling = out.wing.tilt_ceiling_rad;
     const bool hold =
-        returning || (out.protection_flags & (OT_ROTOR_SHORTFALL | OT_TRANSFER_PAUSED));
+        returning ||
+        (out.protection_flags & (OT_ROTOR_SHORTFALL | OT_TRANSFER_PAUSED | OT_READBACK_HOLD));
     const bool stationary = out.mode == OT_ROTOR && out.route_phase == OT_HOLD &&
                             !out.wing.reload.flags && out.energy_weight == 0. &&
                             out.target_ground_speed_mps == 0. && out.target_climb_mps == 0.;
@@ -786,7 +790,8 @@ bool FlightController::confirms_selection(const SensorFrame& frame,
                                   OT_VERTICAL_PATH_LIMIT | OT_SELECTION_RELEASE_LIMIT;
         const auto& lane = pilot_.lane[out.selected_lane];
         const auto sample = estimate(frame.lanes[out.selected_lane], aircraft_, frame.release_us);
-        if (requested != out.selected_axes || frame.number - choice.issued_frame > OT_SELECTION_MAX_AGE ||
+        if (requested != out.selected_axes ||
+            frame.number - choice.issued_frame > OT_SELECTION_MAX_AGE ||
             (out.selection_flags & veto) || out.route_phase != OT_ENROUTE || out.launch.flags ||
             out.turn.flags || out.wind.status != OT_WIND_OFF ||
             !wing::cruise_authority(lane.control.wing, sample))

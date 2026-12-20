@@ -133,6 +133,27 @@ void staged_commit()
     assert(executive.estimate(0)->now == 2 * step && output.flight.frame == 1);
 }
 
+void readback_pair_hold()
+{
+    static FlightExecutive executive;
+    initialize(executive);
+    Publication out{};
+    for (unsigned k = 0u; k < 3u; ++k) {
+        const auto now = (k + 1u) * step;
+        auto sample = frame(k, now);
+        if (k == 1u)
+            for (unsigned i = 1u; i < 3u; ++i)
+                sample.lanes[i].feedback.time_us = step;
+        const auto next = executive.prepare(sample);
+        assert(next.ready());
+        assert(executive.publish(permit(next.ticket, now), now + 3300u, out).published());
+        assert(out.flight.voting_mask == 7u);
+        assert(out.flight.fresh_readback_mask == (k == 1u ? 1u : 7u));
+        assert(bool(out.flight.protection_flags & OT_READBACK_HOLD) == (k == 1u));
+        assert(!(out.flight.protection_flags & OT_TRANSFER_PAUSED));
+    }
+}
+
 void airborne_hold()
 {
     static FlightExecutive executive;
@@ -285,6 +306,7 @@ int main()
     lifecycle();
     require_cruise_review();
     staged_commit();
+    readback_pair_hold();
     airborne_hold();
     rejection_is_atomic();
     feedback_and_navigation();

@@ -35,7 +35,9 @@ static unsigned check_departure(const F11Pilot& pilot, const F11PilotInput& inpu
                                 Candidate c[3], M11Offer offer[3], unsigned brake,
                                 unsigned& changed)
 {
-    unsigned blocked = 0;
+    // A real protection revokes the dwell. A missing second readback
+    // only defers its last step, even if a single lane is already ready.
+    unsigned blocked = 0, pending = 0;
     for (unsigned i = 0; i < 3; ++i) {
         const unsigned bit = 1u << i;
         if (!(computed & bit) || !c[i].target.launch.stable_samples)
@@ -45,15 +47,18 @@ static unsigned check_departure(const F11Pilot& pilot, const F11PilotInput& inpu
             !opentriplex::wing_ready(wing.mode, wing.flags, wing.blend, wing.lateral_blend,
                                      wing.heading_blend))
             blocked |= bit;
+        else if (c[i].target.request.await_readback_pair &&
+                 (c[i].target.launch.flags & OT_LAUNCH_ACQUIRED))
+            pending |= bit;
     }
-    if (!blocked)
+    if (!blocked && !pending)
         return computed;
     const bool wait = live != 7u && pair(live) && (blocked & live);
     for (unsigned i = 0; i < 3; ++i) {
         const unsigned bit = 1u << i;
         const bool local = blocked & bit;
         auto& launch = c[i].target.launch;
-        if (!(computed & bit) || (!local && !(wait && (live & bit))))
+        if (!(computed & bit) || (!local && !(pending & bit) && !(wait && (live & bit))))
             continue;
         if (!(launch.flags & OT_LAUNCH_ACQUIRED)) {
             if (local) {

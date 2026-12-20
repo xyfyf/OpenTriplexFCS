@@ -711,6 +711,31 @@ static void before_takeover(unsigned valid)
 
 static void current_wing_authority()
 {
+    // A 100 Hz readback on a 200 Hz controller alternates new and
+    // repeated samples. The repeated tick cannot erase a valid dwell.
+    for (unsigned held : {7u, 6u}) {
+        before_takeover(7u);
+        in.reused_feedback = held;
+        accept();
+        assert(out.target.phase == OT_DEPART && out.target.launch.stable_samples == 19u);
+        assert(!(out.target.launch.flags & (OT_LAUNCH_ACQUIRED | OT_LAUNCH_GUARD)));
+        assert(out.action.wing.flags & OT_READBACK_HOLD);
+        for (const auto& lane : pilot.lane)
+            assert(lane.route.launch.stable_samples == 19u && lane.control.steps == 1u);
+        in.reused_feedback = 0u;
+        accept();
+        assert(out.target.phase == OT_ENROUTE && (out.target.launch.flags & OT_LAUNCH_ACQUIRED));
+    }
+
+    // A new IMU sample can still invalidate the pending handover.
+    before_takeover(7u);
+    in.reused_feedback = 7u;
+    for (auto& m : in.lane)
+        m.nav.omega[0] = 1.;
+    accept();
+    assert(out.target.phase == OT_DEPART && !out.target.launch.stable_samples);
+    assert(out.target.launch.flags & OT_LAUNCH_GUARD);
+
     // The winner's acceptable torque can miss another lane's demand
     // even if both local solutions are feasible and agree on position.
     before_takeover(3u);
@@ -1137,7 +1162,7 @@ static void departure_readbacks()
     in.reused_feedback = 2u;
     accept();
     assert(out.votes == 3u && out.quarantine == 4u);
-    assert(out.target.request.await_readback_pair && (out.action.wing.flags & OT_TRANSFER_PAUSED));
+    assert(out.target.request.await_readback_pair && (out.action.wing.flags & OT_READBACK_HOLD));
     assert(out.action.command.tilt[0] <= before);
     in.lane[2].nav.p[1] -= 1.;
     in.reused_feedback = 1u;

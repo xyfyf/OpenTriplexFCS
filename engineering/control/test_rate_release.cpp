@@ -379,7 +379,7 @@ void mixed_readbacks()
                 // The only new observation belongs to lane i. In the degraded
                 // case the excluded lane also reports a new timestamp.
                 t.produce(votes, votes & pair);
-                assert(t.out.protection_flags & OT_TRANSFER_PAUSED);
+                assert(t.out.protection_flags & OT_READBACK_HOLD);
                 if (scheduled) {
                     const auto flags = t.out.feedback.lane[i].rate_schedule_flags;
                     assert(flags & OT_RATE_SCHEDULE_HELD);
@@ -403,6 +403,7 @@ void mixed_readbacks()
             prepare(t);
             t.produce(7u, bit);
             assert(t.out.mode == OT_WING && (pair & (1u << t.out.selected_lane)));
+            t.reject([](auto& x) { x.protection_flags |= OT_READBACK_HOLD; });
             assert(t.out.energy_weight > t.previous.energy_weight);
             auto missing = t.frame;
             const auto peer = pair ^ (1u << t.out.selected_lane);

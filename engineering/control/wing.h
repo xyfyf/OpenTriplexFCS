@@ -53,6 +53,9 @@ enum OtWingFlag {
     OT_WAIT_FOR_ROTORS = 536870912u,
     OT_VECTOR_LIMIT = 1073741824u /* the allocated split restricts forward tilt */
 };
+/* Outside the positive ISO C int range. Keep this bit distinct from
+ * OT_TRANSFER_PAUSED, which denotes a departure procedure veto. */
+#define OT_READBACK_HOLD UINT32_C(0x80000000)
 enum OtPathKind { OT_TANGENT, OT_LINE, OT_ORBIT };
 
 /* TANGENT follows a moving reference point with specified curvature.
