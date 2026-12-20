@@ -24,7 +24,8 @@ enum OtModeFlag {
     OT_SPEED_LIMITED = 1024u,
     OT_SELECTION_LOW_AIRSPEED = 2048u,
     OT_SELECTION_HIGH_AIRSPEED = 4096u,
-    OT_VERTICAL_PATH_LIMIT = 8192u
+    OT_VERTICAL_PATH_LIMIT = 8192u,
+    OT_SELECTION_RELEASE_LIMIT = 16384u /* speed excursion while unwinding acceleration */
 };
 enum { OT_SELECTION_MAX_AGE = 40 };
 

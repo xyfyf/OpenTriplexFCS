@@ -133,7 +133,7 @@ bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, OtSetp
                    wing::ApproachCrossing crossing, LaunchConstraint launch, bool peer_pause)
 {
     const auto& rotor = frame.rotor;
-    wing::inherit_issued_speed(*s, n->director);
+    wing::inherit_director_reference(*s, n->director);
     const bool repeated = frame.reused_feedback & (1u << lane);
     if (!n->route.started) {
         double rpy[3];

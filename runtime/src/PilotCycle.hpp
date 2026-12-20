@@ -23,6 +23,12 @@ inline bool pair(unsigned mask)
     return mask == 3u || mask == 5u || mask == 6u || mask == 7u;
 }
 
+inline void require_readbacks(OtFlightRequest& request, unsigned fresh)
+{
+    const bool forward = request.intent == OT_OUTBOUND || request.intent == OT_CRUISE;
+    request.await_readback_pair = forward && !pair(fresh);
+}
+
 inline bool same_segment(const OtSetpoint *a, const OtSetpoint *b)
 {
     return a->leg == b->leg && a->phase == b->phase && a->diverted == b->diverted;

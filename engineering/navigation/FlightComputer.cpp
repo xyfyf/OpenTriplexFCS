@@ -184,7 +184,8 @@ bool FlightComputer::verified_return(const SensorFrame& frame,
         return false;
 
     const auto& sample = frame.lanes[lane];
-    if (!old.confirms_turn(frame, out) || !old.confirms_vector(frame, out) ||
+    if (!old.confirms_selection(frame, out) || !old.confirms_turn(frame, out) ||
+        !old.confirms_vector(frame, out) ||
         !old.confirms_moments(frame, out) || !old.confirms_wind(frame, out) ||
         !old.confirms_slip(frame, out) || !old.confirms_attitude(frame, out) ||
         !old.confirms_rate(frame, out) || !old.confirms_climb(frame, out) ||

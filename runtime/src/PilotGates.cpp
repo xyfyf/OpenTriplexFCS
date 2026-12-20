@@ -66,8 +66,12 @@ static unsigned check_departure(const F11Pilot& pilot, const F11PilotInput& inpu
         Candidate replacement{};
         const auto rule = local ? LaunchConstraint::Guard : LaunchConstraint::Wait;
         if (!prepare_route(&pilot, &input.lane[i], &lane, &replacement.target, brake, input, i,
-                           wing::ApproachCrossing::Local, rule) ||
-            replacement.target.phase != OT_DEPART || !guide(pilot, input, i, lane, replacement) ||
+                           wing::ApproachCrossing::Local, rule)) {
+            computed &= ~bit;
+            continue;
+        }
+        require_readbacks(replacement.target.request, live & ~input.reused_feedback);
+        if (replacement.target.phase != OT_DEPART || !guide(pilot, input, i, lane, replacement) ||
             !propose(&pilot, &input.lane[i], &lane, &replacement, &offer[i], input.thrust_limits)) {
             computed &= ~bit;
             continue;
@@ -380,8 +384,12 @@ unsigned Cycle::compute()
         gate = align_gate(&baseline, &input, paths, paths & eligible, geometry, next, candidates,
                           brake, &realigned);
         computed = 0;
+        // Exclude isolated and incompatible observations before calculating
+        // authority. A failed lane is removed on the second attempt as well.
+        const unsigned fresh = paths & eligible & ~input.reused_feedback;
         for (unsigned i = 0; i < 3; ++i)
             if (paths & (1u << i)) {
+                require_readbacks(candidates[i].target.request, fresh);
                 if (baseline.quarantine & (1u << i))
                     f11_reacquire(&next[i].control, candidates[i].target.request.intent,
                                   input.frame);

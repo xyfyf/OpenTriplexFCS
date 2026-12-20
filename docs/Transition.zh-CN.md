@@ -247,3 +247,7 @@ d(V_air² / 2) / dt = (V_ground - W_along) * a_along
 ```
 
 [选模逻辑](../engineering/control/test_modes.cpp)同时检查目标值和本帧可达的航迹与速度。超出空速范围时，查看 `OT_SELECTION_LOW_AIRSPEED` 或 `OT_SELECTION_HIGH_AIRSPEED`。不合格的组合会释放全部选定轴，从上一次被接受的参考值开始回归。[发布检查](../runtime/src/publication11.cpp)再次核对升力分配、倾角与运动步长。它与控制器复用了一部分假设和代码，共同的建模错误可能通过两处检查。
+
+**消除加速度还需要多少速度余量？** 地速 60 m/s、顺风 5.8 m/s 时，平飞真空速为 54.2 m/s。若正在以 0.6 m/s² 减速，加加速度上限为 0.6 m/s³，最快也需要 1 秒将加速度恢复到零。参考速度继续下降 0.3 m/s，真空速将降至 53.9 m/s。若下限为 54 m/s，哪怕新目标要求加速，[选模器](../engineering/control/FixedWingModes.cpp)也会报告 `OT_SELECTION_RELEASE_LIMIT` 和低空速原因，撤销组合选择，按变化率限制消除减速度。该告警不能消除已无法避免的越界。
+
+计算使用 `Vg + a × |a| / (2J)`，在参考更新前后各查一次。检查固定当前风和航迹，在有高度剖面的航段按当前位置的坡度重算爬升率。它只估计局部参考变化。换票时，各通道延续获选参考，保留本路的走廊和航段锁存。[输出复核](../engineering/control/FlightController.cpp)用上一帧获选参考检查单周期速度和加速度变化。[换票用例](../engineering/control/test_pilot.cpp)覆盖两种相反的风估计。

@@ -1095,8 +1095,70 @@ static void protected_bank_after_blend()
     assert(!f11_publication_ok(&sample, &flight, &action));
 }
 
+static void selected_speed_vote()
+{
+    // No automatic wind governor. One lane estimates a small tailwind and
+    // the other two a headwind. Selected TAS therefore requires opposite
+    // speed ramps. Drop the winning lane before the next release.
+    for (const double sign : {-1., 1.}) {
+        start(OT_FROM_CRUISE, 0u);
+        for (unsigned k = 0; k < 400u; ++k)
+            accept();
+        for (unsigned i = 0; i < 3u; ++i) {
+            const double wind = i == 0u ? sign * .1 : -sign * .1;
+            in.lane[i].wind[0] = wind;
+            in.lane[i].speed = (60. - wind) * cos(.13);
+        }
+        in.selection = {.issued_frame = in.frame, .speed_mode = OT_TRUE_AIRSPEED, .speed_mps = 60.};
+        accept();
+        assert(out.votes == 7u && out.selected == 1u && out.guidance.selected == OT_SPEED_AXIS);
+        const double speed = out.target.speed;
+        const double accel = out.target.acceleration;
+        assert(fabs(accel + sign * .003) < 1.e-12);
+        in.valid = 5u;
+        accept();
+        assert(out.selected == 0u && out.guidance.selected == OT_SPEED_AXIS);
+        assert(fabs(out.target.acceleration - (accel + sign * .003)) < 1.e-12);
+        assert(fabs(out.target.speed - (speed + .5 * F11_DT * (accel + out.target.acceleration))) <
+               1.e-12);
+    }
+}
+
+static void departure_readbacks()
+{
+    start(OT_FROM_HOVER, 0u);
+    for (unsigned k = 0; k < 200u; ++k)
+        accept();
+    const double before = out.action.command.tilt[0];
+    assert(before > 0.);
+    // The third navigation estimate falls outside the compatible pair.
+    // Its fresh actuator sample must not supplement the one on lane 0.
+    in.lane[2].nav.p[1] += 1.;
+    in.reused_feedback = 2u;
+    accept();
+    assert(out.votes == 3u && out.quarantine == 4u);
+    assert(out.target.request.await_readback_pair && (out.action.wing.flags & OT_TRANSFER_PAUSED));
+    assert(out.action.command.tilt[0] <= before);
+    in.lane[2].nav.p[1] -= 1.;
+    in.reused_feedback = 1u;
+    accept();
+    assert(out.votes == 3u && out.target.request.await_readback_pair);
+    const double held = out.action.command.tilt[0];
+    assert(held <= before);
+    in.reused_feedback = 4u;
+    accept();
+    assert(out.votes == 3u && !out.target.request.await_readback_pair);
+    assert(out.action.command.tilt[0] > held);
+    in.reused_feedback = 7u;
+    in.brake = 1u;
+    accept();
+    assert(out.brake && !out.target.request.await_readback_pair);
+}
+
 int main(void)
 {
+    departure_readbacks();
+    selected_speed_vote();
     protected_bank_after_blend();
     guard_ballot();
     departure_disagreement();

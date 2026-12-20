@@ -632,6 +632,33 @@ void airspeed_restrictions()
     assert(turning.target.request.path.kind == OT_LINE);
 }
 
+void release_airspeed_reserve()
+{
+    // Releasing ±0.6 m/s² at 0.6 m/s³ takes one second and 0.3 m/s.
+    // The goal and next sample both fit, the release extremum does not.
+    for (const double sign : {-1., 1.}) {
+        Fixture f;
+        f.input.min_tas_mps = 54.;
+        f.input.ground.wind_n = sign < 0. ? 5.8 : -16.8;
+        f.state = {.axes = OT_SPEED_AXIS, .speed_mps = 60., .acceleration_mps2 = sign * .6};
+        f.input.selection = {.speed_mode = OT_GROUND_SPEED, .speed_mps = 60. - sign};
+        f.update();
+        assert(!f.report.selected && f.report.rejoining == OT_SPEED_AXIS);
+        const unsigned reason = sign < 0. ? OT_SELECTION_LOW_AIRSPEED : OT_SELECTION_HIGH_AIRSPEED;
+        assert(f.report.flags & reason);
+        assert(f.report.flags & OT_SELECTION_RELEASE_LIMIT);
+        assert(std::abs(f.target.acceleration - sign * .597) < 1.e-12);
+        assert(std::abs(f.target.speed - (60. + sign * .5985 * dt)) < 1.e-12);
+        // Exactly 0.3 m/s available. Releasing towards the opposite
+        // target is admissible. Equality must not chatter at the bound.
+        f.input.ground.wind_n += sign * .1;
+        f.update();
+        assert(f.report.selected == OT_SPEED_AXIS);
+        assert(!(f.report.flags & OT_SELECTION_RELEASE_LIMIT));
+        assert(std::abs(f.target.acceleration - sign * .594) < 1.e-12);
+    }
+}
+
 void arc_rejoin_without_speed_authority()
 {
     for (const double direction : {-1., 1.}) {
@@ -682,7 +709,7 @@ void lock_through_arc()
 void through_controller()
 {
     using namespace opentriplex;
-    FlightController controller;
+    FlightController controller, reviewer;
     FlightPlan route{.count = 2, .cruise_ground_speed_mps = 60., .entry = Entry::Cruise};
     route.waypoints[0].height_m = 20.;
     route.waypoints[1] = {.north_m = 6500., .height_m = 20.};
@@ -691,6 +718,7 @@ void through_controller()
     previous.thrust_newtons.fill(740.);
     previous.surface_radians = {0., 0., .11, .11};
     assert(controller.start({.mass_kg = 2400.}, route, previous, 0, 0) == StartStatus::Ready);
+    assert(reviewer.start({.mass_kg = 2400.}, route, previous, 0, 0) == StartStatus::Ready);
     SensorFrame samples{};
     for (auto& lane : samples.lanes) {
         lane.qualified = true;
@@ -711,6 +739,21 @@ void through_controller()
         }
         assert(controller.update(samples, result).accepted());
         assert(result.voting_mask == 7u);
+        assert(reviewer.confirms_selection(samples, result));
+        if (result.selected_axes == 7u) {
+            auto forged = result;
+            forged.target_ground_speed_mps += .0001;
+            assert(!reviewer.confirms_selection(samples, forged));
+            forged = result;
+            forged.target_acceleration_mps2 += .01;
+            assert(!reviewer.confirms_selection(samples, forged));
+            auto expired = samples;
+            expired.selection.issued_frame -= OT_SELECTION_MAX_AGE + 1u;
+            assert(!reviewer.confirms_selection(expired, result));
+        }
+        FlightOutput checked{};
+        assert(reviewer.update(samples, checked).accepted());
+        assert(!reviewer.confirms_selection(samples, result));
         ++samples.number;
         samples.release_us += FlightController::period_us;
     };
@@ -764,6 +807,7 @@ int main()
     moving_handoff();
     wrapping();
     airspeed_restrictions();
+    release_airspeed_reserve();
     arc_rejoin_without_speed_authority();
     lock_through_arc();
     through_controller();

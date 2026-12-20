@@ -162,6 +162,23 @@ static bool select_group(const Candidate c[3], M11Ballot& ballot)
                 return false;
         return true;
     };
+    // When the physical commands coincide the medoid can be an old
+    // observation. Prefer a complete fresh solution from a supporting pair.
+    // Keep the common vertex of two overlapping pairs unchanged.
+    const auto& request = c[ballot.selected].target.request;
+    if (ballot.pairs == 3u && request.repeated_feedback &&
+        (request.intent == OT_OUTBOUND || request.intent == OT_CRUISE)) {
+        unsigned fresh = 0u;
+        for (unsigned i = 0; i < 3; ++i)
+            if (!c[i].target.request.repeated_feedback)
+                fresh |= 1u << i;
+        if (pair(fresh))
+            for (unsigned i = 0; i < 3; ++i)
+                if ((fresh & (1u << i)) && admissible(i)) {
+                    ballot.selected = i;
+                    return true;
+                }
+    }
     if (admissible(ballot.selected))
         return true;
     // With overlapping pairs the common vertex is the only proposal
@@ -323,8 +340,10 @@ static bool defer_crossing(Cycle& frame, unsigned live)
             lane = pilot.lane[i];
             staged = {};
             if (!prepare_route(&pilot, &sample, &lane, &staged.target, frame.brake, input, i,
-                               wing::ApproachCrossing::Local, LaunchConstraint::Guard) ||
-                staged.target.phase != OT_DEPART ||
+                               wing::ApproachCrossing::Local, LaunchConstraint::Guard))
+                return false;
+            require_readbacks(staged.target.request, live & ~input.reused_feedback);
+            if (staged.target.phase != OT_DEPART ||
                 !(staged.target.launch.flags & OT_LAUNCH_GUARD) ||
                 !guide(pilot, input, i, lane, staged))
                 return false;
@@ -448,6 +467,23 @@ unsigned Cycle::vote()
     if (ballot.pairs == 1u)
         quarantine |= 7u ^ ballot.votes;
     const Candidate *chosen = candidates + ballot.selected;
+    // The final vote may be narrower than the pre-allocation geometry.
+    // A new timestamp on a dissenting lane cannot authorize this pair.
+    const auto& request = chosen->target.request;
+    if (request.intent == OT_CRUISE || request.intent == OT_OUTBOUND) {
+        const unsigned fresh = ballot.votes & ~input.reused_feedback;
+        const auto& prior = baseline.lane[baseline.last_selected].control.wing;
+        const auto& action = chosen->action;
+        if (!pair(fresh) || request.repeated_feedback) {
+            if (advances_transfer(prior, action.wing, baseline.previous.tilt[0],
+                                  action.command.tilt[0]) ||
+                (chosen->target.launch.flags & OT_LAUNCH_ACQUIRED))
+                return F11_PILOT_CONSENSUS;
+            for (unsigned axis = 0; axis < 3u; ++axis)
+                if (action.rates.schedule.issued.weight[axis] > baseline.rate_history.weight[axis])
+                    return F11_PILOT_CONSENSUS;
+        }
+    }
     limited = chosen->action.limited ? baseline.consecutive_limited + 1u : 0u;
     if (limited > 40u)
         return F11_PILOT_LIMIT;

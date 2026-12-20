@@ -314,10 +314,12 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
         (turn.half_width_m == 0. && wing.roll_rate_ff != 0.))
         return false;
     const unsigned intent = flight.request.intent;
-    if (flight.request.pause_transfer > 1u ||
-        bool(flight.request.pause_transfer) != bool(wing.flags & OT_TRANSFER_PAUSED) ||
-        (flight.request.pause_transfer &&
-         (intent != OT_OUTBOUND || wing.tilt_ceiling > flight.previous.tilt[0])))
+    const bool paused = flight.request.pause_transfer || flight.request.await_readback_pair;
+    if (flight.request.pause_transfer > 1u || flight.request.await_readback_pair > 1u ||
+        paused != bool(wing.flags & OT_TRANSFER_PAUSED) ||
+        (flight.request.pause_transfer && intent != OT_OUTBOUND) ||
+        (flight.request.await_readback_pair && intent != OT_OUTBOUND && intent != OT_CRUISE) ||
+        (paused && wing.tilt_ceiling > flight.previous.tilt[0]))
         return false;
     if (flight.request.wind_blocked > 1u ||
         (flight.request.wind_blocked && (intent != OT_CRUISE || !(wing.flags & OT_WIND_LIMIT))))
@@ -397,7 +399,8 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
     const unsigned intent = flight->request.intent;
     const bool hold_tilt =
         returning ||
-        (flight->request.repeated_feedback && (intent == OT_OUTBOUND || intent == OT_CRUISE));
+        ((flight->request.repeated_feedback || flight->request.await_readback_pair) &&
+         (intent == OT_OUTBOUND || intent == OT_CRUISE));
     if (!opentriplex::rotor_support(*m, *last, expected, flight->thrust_limits) ||
         reported.active != 1u || reported.can_support != expected.can_support ||
         reported.tilt_ceiling != expected.tilt_ceiling ||

@@ -872,8 +872,8 @@ bool managed_control(const F11Law& before, const F11Sense& sample, const Airfram
         if (!managed_candidate(before, sample, air, reference, flight, Hold::Moments, next, result))
             return false;
     }
-    if ((result.moment_hold || (outbound && flight.request.repeated_feedback &&
-                               candidate.mode != OT_FALLBACK)) &&
+    const bool wait = flight.request.repeated_feedback || flight.request.await_readback_pair;
+    if ((result.moment_hold || (outbound && wait && candidate.mode != OT_FALLBACK)) &&
         opentriplex::advances_transfer(old, result.wing, flight.previous.tilt[0],
                                        result.command.tilt[0]))
         return false;

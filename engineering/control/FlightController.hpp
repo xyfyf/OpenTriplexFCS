@@ -108,6 +108,7 @@ struct FlightOutput {
     FrameNumber frame{};
     Actuators command{};
     unsigned selected_lane{}, voting_mask{}, isolated_mask{};
+    unsigned fresh_readback_mask{}; // voting lanes with a new actuator sample
     unsigned crossing_rule{}, realigned_mask{}, resynchronized_mask{};
     unsigned leg{}, route_phase{}, mode{}, protection_flags{}, slew_mask{};
     bool returning{};
@@ -176,6 +177,10 @@ class FlightController final
     // actuator publication. This does not advance any state.
     [[nodiscard]] bool confirms_turn(const SensorFrame& frame,
                                      const FlightOutput& output) const noexcept;
+    // Check selection authority and one-tick reference motion against
+    // the previous winner, independently of the reference generator.
+    [[nodiscard]] bool confirms_selection(const SensorFrame& frame,
+                                          const FlightOutput& output) const noexcept;
     [[nodiscard]] bool confirms_vector(const SensorFrame& frame,
                                        const FlightOutput& output) const noexcept;
     [[nodiscard]] bool confirms_moments(const SensorFrame& frame,

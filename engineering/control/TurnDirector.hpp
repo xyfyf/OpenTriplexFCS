@@ -9,7 +9,7 @@ namespace wing
 {
 [[nodiscard]] bool cruise_authority(const OtWing& wing, const F11Sense& sample) noexcept;
 [[nodiscard]] double level_tas_floor(const F11Sense& sample) noexcept;
-void inherit_issued_speed(const F11Pilot& pilot, OtModeState& next) noexcept;
+void inherit_director_reference(const F11Pilot& pilot, OtModeState& next) noexcept;
 
 // Evaluate one lane with its own wind, bank and available airspeed.
 // The route cursor remains geometric. Height can rejoin at a bounded rate.

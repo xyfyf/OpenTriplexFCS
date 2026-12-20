@@ -92,6 +92,7 @@ typedef struct {
     unsigned pair_release;        /* peer has just caught up to a one-frame deferral */
     double min_projected_support; /* nominal six-axis control, zero disables, otherwise .90..1 */
     unsigned heading_selected;    /* a selected heading already determines its ground track */
+    unsigned await_readback_pair; /* transfer lacks two eligible new actuator observations */
 } OtFlightRequest;
 typedef struct {
     double north, east, vn, ve, wind_n, wind_e;

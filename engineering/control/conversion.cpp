@@ -62,7 +62,10 @@ bool sample_ok(const OtWingInput& x)
         return false;
     return valid_corridor_request(x.request) && x.request.intent <= OT_INHIBIT &&
            x.request.heading_selected <= 1u && bounded(x.heading_rad, pi) &&
-           x.request.repeated_feedback <= 1u && x.request.defer_release <= 1u &&
+           x.request.repeated_feedback <= 1u && x.request.await_readback_pair <= 1u &&
+           (!x.request.await_readback_pair || x.request.intent == OT_OUTBOUND ||
+            x.request.intent == OT_CRUISE) &&
+           x.request.defer_release <= 1u &&
            x.request.pair_release <= 1u &&
            (!x.request.pair_release || (x.request.repeated_feedback && !x.request.defer_release &&
                                         x.request.intent == OT_VERTICAL)) &&
@@ -298,7 +301,7 @@ bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, A
         !guided_track(x.request.path, x.track, x.request.turn, y.track))
         return false;
     y.flags = y.track.flags;
-    if (x.request.pause_transfer)
+    if (x.request.pause_transfer || x.request.await_readback_pair)
         y.flags |= OT_TRANSFER_PAUSED;
     if (x.request.wind_blocked)
         y.flags |= OT_WIND_LIMIT;
@@ -314,7 +317,7 @@ bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, A
     if (!observe_wind(s.wind_history, x, gap, y.wind_response))
         return false;
     protect_flow(s, x, y, !s.started || gap);
-    const bool readback_hold = x.request.repeated_feedback &&
+    const bool readback_hold = (x.request.repeated_feedback || x.request.await_readback_pair) &&
                                (x.request.intent == OT_OUTBOUND || x.request.intent == OT_CRUISE);
     if (!schedule(s, x, y, hold, readback_hold))
         return false;

@@ -45,6 +45,26 @@ frame 1, lane 1, roll 0.031940, pitch 0.130050 rad, rates -0.0120 / +0.0100 rad/
 
 顺着两处代码往下看即可。示例调用 [`FlightController::update`](../engineering/control/FlightController.cpp) 送入三路观测。最终由 [`Cycle::vote`](../runtime/src/PilotVote.cpp) 选择一套完整指令。继续读之前，可以用 `ctest --test-dir "$b/client" -R '^installed_attitude$' --output-on-failure` 检查换票示例。
 
+## 五行看懂固定翼接管
+
+按上一节装好库后，编译 [handover_client](../engineering/control/client/handover.cpp)。它从巡航配平开始，给控制器输入固定观测，只打印交接和换票的五帧。Windows 用 `cmake --build $client --target handover_client` 和 `& "$client/handover_client.exe"`。
+
+```sh
+cmake --build "$b/client" --target handover_client
+"$b/client/handover_client"
+```
+
+```text
+ 59  votes=7 fresh=7 lane=0 transfer energy=0.22125 accel=+0.0000
+ 60  votes=7 fresh=1 lane=0 transfer energy=0.22125 accel=+0.0000
+ 61  votes=7 fresh=6 lane=1 wing     energy=0.22500 accel=+0.0000
+401  votes=7 fresh=7 lane=1 wing     energy=1.00000 accel=-0.0030
+402  votes=5 fresh=5 lane=0 wing     energy=1.00000 accel=+0.0000
+```
+
+* `votes` 表示参与最终表决的通道，`fresh` 是其中更新了执行器回读的通道。0、1、2 号通道各占 1、2、4。第 60 帧三路均可投票，只有 0 号更新。第 61 帧 1、2 号更新，控制模式进入 `wing`。此时纵向控制权 `energy` 只有 22.5%，其余部分仍由旋翼控制律承担。
+* 第 401 帧选择 60 m/s 真空速。1、2 号估算出轻微逆风，0 号估算出轻微顺风。第 402 帧撤掉 1 号，0 号从上一帧发布的加速度开始调整。每帧 5 ms，加加速度上限 0.6 m/s³，所以参考加速度 `accel` 最多改变 0.003 m/s²。
+
 ## 仅编译控制器
 
 需要 CMake 3.20+、Ninja、C++20 编译器。在仓库根目录构建库，直接输入固定传感器样本运行单元测试，再从第二个工程使用已安装的头文件和静态库。
@@ -372,6 +392,10 @@ frame.rotor = {.issued_frame = frame.number, .action = RotorAction::Hold};
 前转和巡航的候选指令也受这条回读规则约束。某一路复用旧读回时，该路不能增加短舱前倾，也不能增加固定翼纵向、滚转或航向控制权。即使采用默认 PID 参数，这条规则也生效。单测先送入 59 份满足接管条件的新样本。沿用第 59 份时保持等待，有效的新样本到达后才完成第 60 次确认。另一个分支在同一份旧回读下减少机翼承载，确认控制权仍可回退。[固定输入单测](../engineering/control/test_wing.cpp)
 
 排查单帧时，查看 `out.rates.schedule` 的目标权重、发布权重和限制标志，再查 `out.rates.axis` 的 P、I、D、前馈和惯性耦合力矩。表决后的各路积分见 `out.feedback.lane[i].integral_rad_s2`。同一行的 `rate_schedule_flags` 标记该路是否复用了回读。需要一起重编库和使用方。[控制器单测](../engineering/control/test_rate_release.cpp)
+
+在[三路表决](../runtime/src/PilotVote.cpp)中，前转和巡航要增加前倾角、三轴控制权或 PID 调度权重，或首次进入固定翼模式，要求获选通道和至少另一条支持通道在本帧都有新回读。查看 `fresh_readback_mask`。计算前已知新回读不足时，`OT_TRANSFER_PAUSED` 提示暂停，`OT_RATE_SCHEDULE_REUSED_READBACK` 只标识实际复用的通道（启用调度时）。若最终支持组缩小后不再满足条件，仍有增量的候选会触发 `NoConsensus`，调用方不得沿用旧输出。
+
+仅剩两路且两条 100 Hz 总线严格交替时，前转无法继续。返转和悬停交接有各自的时序规则。更新公开结构后需同时重编译库和客户端。
 
 ## 固定翼选模
 

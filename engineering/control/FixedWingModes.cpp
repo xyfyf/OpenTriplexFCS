@@ -17,8 +17,8 @@ namespace
 {
 constexpr double max_climb = 2.0;        // m/s
 constexpr double vertical_limit = 0.5;   // m/s^2
-constexpr double horizontal_limit = 1.2; // m/s^2
-constexpr double jerk_limit = 0.6;       // m/s^3
+constexpr double horizontal_limit = opentriplex::speed_change_acceleration_mps2;
+constexpr double jerk_limit = opentriplex::speed_change_jerk_mps3;
 constexpr double lateral_budget = 1.0;   // reserve 0.4 m/s^2 for tracking
 
 unsigned requested(const OtSelection& s)
@@ -177,9 +177,17 @@ void speed_reference(OtModeState& state, unsigned selected, const WindSolution& 
             return;
     }
     const double target = engaged ? clamp(goal.ground_speed, 40., 75.) : route.speed;
-    const bool captured =
-        capture(state.speed_mps, state.acceleration_mps2, target, engaged ? 0. : route.acceleration,
-                horizontal_limit, jerk_limit, 38., 77.);
+    bool captured = false;
+    if (!engaged && (result.flags & OT_SELECTION_RELEASE_LIMIT) &&
+        state.acceleration_mps2 != 0.) {
+        // A rejected selection must not spend a second jerk increment or
+        // accelerate further towards a nominal speed beyond the wind limit.
+        release_acceleration(state.speed_mps, state.acceleration_mps2);
+    } else {
+        captured = capture(state.speed_mps, state.acceleration_mps2, target,
+                           engaged ? 0. : route.acceleration, horizontal_limit, jerk_limit, 38.,
+                           77.);
+    }
     if (!engaged && !captured)
         result.rejoining |= OT_SPEED_AXIS;
     if (fabs(target - state.speed_mps) > .001)
@@ -251,6 +259,26 @@ unsigned speed_restriction(const OtModeInput& x, double course, double ground, d
     if (fit.requested_tas_mps > max_tas_target + 1.e-9)
         return OT_SELECTION_HIGH_AIRSPEED;
     return 0u;
+}
+
+// Hold the current tangent and wind fixed. The minimum speed excursion
+// before acceleration reaches zero is a*abs(a)/(2*jerk). On a geometric
+// climb use the slope at this station, not a second advance of the route.
+unsigned release_limit(const OtModeInput& input, const OtSetpoint& route, double course,
+                       bool geometric, double speed, double acceleration)
+{
+    if (acceleration == 0.)
+        return 0u;
+    const double released = opentriplex::released_speed(speed, acceleration);
+    double climb = route.climb;
+    if (geometric && has_profile(route)) {
+        opentriplex::VerticalPathReport path{};
+        if (!profile_at(route, released, 0., path) || !path.within_limits())
+            return OT_SELECTION_RELEASE_LIMIT | OT_VERTICAL_PATH_LIMIT;
+        climb = path.climb_mps;
+    }
+    const unsigned reason = speed_restriction(input, course, released, climb);
+    return reason ? reason | OT_SELECTION_RELEASE_LIMIT : 0u;
 }
 
 // Selecting TAS on a slope couples horizontal speed and climb. Rebuild
@@ -382,6 +410,17 @@ unsigned shape_references(OtModeState& state, unsigned axes, const OtModeInput& 
             speed_restriction(input, result.course_rad, route.speed, route.climb);
         if (limit)
             return limit;
+        if ((axes | previous.axes) & OT_SPEED_AXIS) {
+            // A sign change within this tick can hide the extremum at
+            // both endpoints. Check both sides of the reference update.
+            if (previous.axes & OT_SPEED_AXIS)
+                if (const auto reason = release_limit(input, route, result.course_rad, geometric,
+                                                      previous.speed_mps, previous.acceleration_mps2))
+                    return reason;
+            if (const auto reason = release_limit(input, route, result.course_rad, geometric,
+                                                  route.speed, route.acceleration))
+                return reason;
+        }
     }
     result.selected = axes;
     return 0u;

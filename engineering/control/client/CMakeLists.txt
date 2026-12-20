@@ -17,7 +17,7 @@ target_link_libraries(flight_client PRIVATE OpenTriplex::Flight)
 enable_testing()
 add_test(NAME installed_api COMMAND flight_client)
 foreach(example IN ITEMS wind transition turn vector balance feedback climb moments coupled
-                         changing_wind attitude)
+                         changing_wind attitude handover)
     add_executable(${example}_client ${example}.cpp)
     target_link_libraries(${example}_client PRIVATE OpenTriplex::Flight)
     add_test(NAME installed_${example} COMMAND ${example}_client)

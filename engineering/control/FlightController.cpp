@@ -6,6 +6,7 @@
 #include "PathRetiming.hpp"
 #include "Reload.hpp"
 #include "TurnDirector.hpp"
+#include "SpeedChange.hpp"
 #include "WindDirector.hpp"
 #include "WindReview.hpp"
 #include "WindVote.hpp"
@@ -400,9 +401,34 @@ bool FlightController::reviewable(const SensorFrame& frame, const FlightOutput& 
         !(out.voting_mask & (out.voting_mask - 1u)) || (out.voting_mask & out.isolated_mask) ||
         plan.count > OT_MAX_LEGS || out.leg >= plan.count || out.route_phase > OT_HOLD)
         return false;
-    for (unsigned i = 0; i < lane_count; ++i)
-        if ((out.voting_mask & (1u << i)) && qualify(frame, i) != LaneHealth::Available)
+    unsigned fresh = 0u;
+    for (unsigned i = 0; i < lane_count; ++i) {
+        const unsigned bit = 1u << i;
+        if (!(out.voting_mask & bit))
+            continue;
+        if (qualify(frame, i) != LaneHealth::Available)
             return false;
+        if (!reused_readback(frame, i))
+            fresh |= bit;
+    }
+    if (fresh != out.fresh_readback_mask)
+        return false;
+    // Reconstruct the evidence from the committed timestamps, including
+    // when the optional gain tables are disabled. Return has its own dwell.
+    if (out.route_phase <= OT_LOITER &&
+        (!(fresh & (fresh - 1u)) || !(fresh & (1u << out.selected_lane)))) {
+        const auto& last = pilot_.lane[pilot_.last_selected].control.wing;
+        if ((out.mode == OT_WING && last.mode != OT_WING) ||
+            (out.launch.flags & OT_LAUNCH_ACQUIRED) || out.energy_weight > last.blend ||
+            out.bank_weight > last.lateral_blend || out.heading_weight > last.heading_blend)
+            return false;
+        for (unsigned i = 0; i < F11_STATIONS; ++i)
+            if (out.command.tilt_radians[i] > pilot_.previous.tilt[i])
+                return false;
+        for (unsigned axis = 0; axis < 3u; ++axis)
+            if (out.rates.schedule.issued.weight[axis] > pilot_.rate_history.weight[axis])
+                return false;
+    }
     return true;
 }
 
@@ -739,6 +765,69 @@ bool FlightController::confirms_slip(const SensorFrame& frame,
                              input, out.wing.slip);
 }
 
+bool FlightController::confirms_selection(const SensorFrame& frame,
+                                          const FlightOutput& out) const noexcept
+{
+    if (!reviewable(frame, out) || (out.selected_axes & out.rejoining_axes) ||
+        (out.selected_axes | out.rejoining_axes) > 7u)
+        return false;
+    const auto& choice = frame.selection;
+    if (out.selected_axes) {
+        unsigned requested = 0u;
+        if (choice.lateral != LateralMode::Route)
+            requested |= OT_LATERAL;
+        if (choice.vertical != VerticalMode::Profile)
+            requested |= OT_VERTICAL_AXIS;
+        if (choice.speed != SpeedMode::Plan)
+            requested |= OT_SPEED_AXIS;
+        constexpr unsigned veto = OT_SELECTION_EXPIRED | OT_SELECTION_INVALID |
+                                  OT_SELECTION_INHIBITED | OT_GATE_APPROACH |
+                                  OT_SELECTION_LOW_AIRSPEED | OT_SELECTION_HIGH_AIRSPEED |
+                                  OT_VERTICAL_PATH_LIMIT | OT_SELECTION_RELEASE_LIMIT;
+        const auto& lane = pilot_.lane[out.selected_lane];
+        const auto sample = estimate(frame.lanes[out.selected_lane], aircraft_, frame.release_us);
+        if (requested != out.selected_axes || frame.number - choice.issued_frame > OT_SELECTION_MAX_AGE ||
+            (out.selection_flags & veto) || out.route_phase != OT_ENROUTE || out.launch.flags ||
+            out.turn.flags || out.wind.status != OT_WIND_OFF ||
+            !wing::cruise_authority(lane.control.wing, sample))
+            return false;
+    }
+    // Managed turns, wind guidance and terminal braking own separate
+    // profiles. A completed manual capture still owes its last step.
+    if (out.turn.flags || out.wind.status != OT_WIND_OFF ||
+        (out.route_phase != OT_ENROUTE && out.route_phase != OT_LOITER) || out.launch.flags)
+        return true;
+    const auto& prior = pilot_.lane[pilot_.last_selected].director;
+    const unsigned active = out.selected_axes | out.rejoining_axes;
+    if ((out.rejoining_axes & ~prior.axes) ||
+        bool(out.rejoining_axes) != bool(out.selection_flags & OT_REJOINING))
+        return false;
+    // With bounded change of rate, integrating over dt leaves at most
+    // half the rate-change limit times dt² beyond a constant-rate step.
+    const auto reachable = [](double x, double dx, double y, double dy, double limit) {
+        constexpr double eps = 1.e-10;
+        const double delta = limit * F11_DT;
+        const double travel = y - x;
+        return std::abs(dy - dx) <= delta + eps &&
+               std::abs(travel - dx * F11_DT) <= .5 * delta * F11_DT + eps &&
+               std::abs(travel - dy * F11_DT) <= .5 * delta * F11_DT + eps;
+    };
+    if ((prior.axes | active) & OT_SPEED_AXIS) {
+        const bool ramp = prior.axes & OT_SPEED_AXIS;
+        const double speed = ramp ? prior.speed_mps : pilot_.plan.speed;
+        const double accel = ramp ? prior.acceleration_mps2 : 0.;
+        if (!in_range(out.target_ground_speed_mps, 38., 77.) ||
+            !(std::abs(out.target_acceleration_mps2) <= speed_change_acceleration_mps2) ||
+            !reachable(speed, accel, out.target_ground_speed_mps, out.target_acceleration_mps2,
+                       speed_change_jerk_mps3))
+            return false;
+    }
+    if ((prior.axes & active) & OT_VERTICAL_AXIS)
+        return reachable(prior.height_m, prior.climb_mps, out.target_height_m,
+                         out.target_climb_mps, .5);
+    return true;
+}
+
 bool FlightController::confirms_turn(const SensorFrame& frame,
                                      const FlightOutput& out) const noexcept
 {
@@ -748,7 +837,7 @@ bool FlightController::confirms_turn(const SensorFrame& frame,
     const auto& lane = pilot_.lane[out.selected_lane];
     const auto& leg = plan.leg[out.leg];
     auto prior = lane.director;
-    wing::inherit_issued_speed(pilot_, prior);
+    wing::inherit_director_reference(pilot_, prior);
     const bool monitored = plan.wind_speed_margin_mps > 0. && out.route_phase == OT_ENROUTE &&
                            !out.launch.flags && leg.initial_h == leg.final_h &&
                            lane.control.wing.mode == OT_WING && !lane.control.wing.returning;
@@ -899,6 +988,7 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
     rotor.observe(result);
     rotor_ = rotor;
     output = publication(result);
+    output.fresh_readback_mask = result.votes & ~input.reused_feedback;
     output.rotor = decision.rotor;
     if (frame.thrust_limits) {
         const auto& limits = *frame.thrust_limits;

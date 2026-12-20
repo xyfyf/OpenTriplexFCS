@@ -45,6 +45,26 @@ Change only `roll_accel_rad_s2` in the example from `1.2` to `0.6`, then rebuild
 
 Follow two calls into the library. The example passes all three observations to [`FlightController::update`](../engineering/control/FlightController.cpp). [`Cycle::vote`](../runtime/src/PilotVote.cpp) selects one complete command. Run `ctest --test-dir "$b/client" -R '^installed_attitude$' --output-on-failure` to check the example.
 
+## Wing takeover in five lines
+
+After installing the library above, build [handover_client](../engineering/control/client/handover.cpp). It starts at cruise trim with fixed observations. On Windows use `cmake --build $client --target handover_client` and `& "$client/handover_client.exe"`.
+
+```sh
+cmake --build "$b/client" --target handover_client
+"$b/client/handover_client"
+```
+
+```text
+ 59  votes=7 fresh=7 lane=0 transfer energy=0.22125 accel=+0.0000
+ 60  votes=7 fresh=1 lane=0 transfer energy=0.22125 accel=+0.0000
+ 61  votes=7 fresh=6 lane=1 wing     energy=0.22500 accel=+0.0000
+401  votes=7 fresh=7 lane=1 wing     energy=1.00000 accel=-0.0030
+402  votes=5 fresh=5 lane=0 wing     energy=1.00000 accel=+0.0000
+```
+
+* `votes` identifies voters and `fresh` identifies those with new actuator readback. Lanes 0, 1 and 2 contribute 1, 2 and 4. All three vote at frame 60, but only lane 0 updates. At frame 61 lanes 1 and 2 update and the mode becomes `wing`. The longitudinal wing share `energy` is still only 22.5%. The rotor law supplies the remainder.
+* Frame 401 requests 60 m/s true airspeed. Lanes 1 and 2 estimate a slight headwind and lane 0 a slight tailwind. Remove lane 1 at frame 402. Lane 0 starts from the previous published acceleration. At 5 ms per frame and a jerk limit of 0.6 m/s³, reference acceleration `accel` may change by at most 0.003 m/s².
+
 ## Build the controller only
 
 Use CMake 3.20+, Ninja, a C++20 compiler. From the repository root, build the library, test it with fixed sensor inputs and consume its installed headers and archive from a second project.
@@ -372,6 +392,10 @@ Each lane starts from the previous winning weights and uses its own inertial, ai
 The same readback rule applies to outbound conversion and cruise proposals. A lane reusing readback cannot increase forward nacelle tilt or its wing-borne longitudinal, roll or heading authority. The rule also applies with the default PID gains. The unit test supplies 59 new observations that qualify for wing takeover. Reusing sample 59 leaves acquisition pending, and the next qualifying sample completes the dwell. A separate branch reduces measured wing support with the same reused readback and checks that authority can still decrease. [Fixed-input unit test](../engineering/control/test_wing.cpp)
 
 Read `out.rates.schedule` for desired and issued weights and limiting flags. `out.rates.axis` exposes the P, I, D, feed-forward and gyroscopic contributions. Each lane's integral after the vote is in `out.feedback.lane[i].integral_rad_s2`, alongside `rate_schedule_flags` for reused readback. Rebuild the library and clients together. [Controller unit test](../engineering/control/test_rate_release.cpp)
+
+In the [triplex vote](../runtime/src/PilotVote.cpp), increasing forward tilt, wing authority or scheduled PID weights, or first entering wing mode during outbound conversion or cruise, requires fresh observations from the winner and at least one other voter in this frame. Inspect `fresh_readback_mask`. When too few new samples are available before allocation, `OT_TRANSFER_PAUSED` indicates the hold. With scheduling enabled, `OT_RATE_SCHEDULE_REUSED_READBACK` identifies only lanes actually reusing a sample. If the final group shrinks and an advancing proposal loses that backing, the vote returns `NoConsensus`. The caller must not reuse an old output.
+
+Conversion cannot advance on just two strictly alternating 100 Hz buses. Return and hover release have separate timing rules. Rebuild both library and clients after the public structure changes.
 
 ## Fixed-wing selections
 

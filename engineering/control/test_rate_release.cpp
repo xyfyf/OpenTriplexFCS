@@ -156,6 +156,7 @@ struct Release {
         }
         assert(producer.update(frame, out).accepted());
         assert(out.voting_mask == votes && out.selected_lane < lane_count);
+        assert(out.fresh_readback_mask == (votes & ~reused));
         assert(votes & (1u << out.selected_lane));
         assert(out.rates.active == 1u && out.rates.frame == frame.number);
         assert(reviewer.confirms_attitude(frame, out));
@@ -355,6 +356,67 @@ void repeated_actuator_observations()
     t.commit();
 }
 
+void mixed_readbacks()
+{
+    for (bool scheduled : {false, true}) {
+        const auto prepare = [](Release& t) {
+            for (unsigned k = 0; k < 59u; ++k) {
+                t.produce();
+                t.commit();
+            }
+            assert(t.out.mode == OT_TRANSFER);
+        };
+        for (unsigned i = 0; i < lane_count; ++i) {
+            const unsigned bit = 1u << i;
+            const unsigned pair = 7u ^ bit;
+            for (bool degraded : {false, true}) {
+                Release t(scheduled);
+                prepare(t);
+                const unsigned excluded = 1u << ((i + 1u) % lane_count);
+                const unsigned votes = degraded ? (7u ^ excluded) : 7u;
+                if (degraded)
+                    t.frame.lanes[(i + 1u) % lane_count].qualified = false;
+                // The only new observation belongs to lane i. In the degraded
+                // case the excluded lane also reports a new timestamp.
+                t.produce(votes, votes & pair);
+                assert(t.out.protection_flags & OT_TRANSFER_PAUSED);
+                if (scheduled) {
+                    const auto flags = t.out.feedback.lane[i].rate_schedule_flags;
+                    assert(flags & OT_RATE_SCHEDULE_HELD);
+                    assert(!(flags & OT_RATE_SCHEDULE_REUSED_READBACK));
+                }
+                t.reject([](auto& x) { x.fresh_readback_mask = x.voting_mask; });
+                t.reject([](auto& x) { x.energy_weight += .001; });
+                t.reject([](auto& x) { x.mode = OT_WING; });
+                assert(t.out.mode == OT_TRANSFER);
+                assert(t.out.energy_weight <= t.previous.energy_weight);
+                assert(t.out.bank_weight <= t.previous.bank_weight);
+                assert(t.out.heading_weight <= t.previous.heading_weight);
+                assert(t.out.command.tilt_radians[0] <= t.previous.command.tilt_radians[0]);
+                t.commit();
+                t.produce(votes);
+                assert(t.out.mode == OT_WING);
+                near(t.out.energy_weight, t.previous.energy_weight + .75 * dt);
+                t.commit();
+            }
+            Release t(scheduled);
+            prepare(t);
+            t.produce(7u, bit);
+            assert(t.out.mode == OT_WING && (pair & (1u << t.out.selected_lane)));
+            assert(t.out.energy_weight > t.previous.energy_weight);
+            auto missing = t.frame;
+            const auto peer = pair ^ (1u << t.out.selected_lane);
+            for (unsigned j = 0; j < lane_count; ++j)
+                if (peer & (1u << j))
+                    missing.lanes[j].readback_time_us -= FlightController::period_us;
+            auto forged = t.out;
+            forged.fresh_readback_mask ^= peer;
+            assert(!t.reviewer.confirms_rate(missing, forged));
+            t.commit();
+        }
+    }
+}
+
 void invalid_configuration()
 {
     Release disabled(false);
@@ -382,4 +444,5 @@ int main()
     profile_and_defaults();
     cruise_and_handover();
     repeated_actuator_observations();
+    mixed_readbacks();
 }

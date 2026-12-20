@@ -128,14 +128,15 @@ double level_tas_floor(const F11Sense& m) noexcept
     return speed_margin * std::sqrt(m.mass * g / lift) / projection;
 }
 
-void inherit_issued_speed(const F11Pilot& pilot, OtModeState& next) noexcept
+void inherit_director_reference(const F11Pilot& pilot, OtModeState& next) noexcept
 {
     if (!pilot.yaw.active || pilot.last_selected >= 3u)
         return;
     const auto& prior = pilot.lane[pilot.last_selected].director;
-    const bool managed = pilot.plan.wind_speed_margin_mps > 0. &&
-                         ((prior.axes | next.axes) & (OT_SPEED_AXIS | OT_VERTICAL_AXIS));
-    if (!prior.wind_active && !next.wind_active && !managed)
+    // A manual TAS or heading selection also depends on the local wind.
+    // Starting from a losing ramp would spend more than one tick of jerk
+    // on voter change, even when automatic wind control is disabled.
+    if (!prior.axes && !next.axes && !prior.wind_active && !next.wind_active)
         return;
     // Only published references cross lanes. Do not replace this lane's
     // corridor/gate latch, sensor history or control integrators.
