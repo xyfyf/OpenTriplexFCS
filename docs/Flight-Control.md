@@ -369,6 +369,8 @@ Set `FlightPlan::rate_schedule` to interpolate roll, pitch and yaw gains across 
 
 Each lane starts from the previous winning weights and uses its own inertial, air-data and actuator observations. When its readback timestamp equals its last accepted timestamp, that lane can only keep or decrease its wing weight. Fresh air data and support measurements can still drive a bounded reduction. New valid readback permits at most one cycle of growth.
 
+The same readback rule applies to outbound conversion and cruise proposals. A lane reusing readback cannot increase forward nacelle tilt or its wing-borne longitudinal, roll or heading authority. The rule also applies with the default PID gains. The unit test supplies 59 new observations that qualify for wing takeover. Reusing sample 59 leaves acquisition pending, and the next qualifying sample completes the dwell. A separate branch reduces measured wing support with the same reused readback and checks that authority can still decrease. [Fixed-input unit test](../engineering/control/test_wing.cpp)
+
 Read `out.rates.schedule` for desired and issued weights and limiting flags. `out.rates.axis` exposes the P, I, D, feed-forward and gyroscopic contributions. Each lane's integral after the vote is in `out.feedback.lane[i].integral_rad_s2`, alongside `rate_schedule_flags` for reused readback. Rebuild the library and clients together. [Controller unit test](../engineering/control/test_rate_release.cpp)
 
 ## Fixed-wing selections

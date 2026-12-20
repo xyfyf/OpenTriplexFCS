@@ -394,6 +394,10 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
     const auto& reported = y->wing.rotor;
     const bool returning = y->wing.mode == OT_RELOAD || y->wing.mode == OT_DECELERATE ||
                            (y->wing.reload.flags & OT_RELOAD_RELEASE);
+    const unsigned intent = flight->request.intent;
+    const bool hold_tilt =
+        returning ||
+        (flight->request.repeated_feedback && (intent == OT_OUTBOUND || intent == OT_CRUISE));
     if (!opentriplex::rotor_support(*m, *last, expected, flight->thrust_limits) ||
         reported.active != 1u || reported.can_support != expected.can_support ||
         reported.tilt_ceiling != expected.tilt_ceiling ||
@@ -401,7 +405,7 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
         reported.combined_fraction != expected.combined_fraction ||
         reported.thrust_bound_n != expected.thrust_bound_n ||
         y->wing.tilt_ceiling > expected.tilt_ceiling ||
-        (returning && y->wing.tilt_ceiling > last->tilt[0]) ||
+        (hold_tilt && y->wing.tilt_ceiling > last->tilt[0]) ||
         ((!expected.can_support ||
           (flight->request.min_projected_support > 0. &&
            expected.combined_fraction < flight->request.min_projected_support)) &&
@@ -435,7 +439,7 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
             return false;
         if (change < -thrust_step - 1.e-9 && a->thrust[i] != cap && !(m->unavailable & (1u << i)))
             return false;
-        if ((returning && a->tilt[i] > last->tilt[i]) ||
+        if ((hold_tilt && a->tilt[i] > last->tilt[i]) ||
             fabs(a->tilt[i] - last->tilt[i]) > step + 1.e-12 ||
             a->tilt[i] > fmax(y->wing.tilt_ceiling, last->tilt[i] - step) + 1.e-12)
             return false;

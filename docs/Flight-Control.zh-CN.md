@@ -369,6 +369,8 @@ frame.rotor = {.issued_frame = frame.number, .action = RotorAction::Hold};
 
 每路从上一帧获选权重开始计算，独立使用本路的惯性、空速和执行器读数。回读时间戳与该路上一帧相同时，本轮禁止增加固定翼权重。若新的空速或承载读数显示余量下降，权重仍可按下降速率回退。下一份有效的新回读最多恢复一个周期的增量。
 
+前转和巡航的候选指令也受这条回读规则约束。某一路复用旧读回时，该路不能增加短舱前倾，也不能增加固定翼纵向、滚转或航向控制权。即使采用默认 PID 参数，这条规则也生效。单测先送入 59 份满足接管条件的新样本。沿用第 59 份时保持等待，有效的新样本到达后才完成第 60 次确认。另一个分支在同一份旧回读下减少机翼承载，确认控制权仍可回退。[固定输入单测](../engineering/control/test_wing.cpp)
+
 排查单帧时，查看 `out.rates.schedule` 的目标权重、发布权重和限制标志，再查 `out.rates.axis` 的 P、I、D、前馈和惯性耦合力矩。表决后的各路积分见 `out.feedback.lane[i].integral_rad_s2`。同一行的 `rate_schedule_flags` 标记该路是否复用了回读。需要一起重编库和使用方。[控制器单测](../engineering/control/test_rate_release.cpp)
 
 ## 固定翼选模

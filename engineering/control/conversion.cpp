@@ -90,13 +90,14 @@ void release(OtWing& s)
 }
 } // namespace
 
-static bool coordinate(OtWing& s, const OtWingInput& x, OtWingCommand& y, AllocationHold hold)
+static bool coordinate(OtWing& s, const OtWingInput& x, OtWingCommand& y, AllocationHold hold,
+                       bool readback_hold)
 {
     // Relinquish wind-triangle heading control before bank guidance
     // when measured sideslip exceeds the range of the local model.
     const double lateral = s.blend * ramp(x.tilt_min, 1., 1.40) * ramp(x.support, .55, .80);
     const double heading = lateral * (1. - ramp(fabs(x.beta), .10, .22));
-    const bool freeze = x.request.pause_transfer || hold != AllocationHold::None;
+    const bool freeze = readback_hold || x.request.pause_transfer || hold != AllocationHold::None;
     const double lateral_rise = freeze ? 0. : .90 * dt;
     const double heading_rise = freeze ? 0. : .65 * dt;
     s.lateral_blend = clamp(
@@ -108,7 +109,8 @@ static bool coordinate(OtWing& s, const OtWingInput& x, OtWingCommand& y, Alloca
     return reserve_turn_authority(s, x, y);
 }
 
-static bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y, AllocationHold hold)
+static bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y, AllocationHold hold,
+                     bool readback_hold)
 {
     const unsigned intent = x.request.intent;
     const bool from_wing =
@@ -185,7 +187,7 @@ static bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y, Allocati
                                                                             : OT_ACCELERATE;
             if (!unloaded)
                 s.stable = 0u;
-            else if (!x.request.repeated_feedback)
+            else if (!readback_hold)
                 s.stable = increment(s.stable, acquisition);
             // Do not wait for the full outbound timeout if vertical
             // support is persistently inadequate during load transfer.
@@ -236,10 +238,11 @@ static bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y, Allocati
         goal = fmin(s.blend, fmin(capacity, unpaid));
         s.measured_reload = 1u;
     }
-    // A modelled lift shortfall blocks any increase. A signed allocation
+    // A reused readback cannot confirm additional wing control authority.
+    // Fresh air data can still withdraw it. A signed allocation
     // residual blocks full acquisition but retains bounded transfer control
     // so a command in the corrective direction can unwind the integrators.
-    if (hold != AllocationHold::None || x.request.pause_transfer || flow_limited ||
+    if (readback_hold || hold != AllocationHold::None || x.request.pause_transfer || flow_limited ||
         (y.flags & (OT_LIFT_FORECAST | OT_ROTOR_SHORTFALL)) || (hold_transfer && s.mode == OT_WING))
         goal = fmin(goal, s.blend);
     s.blend = clamp(s.blend + clamp(goal - s.blend, -1.25 * dt, .75 * dt), 0., 1.);
@@ -251,8 +254,8 @@ static bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y, Allocati
         // Do not continue increasing tilt against a lagged station.
         // Initial acceleration is possible at zero indicated airspeed.
         y.tilt_ceiling = .55 + (half_pi - .55) * ramp(y.reserve, .28, 1.04);
-        if (hold == AllocationHold::Moments || x.request.pause_transfer || lag || s.returning ||
-            flow_limited || ((incidence || hold_transfer) && x.tilt_min > .50))
+        if (readback_hold || hold == AllocationHold::Moments || x.request.pause_transfer || lag ||
+            s.returning || flow_limited || ((incidence || hold_transfer) && x.tilt_min > .50))
             y.tilt_ceiling = fmin(y.tilt_ceiling, x.tilt_command);
         if (s.returning)
             y.tilt_ceiling = fmin(y.tilt_ceiling, 1.20);
@@ -311,7 +314,9 @@ bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, A
     if (!observe_wind(s.wind_history, x, gap, y.wind_response))
         return false;
     protect_flow(s, x, y, !s.started || gap);
-    if (!schedule(s, x, y, hold))
+    const bool readback_hold = x.request.repeated_feedback &&
+                               (x.request.intent == OT_OUTBOUND || x.request.intent == OT_CRUISE);
+    if (!schedule(s, x, y, hold, readback_hold))
         return false;
     if (bool(x.request.pair_release) != bool(y.reload.flags & OT_RELOAD_PAIRED) ||
         bool(x.request.defer_release) != bool(y.reload.flags & OT_RELOAD_PEER))
@@ -332,7 +337,7 @@ bool advance_wing(OtWing *state, const OtWingInput *input, OtWingCommand *out, A
         s.stable = 0;
         y.flags &= ~static_cast<unsigned>(OT_WAIT_STABLE);
     }
-    if (!coordinate(s, x, y, hold))
+    if (!coordinate(s, x, y, hold, readback_hold))
         return false;
     s.started = 1;
     s.frame = x.request.frame;

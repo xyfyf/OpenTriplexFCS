@@ -318,11 +318,16 @@ void repeated_actuator_observations()
     const auto expected = OT_RATE_SCHEDULE_ACTIVE | OT_RATE_SCHEDULE_HELD |
                           OT_RATE_SCHEDULE_REUSED_READBACK;
     assert(held.flags == expected);
+    assert(t.out.energy_weight == t.previous.energy_weight);
+    assert(t.out.bank_weight == t.previous.bank_weight);
+    assert(t.out.heading_weight == t.previous.heading_weight);
+    for (unsigned station = 0; station < t.trim.tilt_radians.size(); ++station)
+        assert(t.out.command.tilt_radians[station] <= t.previous.command.tilt_radians[station]);
     for (unsigned i = 0; i < lane_count; ++i) {
         const auto& lane = t.out.feedback.lane[i];
         assert(lane.rate_schedule_flags == expected);
         for (unsigned axis = 0; axis < 3u; ++axis) {
-            assert(held.goal[axis] > held.origin.weight[axis]);
+            assert(held.goal[axis] >= held.origin.weight[axis]);
             assert(lane.rate_history.weight[axis] == held.origin.weight[axis]);
         }
     }
@@ -338,9 +343,15 @@ void repeated_actuator_observations()
 
     t.produce();
     assert(!(t.out.rates.schedule.flags & OT_RATE_SCHEDULE_REUSED_READBACK));
-    for (unsigned axis = 0; axis < 3u; ++axis)
-        near(t.out.rates.schedule.issued.weight[axis],
-             t.out.rates.schedule.origin.weight[axis] + dt * schedule.rise_per_s);
+    assert(t.out.energy_weight > t.previous.energy_weight);
+    assert(t.out.bank_weight > t.previous.bank_weight);
+    assert(t.out.heading_weight > t.previous.heading_weight);
+    const auto& resumed = t.out.rates.schedule;
+    for (unsigned axis = 0; axis < 3u; ++axis) {
+        assert(resumed.issued.weight[axis] > resumed.origin.weight[axis]);
+        near(resumed.issued.weight[axis],
+             std::min(resumed.goal[axis], resumed.origin.weight[axis] + dt * schedule.rise_per_s));
+    }
     t.commit();
 }
 

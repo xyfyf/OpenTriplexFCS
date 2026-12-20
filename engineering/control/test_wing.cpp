@@ -466,6 +466,38 @@ static void protection(void)
     assert(y.mode == OT_RELOAD && !(y.flags & OT_WAIT_STABLE) && !s.stable && s.blend == 0.);
 }
 
+static void repeated_readback_holds_transfer()
+{
+    auto x = cruise();
+    OtWing s{};
+    x.request.intent = OT_OUTBOUND;
+    for (unsigned i = 0; i < 59u; ++i)
+        assert(tick(&s, &x).mode == OT_TRANSFER);
+    const auto before = s;
+
+    x.request.repeated_feedback = 1u;
+    const auto held = tick(&s, &x);
+    assert(held.mode == OT_TRANSFER && s.stable == 59u);
+    assert(held.blend == before.blend && held.lateral_blend == before.lateral_blend &&
+           held.heading_blend == before.heading_blend);
+    assert(held.tilt_ceiling <= x.tilt_command);
+
+    // Air data may still expose a loss of support on the next frame.
+    auto weak = x;
+    auto unloading = s;
+    weak.support = .50;
+    const auto reduced = tick(&unloading, &weak);
+    assert(!unloading.stable && reduced.blend < held.blend);
+    assert(reduced.lateral_blend < held.lateral_blend && reduced.heading_blend < held.heading_blend);
+    assert(reduced.tilt_ceiling <= held.tilt_ceiling);
+
+    x.request.repeated_feedback = 0u;
+    const auto acquired = tick(&s, &x);
+    assert(acquired.mode == OT_WING && s.stable == 60u);
+    assert(acquired.blend > held.blend && acquired.blend - held.blend <= .003750000001);
+    assert(acquired.tilt_ceiling > held.tilt_ceiling);
+}
+
 int main(void)
 {
     static const char *const names[] = {"rotor",  "accelerate", "transfer", "wing",
@@ -477,6 +509,7 @@ int main(void)
     orbit();
     invalid();
     transition();
+    repeated_readback_holds_transfer();
     loss_and_timeout();
     energy();
     protection();

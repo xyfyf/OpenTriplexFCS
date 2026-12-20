@@ -872,12 +872,13 @@ bool managed_control(const F11Law& before, const F11Sense& sample, const Airfram
         if (!managed_candidate(before, sample, air, reference, flight, Hold::Moments, next, result))
             return false;
     }
-    if (result.moment_hold) {
-        if (opentriplex::advances_transfer(old, result.wing, flight.previous.tilt[0],
-                                           result.command.tilt[0]) ||
-            (candidate.mode != OT_WING && candidate.stable))
-            return false;
-    }
+    if ((result.moment_hold || (outbound && flight.request.repeated_feedback &&
+                               candidate.mode != OT_FALLBACK)) &&
+        opentriplex::advances_transfer(old, result.wing, flight.previous.tilt[0],
+                                       result.command.tilt[0]))
+        return false;
+    if (result.moment_hold && candidate.mode != OT_WING && candidate.stable)
+        return false;
     opentriplex::confirm_rotor_release(old, next.wing, result);
     return f11_publication_ok(&sample, &flight, &result);
 }
