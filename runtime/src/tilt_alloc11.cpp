@@ -57,14 +57,15 @@ static bool solve_free(double b[4][N], const double d[4], const int fixed[N], co
     }
     return true;
 }
-bool f11_allocate(const F11Problem *p, double solution[N], double residual[4], unsigned *iterations)
+static bool solve_box(const F11Problem *p, double solution[N], double residual[4],
+                      unsigned *iterations, double surface_scale)
 {
     if (!p || !solution || !residual || !iterations)
         return false;
     double b[4][N], d[4], scale[N], u[N] = {}, lo[N], hi[N];
     int fixed[N] = {};
     for (unsigned j = 0; j < N; j++) {
-        scale[j] = j < 6 ? 1800. : .32;
+        scale[j] = j < 6 ? 1800. : surface_scale;
         double min = j < 6 ? 0. : -.6, max = j < 6 ? 7000. : .6;
         if (!valid(p->lo[j], min, max) || !valid(p->hi[j], p->lo[j], max) ||
             !valid(p->preference[j], min, max))
@@ -170,3 +171,19 @@ bool f11_allocate(const F11Problem *p, double solution[N], double residual[4], u
     }
     return false;
 }
+
+bool f11_allocate(const F11Problem *p, double solution[N], double residual[4], unsigned *iterations)
+{
+    return solve_box(p, solution, residual, iterations, .32);
+}
+
+#if defined(OT_RATE_PID) && OT_RATE_PID
+bool f11_allocate_scheduled(const F11Problem *p, double priority, double *solution,
+                            double *residual, unsigned *iterations)
+{
+    // Scaling a column changes only the travel cost in the augmented
+    // solve. Bounds, requested wrench and physical residuals stay in SI.
+    return valid(priority, 0., 1.) &&
+           solve_box(p, solution, residual, iterations, .32 * (1. + priority));
+}
+#endif

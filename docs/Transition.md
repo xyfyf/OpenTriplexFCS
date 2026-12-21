@@ -16,6 +16,24 @@
 
 Read the selected lane's diagnostics in [FlightOutput](../engineering/control/FlightController.hpp) and `FlightOutput::wing`. They describe the accepted command and its estimates. A successful software publication cannot confirm actual motion.
 
+## From staggered readback to a turn command
+
+1. **Can conversion advance?** If A updates first and waits, B can complete the pair on the next tick and offer its entire command. Check `fresh_readback_mask` and `carried_readback_mask`. The [voting rules](Flight-Control.md) also apply with default gains.
+2. **Which actuators produce the moments?** Set `plan.schedule_allocation = true` before starting. The default is off to preserve earlier examples. The [allocator](../runtime/src/tilt_alloc11.cpp) solves for six thrust values and four surface angles together. Wing support is measured and nacelle travel is scheduled upstream. The [surface preference](../runtime/src/Effectiveness.cpp) rises smoothly across 400–2000 Pa of dynamic pressure, 0.65–1.46 rad of minimum measured tilt and 35–85% wing support. The least established of longitudinal, roll and heading authority also limits it. A readback hold, return or flow limit removes the extra preference. Thrust, deflection, travel and residual limits stay unchanged. `surface_priority` describes solver preference and cannot be read as a fraction of delivered torque. The [two yaw directions](../engineering/control/test_moment_transfer.cpp) check for a larger tail split and smaller thrust spread at the same demand.
+3. **What if tailwind builds in a turn?** After wing acquisition, the [wind response](../engineering/control/WindResponse.cpp) looks ahead 0.75 s and deducts losses already measured by the pitot trend. As the forecast lift ratio falls from 1.18 to 1.08, it raises the airspeed floor by up to 3 m/s. Measured overspeed takes precedence. Missing or unqualified timed wind adds no reserve. In the [55 m/s case](../engineering/control/test_wind_response.cpp), tailwind builds at 4 m/s² and `wing.wind_response.gust_reserve_mps` reaches 3. Total energy control asks for more propulsion, available lift limits the coordinated turn and climb demand does not increase. [Triplex review](../engineering/control/test_wind_release.cpp) rejects a modified reserve.
+
+## One stopped motor or one jammed nacelle
+
+The normal route still rejects these faults. The separate [RecoveryController](../engineering/control/RecoveryController.cpp) returns a research proposal with `OT_FALLBACK` and `OT_NO_AUTHORITY`. It has no route publication path. The caller independently qualifies sampling times and confirms the fault, then supplies the previous common command and first frame number. Each tick requires fresh readback from at least two lanes agreeing on the configuration and single fault. The controller captures initial altitude, ground speed and track. Fault changes and rejoining voters are excluded. Rejection preserves history. Never reuse an earlier output after rejection.
+
+| [Fixed cruise input](../engineering/control/client/recovery.cpp), 2400 kg at 60 m/s | Result |
+|---|---|
+| Motor 1, 2, 4 or 5 stopped, counting from zero | Zero failed thrust, hold healthy nacelles and redistribute thrust and surface travel |
+| Outer motor 0 or 3 stopped | Reject the proposal because the single-tick yaw residual exceeds 50 N·m |
+| Any one nacelle stuck 0.02 rad from horizontal | Hold its measured angle and move the others toward it by at most 0.0015 rad per 5 ms |
+
+Each voter reconstructs force and moment residuals from the winning command and updates its own PID integral. Dynamic pressure and bank cap wing support. Rotor support uses the less favorable vertical force over measured and commanded travel. Combined support below 95% of weight blocks acceptance. The [test](../engineering/control/test_single_fault.cpp) checks 16 successive ticks for feasible cases using the last command as the next readback. This omits actuator delay. Sustained stability, diversion and full-envelope fault control remain unverified.
+
 ## Why pause braking when measured support equals weight?
 
 Open case 5 in the [fixed-input examples](../engineering/control/client/transition.cpp). The wing reports 95% of weight and the rotors report 5%. The example deliberately pairs this lift reading with a low axial airspeed of 28 m/s to test how much wing support the controller trusts.

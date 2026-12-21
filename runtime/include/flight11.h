@@ -41,6 +41,8 @@ typedef struct {
     unsigned defer_moments; /* pilot may request a conservative retry, never a release */
     OtAttitudeLimits attitude_limits;
     OtRateSchedule rate_schedule;
+    unsigned schedule_allocation;
+    unsigned bounded_recovery; /* isolated single-fault study, never a route publication */
 } F11Flight;
 
 /* One angular acceleration demand, before the allocation residual is
@@ -208,6 +210,7 @@ typedef struct {
     unsigned moment_hold;
     OtAttitudeReport attitude_profile;
     F11RateReport rates;
+    double surface_priority;
 #endif
 } F11Action;
 typedef struct {

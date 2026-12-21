@@ -3,6 +3,7 @@
 #include "PilotCycle.hpp"
 #if defined(OT_RATE_PID) && OT_RATE_PID
 #include "ThrustBounds.hpp"
+#include "DepartureInternal.hpp"
 #include "AttitudeCommand.hpp"
 #include "RateSchedule.hpp"
 #include "wing_internal.h"
@@ -121,6 +122,9 @@ unsigned f11_pilot_step(F11Pilot *s, const F11PilotInput *sample, F11PilotOutput
 void Cycle::commit(F11Pilot& state, F11PilotOutput& output) const
 {
     const auto *chosen = &candidates[ballot.selected];
+    const auto& request = chosen->target.request;
+    const bool forward = request.intent == OT_OUTBOUND || request.intent == OT_CRUISE;
+    const unsigned carried = forward && ballot.votes == state.last_votes ? carry(state, input) : 0u;
     const F11PilotOutput reply = {.frame = state.next,
                                   .sensed = sensed,
                                   .computed = computed,
@@ -134,7 +138,20 @@ void Cycle::commit(F11Pilot& state, F11PilotOutput& output) const
                                   .action = chosen->action,
                                   .guidance = chosen->guidance,
                                   .resynchronized = resynchronized & computed,
-                                  .feedback = feedback};
+                                  .feedback = feedback,
+                                  .carried_readback = carried};
+    state.pending_readback = 0u;
+    state.pending_launch = 0u;
+    const unsigned fresh = ballot.votes & ~input.reused_feedback;
+    if (request.await_readback_pair && !brake && ballot.votes != 7u && fresh && !pair(fresh) &&
+        !(chosen->action.wing.flags & (OT_RETURN_LATCH | OT_TRANSFER_PAUSED))) {
+        const unsigned i = fresh == 1u ? 0u : fresh == 2u ? 1u : 2u;
+        state.pending_readback = fresh;
+        const auto count = state.lane[i].route.launch.stable_samples;
+        state.pending_launch = count + 1u == opentriplex::departure::release_dwell &&
+                               next[i].route.launch.stable_samples == count;
+        state.pending_measurement = input.lane[i].feedback;
+    }
     memcpy(state.lane, next, sizeof next);
     state.previous = chosen->action.command;
     state.yaw = next[ballot.selected].control.yaw;

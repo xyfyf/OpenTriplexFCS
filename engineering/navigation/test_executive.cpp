@@ -154,6 +154,27 @@ void readback_pair_hold()
     }
 }
 
+void staggered_feedback()
+{
+    static FlightExecutive executive;
+    initialize(executive);
+    Publication out{};
+    for (unsigned k = 0; k < 9u; ++k) {
+        const auto now = (k + 1u) * step;
+        auto sample = frame(k, now);
+        sample.lanes[2].feedback.qualified = false;
+        if (k)
+            sample.lanes[k % 2u].feedback.time_us = now - step;
+        const auto next = executive.prepare(sample);
+        assert(next.ready());
+        const auto result = executive.publish(permit(next.ticket, now), now + 3300u, out);
+        assert(result.published() && out.flight.voting_mask == 3u);
+        assert(out.flight.fresh_readback_mask == (k == 0u ? 3u : k % 2u ? 1u : 2u));
+        assert(out.flight.carried_readback_mask == (k && !(k % 2u) ? 1u : 0u));
+        assert(bool(out.flight.protection_flags & OT_READBACK_HOLD) == bool(k % 2u));
+    }
+}
+
 void airborne_hold()
 {
     static FlightExecutive executive;
@@ -307,6 +328,7 @@ int main()
     require_cruise_review();
     staged_commit();
     readback_pair_hold();
+    staggered_feedback();
     airborne_hold();
     rejection_is_atomic();
     feedback_and_navigation();

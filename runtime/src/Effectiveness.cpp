@@ -36,3 +36,23 @@ void populate_effectors(const F11Sense& m, double qs, F11Problem& p) noexcept
     }
 }
 } // namespace opentriplex
+
+#if defined(OT_RATE_PID) && OT_RATE_PID
+double f11_surface_priority(const F11Sense& m, const OtWingCommand& wing)
+{
+    constexpr unsigned blocked = OT_FLOW_LIMIT | OT_FLOW_CAUTION | OT_TILT_LAG |
+                                 OT_LIFT_FORECAST | OT_ROTOR_SHORTFALL | OT_READBACK_HOLD |
+                                 OT_NO_AUTHORITY | OT_RETURN_LATCH | OT_TRANSFER_PAUSED;
+    if ((wing.mode != OT_TRANSFER && wing.mode != OT_WING) || (wing.flags & blocked) ||
+        m.unavailable || m.jammed || m.locked_surface || m.supply_lost)
+        return 0.;
+    double least = F11_HALF_PI;
+    for (double tilt : m.feedback.tilt)
+        least = fmin(least, tilt);
+    const double pressure = .5 * m.density * m.speed * m.speed;
+    // The tail shares pitch and yaw. Use the least established axis.
+    const double authority = fmin(wing.blend, fmin(wing.lateral_blend, wing.heading_blend));
+    return authority * smooth(pressure, 400., 2000.) * smooth(least, .65, 1.46) *
+           smooth(m.wing_fraction, .35, .85);
+}
+#endif

@@ -88,6 +88,9 @@ typedef struct {
     OtRateHistory rate_history;
     unsigned last_selected; /* owner of the last published automatic speed reference */
     unsigned last_votes;    /* supporters of this exact command, not all computed lanes */
+    unsigned pending_readback; /* one unused observation from a two-lane hold */
+    unsigned pending_launch; /* final departure observation was deferred */
+    F11Actuators pending_measurement;
 } F11Pilot;
 /* One row per non-isolated tracking lane. With overlapping pairs the
  * unselected edge's third lane remains hot without earning a vote.
@@ -120,6 +123,7 @@ typedef struct {
     OtModeReport guidance;
     unsigned resynchronized; /* shadow restart only, still quarantined */
     F11IssuedFeedback feedback;
+    unsigned carried_readback;
 } F11PilotOutput;
 
 #ifdef __cplusplus

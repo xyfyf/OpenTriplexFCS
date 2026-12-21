@@ -6,6 +6,7 @@
 
 namespace wing
 {
+[[nodiscard]] double gust_reserve(const OtWingCommand& y) noexcept;
 // One observation per advancing control release. The wind sample itself
 // may repeat. A disabled clock clears the trend and its history.
 [[nodiscard]] bool observe_wind(OtWindHistory& history, const OtWingInput& sample, bool gap,

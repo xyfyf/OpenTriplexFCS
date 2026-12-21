@@ -389,15 +389,17 @@ frame.rotor = {.issued_frame = frame.number, .action = RotorAction::Hold};
 
 每路从上一帧获选权重开始计算，独立使用本路的惯性、空速和执行器读数。回读时间戳与该路上一帧相同时，本轮禁止增加固定翼权重。若新的空速或承载读数显示余量下降，权重仍可按下降速率回退。下一份有效的新回读最多恢复一个周期的增量。
 
-前转和巡航的候选指令也受这条回读规则约束。某一路复用旧读回时，该路不能增加短舱前倾，也不能增加固定翼纵向、滚转或航向控制权。即使采用默认 PID 参数，这条规则也生效。单测先送入 59 份满足接管条件的新样本。沿用第 59 份时保持等待，有效的新样本到达后才完成第 60 次确认。另一个分支在同一份旧回读下减少机翼承载，确认控制权仍可回退。[固定输入单测](../engineering/control/test_wing.cpp)
+单路复用旧回读时，默认暂停增加前倾角和固定翼控制权。[固定输入单测](../engineering/control/test_wing.cpp)先送入 59 份满足接管条件的新样本。沿用第 59 份时保持等待，有效的新样本到达后才完成第 60 次确认。机翼承载降低时，即便回读没有更新，控制权仍可回退。下文说明两路错相时怎样配对。
 
 排查单帧时，查看 `out.rates.schedule` 的目标权重、发布权重和限制标志，再查 `out.rates.axis` 的 P、I、D、前馈和惯性耦合力矩。表决后的各路积分见 `out.feedback.lane[i].integral_rad_s2`。同一行的 `rate_schedule_flags` 标记该路是否复用了回读。需要一起重编库和使用方。[控制器单测](../engineering/control/test_rate_release.cpp)
 
-在[三路表决](../runtime/src/PilotVote.cpp)中，前转和巡航要增加前倾角、三轴控制权或 PID 调度权重，或首次进入固定翼模式，要求获选通道和至少另一条支持通道在本帧都有新回读。查看 `fresh_readback_mask`。计算前已知新回读不足时，`OT_READBACK_HOLD` 提示暂停，`OT_RATE_SCHEDULE_REUSED_READBACK` 只标识实际复用的通道（启用调度时）。若最终支持组缩小后不再满足条件，仍有增量的候选会触发 `NoConsensus`，调用方不得沿用旧输出。
+[三路表决](../runtime/src/PilotVote.cpp)增加前倾角、固定翼控制权、PID 调度权重或首次进入固定翼模式时，获选通道必须有新回读。三路参与表决时，至少还有一条支持通道要在本帧更新。`fresh_readback_mask` 记录实际更新的投票通道，`OT_READBACK_HOLD` 表示等待配对。最终支持组不足时，仍有增量的候选会触发 `NoConsensus`，调用方不得沿用旧输出。
 
 起飞程序主动暂停会设置 `OT_TRANSFER_PAUSED`。正常等待回读时，第 19 次确认仍有效，下一份合格观测可以完成第 20 次起飞航段交接确认。若此时出现新的控制分配超限，确认会清零。见[完整输出测试](../engineering/navigation/test_executive.cpp)和[航段交接测试](../engineering/control/test_pilot.cpp)。
 
-仅剩两路且两条 100 Hz 总线严格交替时，前转无法继续。返转和悬停交接有各自的时序规则。更新公开结构后需同时重编译库和客户端。
+仅剩两路 100 Hz 总线严格交替更新时，同一对通道可跨相邻两个 5 毫秒周期配对一次。上一帧只有 A 更新且因缺少同伴而等待，本帧 B 更新，A 的时间戳和读数不变、年龄不超过 10 毫秒，B 才可用这对证据推进一次。`carried_readback_mask` 标出 A。A 的 PID 仍按重复回读处理。两路同时停更、换投票组或请求返转均不能沿用这份证据。[六种通道顺序测试](../engineering/control/test_rate_release.cpp)用首帧双新样本和 59 次配对，在第 119 帧完成第 60 次确认。返转和悬停交接有各自的时序规则。更新公开结构后需同时重编译库和客户端。
+
+联合分配、阵风保护和故障候选见[倾转控制说明](Transition.zh-CN.md)。完成本页开头的安装后，运行 `cmake --build "$b/client" --target recovery_client`，再运行 `"$b/client/recovery_client"`。Windows PowerShell 使用 `& "$client/recovery_client.exe"`。示例只打印候选和拒绝结果。
 
 ## 固定翼选模
 

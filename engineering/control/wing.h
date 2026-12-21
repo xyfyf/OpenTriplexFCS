@@ -96,6 +96,7 @@ typedef struct {
     double min_projected_support; /* nominal six-axis control, zero disables, otherwise .90..1 */
     unsigned heading_selected;    /* a selected heading already determines its ground track */
     unsigned await_readback_pair; /* transfer lacks two eligible new actuator observations */
+    unsigned carried_feedback; /* unused transfer evidence from the preceding hold */
 } OtFlightRequest;
 typedef struct {
     double north, east, vn, ve, wind_n, wind_e;
@@ -252,6 +253,7 @@ typedef struct {
     OtWindTrend trend;
     double axial_rate_mps2, tas_axial_rate_mps2, forecast_rate_mps2;
     double base_yaw_rad_s, requested_yaw_rad_s, correction_rad_s;
+    double gust_reserve_mps; /* additional TAS floor from a timed adverse wind trend */
 } OtWindResponse;
 /* Predicted reserve is a short trend extrapolation, not a guarantee.
  * Forces are normalized by mass. Positive climb acceleration is up. */

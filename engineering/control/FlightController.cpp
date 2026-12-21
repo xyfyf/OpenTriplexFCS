@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "FlightController.hpp"
+#include "FlightChecks.hpp"
 #include "wing_internal.h"
 #include "EnergyProtection.hpp"
 #include "CorridorProtection.hpp"
@@ -129,6 +130,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
         .selected_lane = result.selected,
         .voting_mask = result.votes,
         .isolated_mask = result.quarantine,
+        .carried_readback_mask = result.carried_readback,
         .crossing_rule = result.gate_rule,
         .realigned_mask = result.realigned,
         .resynchronized_mask = result.resynchronized,
@@ -153,6 +155,7 @@ FlightOutput publication(const F11PilotOutput& result) noexcept
         .energy_weight = transfer.blend,
         .bank_weight = transfer.lateral_blend,
         .heading_weight = transfer.heading_blend,
+        .surface_priority = action.surface_priority,
         .residual_thrust_n = action.residual[0],
         .residual_torque_nm = {action.residual[1], action.residual[2], action.residual[3]},
         .wing =
@@ -291,6 +294,7 @@ bool FlightPlan::geometry(OtRoute& route) const noexcept
     route.moment_floor = moment_floor;
     route.attitude_limits = attitude_limits;
     route.rate_schedule = rate_schedule;
+    route.schedule_allocation = schedule_allocation;
     route.entry = entry == Entry::Hover ? OT_FROM_HOVER : OT_FROM_CRUISE;
     route.speed = cruise_ground_speed_mps;
     route.loiter_radius = final_orbit_radius_m;
@@ -413,13 +417,33 @@ bool FlightController::reviewable(const SensorFrame& frame, const FlightOutput& 
     }
     if (fresh != out.fresh_readback_mask)
         return false;
+    double priority = 0.;
+    if (plan.schedule_allocation && !out.moment_hold) {
+        OtWingCommand wing{};
+        wing.mode = out.mode;
+        wing.flags = out.protection_flags;
+        wing.blend = out.energy_weight;
+        wing.lateral_blend = out.bank_weight;
+        wing.heading_blend = out.heading_weight;
+        priority = f11_surface_priority(estimate(frame.lanes[out.selected_lane], aircraft_,
+                                                 frame.release_us), wing);
+    }
+    if (out.surface_priority != priority)
+        return false;
+    const unsigned carried = out.carried_readback_mask;
+    if (carried && (carried != pilot_.pending_readback || out.voting_mask != pilot_.last_votes ||
+                    out.voting_mask == 7u || (fresh | carried) != out.voting_mask ||
+                    (fresh & carried) || !fresh || frame.request_return ||
+                    out.route_phase > OT_LOITER || (out.protection_flags & OT_READBACK_HOLD)))
+        return false;
+    const unsigned evidence = fresh | carried;
     // Reconstruct the evidence from the committed timestamps, including
     // when the optional gain tables are disabled. Return has its own dwell.
     const bool hold = out.protection_flags & OT_READBACK_HOLD;
     if (hold && out.route_phase > OT_LOITER)
         return false;
     if (out.route_phase <= OT_LOITER &&
-        (hold || !(fresh & (fresh - 1u)) || !(fresh & (1u << out.selected_lane)))) {
+        (hold || !(evidence & (evidence - 1u)) || !(fresh & (1u << out.selected_lane)))) {
         const auto& last = pilot_.lane[pilot_.last_selected].control.wing;
         if ((out.mode == OT_WING && last.mode != OT_WING) ||
             (out.launch.flags & OT_LAUNCH_ACQUIRED) || out.energy_weight > last.blend ||

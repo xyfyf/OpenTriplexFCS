@@ -35,6 +35,19 @@ double limit_growth(double previous, double goal) noexcept
 }
 } // namespace
 
+double gust_reserve(const OtWingCommand& y) noexcept
+{
+    const auto& r = y.wind_response;
+    if (!active(r) || y.mode != OT_WING || y.blend <= 0. || y.tas < 25. ||
+        (y.flags & (OT_RETURN_LATCH | OT_FRAME_GAP | OT_NO_AUTHORITY)))
+        return 0.;
+    // Reserve only the loss not yet visible in the pitot derivative.
+    // Use the same 750 ms horizon as the bank/climb lift forecast.
+    const double unseen = std::min(0., r.tas_axial_rate_mps2) - r.forecast_rate_mps2;
+    const double urgency = 1. - ramp(y.load.forecast_reserve, lift_margin, acquisition_margin);
+    return urgency * std::clamp(.75 * unseen, 0., 3.);
+}
+
 bool wind_steering_permitted(const OtWingInput& x, const OtWingCommand& y) noexcept
 {
     // Heading selection already converts an air direction to a ground path.
@@ -109,7 +122,8 @@ bool update_wind_heading(double& previous, const OtWingInput& x, OtWingCommand& 
 bool valid_wind_response(const OtWindResponse& r, double coordinated) noexcept
 {
     const double loss = std::min({0., r.tas_axial_rate_mps2, r.axial_rate_mps2});
-    return opentriplex::valid_wind_trend(r.trend) && bounded(r.axial_rate_mps2, 4. + 1.e-12) &&
+    return ok(r.gust_reserve_mps, 0., 3.) && (active(r) || r.gust_reserve_mps == 0.) &&
+           opentriplex::valid_wind_trend(r.trend) && bounded(r.axial_rate_mps2, 4. + 1.e-12) &&
            bounded(r.tas_axial_rate_mps2, 8.) && r.forecast_rate_mps2 == loss &&
            bounded(r.base_yaw_rad_s, .09) && bounded(r.requested_yaw_rad_s, max_correction) &&
            bounded(r.correction_rad_s, std::abs(r.requested_yaw_rad_s)) &&
@@ -123,7 +137,8 @@ bool valid_wind_response(const OtWindResponse& r, double coordinated) noexcept
 
 bool same_wind_response(const OtWindResponse& a, const OtWindResponse& b) noexcept
 {
-    return opentriplex::same_wind_trend(a.trend, b.trend) &&
+    return a.gust_reserve_mps == b.gust_reserve_mps &&
+           opentriplex::same_wind_trend(a.trend, b.trend) &&
            a.axial_rate_mps2 == b.axial_rate_mps2 &&
            a.tas_axial_rate_mps2 == b.tas_axial_rate_mps2 &&
            a.forecast_rate_mps2 == b.forecast_rate_mps2 && a.base_yaw_rad_s == b.base_yaw_rad_s &&
@@ -145,6 +160,8 @@ bool respects_forecast(const OtWingCommand& proposal, const OtWingCommand& suppo
 {
     const auto& a = proposal.wind_response;
     const auto& b = supporter.wind_response;
+    if (a.gust_reserve_mps > 0. && (!active(b) || b.axial_rate_mps2 >= 0.))
+        return false;
     if (!active(a) && !active(b))
         return true;
     // A single timed estimate cannot add steering authority or relax a

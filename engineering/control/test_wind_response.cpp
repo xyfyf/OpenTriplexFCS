@@ -128,6 +128,34 @@ void transfer()
     assert(y.blend <= .5 && y.tilt_ceiling <= tail.x.tilt_command);
 }
 
+void gust_energy_and_turn()
+{
+    Lane gust(55., 4., 0.);
+    gust.x.request.path.kind = OT_TANGENT;
+    gust.x.request.path.curvature = 1. / 3000.;
+    auto baseline = gust;
+    baseline.x.wind_stamp = {};
+    baseline.step();
+    gust.step();
+    const auto& y = gust.y;
+    near(y.wind_response.gust_reserve_mps, 3.);
+    near(y.load.tas_floor_mps - baseline.y.load.tas_floor_mps, 3.);
+    assert(y.tas_sp > baseline.y.tas_sp && y.thrust_accel > baseline.y.thrust_accel);
+    assert(y.lateral_limit < baseline.y.lateral_limit);
+    assert(std::abs(y.track.lateral) <= y.lateral_limit && y.roll_rate_ff == 0.);
+    assert(y.climb_demand <= baseline.y.climb_demand);
+    auto measured = Lane(55., 3., 0.);
+    measured.state.accel = -4.;
+    measured.step();
+    near(measured.y.wind_response.gust_reserve_mps, 0.);
+    Lane head(55., -3., 0.);
+    head.step();
+    near(head.y.wind_response.gust_reserve_mps, 0.);
+    Lane ample(65., 4., 0.);
+    ample.step();
+    near(ample.y.wind_response.gust_reserve_mps, 0.);
+}
+
 void pressure_and_wind()
 {
     Lane head(60., -3., 0.);
@@ -271,6 +299,7 @@ int main()
 {
     transfer();
     pressure_and_wind();
+    gust_energy_and_turn();
     crosswind();
     withdraw();
     rejected_samples();

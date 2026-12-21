@@ -90,6 +90,7 @@ if(OPENTRIPLEX_RATE_PID)
             runtime/include/vote11.h engineering/control/wing.h engineering/control/rate.h
             engineering/control/route.h engineering/control/modes.h engineering/control/FlightController.hpp
             engineering/control/FlightInputs.hpp engineering/control/AirDataMonitor.hpp
+            engineering/control/RecoveryController.hpp
             engineering/control/PowerBudget.hpp engineering/control/CruiseReview.hpp
             engineering/control/PowerEnvelope.hpp
             engineering/control/AirPathPower.hpp engineering/control/ClimbPower.hpp
@@ -128,7 +129,7 @@ if(OPENTRIPLEX_RATE_PID)
     install(FILES LICENSE NOTICE.md DESTINATION share/opentriplex COMPONENT Flight)
     if(BUILD_TESTING)
         foreach(name IN ITEMS rate wing wing_load rotor_support route pilot attitude controller
-                              modes power_budget cruise_review air_data turn_preview rotor_director
+                              modes single_fault power_budget cruise_review air_data turn_preview rotor_director
                               flow_protection final_approach wind_triangle wind_director power_allocation
                               wind_trend wind_kinematics wind_response wind_release wind_publication
                               attitude_profile attitude_release

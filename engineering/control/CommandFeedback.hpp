@@ -26,4 +26,6 @@ using ControlEffort = std::array<double, 4>;
                                           const F11Law& staged,
                                           const F11LaneFeedback& report) noexcept;
 [[nodiscard]] bool empty_feedback(const F11LaneFeedback& report) noexcept;
+[[nodiscard]] bool track_recovery(const F11Sense& sample, const F11Action& local,
+                                   const F11Actuators& issued, F11Law& staged) noexcept;
 } // namespace opentriplex

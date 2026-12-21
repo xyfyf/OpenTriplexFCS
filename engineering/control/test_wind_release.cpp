@@ -21,9 +21,9 @@ struct Ballot {
     SensorFrame sensors{.release_us = start};
     FlightOutput output{};
 
-    Ballot()
+    explicit Ballot(double speed = 60.)
     {
-        FlightPlan route{.count = 2, .cruise_ground_speed_mps = 60., .entry = Entry::Cruise};
+        FlightPlan route{.count = 2, .cruise_ground_speed_mps = speed, .entry = Entry::Cruise};
         route.waypoints[0].height_m = 12.;
         route.waypoints[1] = {6000., 0., 12.};
         Actuators previous{};
@@ -35,9 +35,9 @@ struct Ballot {
         for (auto& lane : sensors.lanes) {
             lane.qualified = true;
             lane.navigation.position_m.down = -12.;
-            lane.navigation.velocity_mps.north = 60.;
+            lane.navigation.velocity_mps.north = speed;
             lane.navigation.attitude = {std::cos(.5 * pitch), 0., std::sin(.5 * pitch), 0.};
-            lane.air.axial_speed_mps = 60. * std::cos(pitch);
+            lane.air.axial_speed_mps = speed * std::cos(pitch);
             lane.air.density_kg_m3 = 1.225;
             lane.air.wing_support_fraction = .98;
             lane.measured = previous;
@@ -112,6 +112,7 @@ void review()
     reject([](auto& w) { w.wind_response.trend.age_us++; });
     reject([](auto& w) { w.wind_response.trend.rate_mps2[1] += .01; });
     reject([](auto& w) { w.wind_response.axial_rate_mps2 += .01; });
+    reject([](auto& w) { w.wind_response.gust_reserve_mps += .01; });
     reject([](auto& w) { w.wind_response.tas_axial_rate_mps2 += .01; });
     reject([](auto& w) { w.wind_response.requested_yaw_rad_s = 0.; });
     reject([](auto& w) {
@@ -141,6 +142,27 @@ void review()
     assert(b.output.wing.wind_response.trend.flags & OT_WIND_TREND_REPEAT);
     assert(std::abs(b.output.wing.wind_response.correction_rad_s) >
            std::abs(last.wing.wind_response.correction_rad_s));
+}
+
+void gust_consensus()
+{
+    Ballot b(56.);
+    for (unsigned i = 0; i <= warmup + 60u; ++i) {
+        b.input(0., true, 0.);
+        for (auto& lane : b.sensors.lanes)
+            lane.air.wind_mps.north *= 4. / 1.2;
+        b.issue();
+        if (i < warmup + 60u) {
+            assert(b.output.wing.wind_response.gust_reserve_mps == 0.);
+            b.commit();
+        }
+    }
+    assert(b.output.mode == OT_WING && b.output.voting_mask == 7u);
+    assert(b.output.wing.wind_response.gust_reserve_mps > 1.);
+    assert(b.reviewer.confirms_climb(b.sensors, b.output));
+    auto forged = b.output;
+    forged.wing.wind_response.gust_reserve_mps = 0.;
+    assert(!b.reviewer.confirms_wind(b.sensors, forged));
 }
 
 void outlier()
@@ -274,6 +296,7 @@ void peer_budget()
 int main()
 {
     review();
+    gust_consensus();
     outlier();
     opposite_but_close();
     heading();

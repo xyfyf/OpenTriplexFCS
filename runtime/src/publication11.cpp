@@ -317,6 +317,10 @@ static bool credible_reference(const F11Sense& sample, const F11Flight& flight,
     const unsigned intent = flight.request.intent;
     const bool paused = flight.request.pause_transfer || flight.request.await_readback_pair;
     if (flight.request.pause_transfer > 1u || flight.request.await_readback_pair > 1u ||
+        flight.request.carried_feedback > 1u ||
+        (flight.request.carried_feedback &&
+         (!flight.request.repeated_feedback || flight.request.await_readback_pair ||
+          (intent != OT_OUTBOUND && intent != OT_CRUISE))) ||
         bool(flight.request.pause_transfer) != bool(wing.flags & OT_TRANSFER_PAUSED) ||
         bool(flight.request.await_readback_pair) != bool(wing.flags & OT_READBACK_HOLD) ||
         (flight.request.pause_transfer && intent != OT_OUTBOUND) ||
@@ -366,6 +370,11 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
                                      y->thrust_vector, y->balance) ||
         !f11_recheck(m, y))
         return false;
+    if (flight->schedule_allocation > 1u ||
+        y->surface_priority != (flight->schedule_allocation && !y->moment_hold
+                                    ? f11_surface_priority(*m, y->wing)
+                                    : 0.))
+        return false;
     const F11Actuators *last = &flight->previous, *a = &y->command;
     const double heading = flight->request.heading_limit;
     if (!valid(heading, 0., 2. * F11_HALF_PI) ||
@@ -390,6 +399,34 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
     if (degraded != (y->wing.mode == OT_FALLBACK) ||
         degraded != !!(y->wing.flags & OT_NO_AUTHORITY))
         return false;
+    if (flight->bounded_recovery) {
+        const unsigned fault = m->unavailable | m->jammed;
+        if (flight->bounded_recovery != 1u || !degraded || !fault || (fault & (fault - 1u)) ||
+            (m->unavailable && m->jammed) || m->locked_surface || m->supply_lost || m->retain ||
+            bool(m->jammed) != m->synchronize || flight->request.intent != OT_INHIBIT ||
+            y->wing.blend != 0. || y->slew_mask != f11_slew_mask(m, flight, a))
+            return false;
+        double fixed = 0.;
+        for (unsigned i = 0; i < F11_STATIONS; ++i)
+            if (m->jammed & (1u << i))
+                fixed = m->feedback.tilt[i];
+        for (unsigned i = 0; i < F11_STATIONS; ++i) {
+            const double step = a->tilt[i] - last->tilt[i];
+            const double expected = m->jammed
+                                        ? bound(fixed - last->tilt[i], -.30 * F11_DT, .30 * F11_DT)
+                                        : 0.;
+            if (!(m->jammed & (1u << i)) && fabs(step - expected) > 1.e-12)
+                return false;
+            if (!(m->unavailable & (1u << i)) &&
+                (fabs(a->thrust[i] - last->thrust[i]) > F11_THRUST_STEP_N + 1.e-9 ||
+                 a->thrust[i] > opentriplex::thrust_upper_bound(*last, flight->thrust_limits, i)))
+                return false;
+        }
+        for (unsigned i = 0; i < F11_SURFACES; ++i)
+            if (fabs(a->surface[i] - last->surface[i]) > F11_SURFACE_STEP_RAD + 1.e-12)
+                return false;
+        return true;
+    }
     if (degraded)
         return !flight->thrust_limits.active && !y->slew_mask && y->wing.blend == 0.;
     // The scheduler cannot loosen its own ceiling after the vote. Rebuild
@@ -401,7 +438,8 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
     const unsigned intent = flight->request.intent;
     const bool hold_tilt =
         returning ||
-        ((flight->request.repeated_feedback || flight->request.await_readback_pair) &&
+        (!flight->request.carried_feedback &&
+         (flight->request.repeated_feedback || flight->request.await_readback_pair) &&
          (intent == OT_OUTBOUND || intent == OT_CRUISE));
     if (!opentriplex::rotor_support(*m, *last, expected, flight->thrust_limits) ||
         reported.active != 1u || reported.can_support != expected.can_support ||

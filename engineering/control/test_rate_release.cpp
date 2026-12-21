@@ -124,12 +124,14 @@ struct Release {
     FlightOutput out{}, previous{};
     bool enabled{};
 
-    explicit Release(bool scheduled = true, bool profile = false) : enabled(scheduled)
+    explicit Release(bool scheduled = true, bool profile = false, bool allocation = false)
+        : enabled(scheduled)
     {
         trim.tilt_radians.fill(F11_HALF_PI);
         trim.thrust_newtons.fill(740.);
         trim.surface_radians = {0., 0., .11, .11};
-        const auto plan = route(enabled ? schedule : OtRateSchedule{}, profile);
+        auto plan = route(enabled ? schedule : OtRateSchedule{}, profile);
+        plan.schedule_allocation = allocation;
         frame.number = std::numeric_limits<FrameNumber>::max();
         for (auto *controller : {&producer, &reviewer})
             assert(controller->start(aircraft, plan, trim, frame.number, 0) == StartStatus::Ready);
@@ -418,6 +420,58 @@ void mixed_readbacks()
     }
 }
 
+void alternating_pair()
+{
+    for (unsigned missing = 0; missing < lane_count; ++missing) {
+        for (unsigned first = 0; first < lane_count; ++first) {
+            if (first == missing)
+                continue;
+            Release t;
+            const unsigned votes = 7u ^ (1u << missing);
+            const unsigned bit = 1u << first;
+            t.frame.lanes[missing].qualified = false;
+            t.produce(votes);
+            t.commit();
+            for (unsigned k = 0; k < 59u; ++k) {
+                t.produce(votes, votes ^ bit);
+                assert(!t.out.carried_readback_mask && (t.out.protection_flags & OT_READBACK_HOLD));
+                assert(t.out.energy_weight == t.previous.energy_weight);
+                t.commit();
+                t.produce(votes, bit);
+                assert(t.out.carried_readback_mask == bit && t.out.selected_lane != first);
+                assert(!(t.out.protection_flags & OT_READBACK_HOLD));
+                assert(t.out.feedback.lane[first].rate_schedule_flags & OT_RATE_SCHEDULE_REUSED_READBACK);
+                near(t.out.energy_weight, t.previous.energy_weight + .75 * dt);
+                assert(t.out.mode == (k == 58u ? OT_WING : OT_TRANSFER));
+                t.reject([](auto& x) { x.carried_readback_mask = 0u; });
+                t.commit();
+            }
+            t.produce(votes, votes ^ bit);
+            t.commit();
+            t.produce(votes, votes); // no second update, consumes the window
+            assert(!t.out.carried_readback_mask);
+            t.commit();
+            t.produce(votes, bit);
+            assert(!t.out.carried_readback_mask && (t.out.protection_flags & OT_READBACK_HOLD));
+        }
+    }
+}
+
+void coordinated_allocation()
+{
+    Release t(true, false, true);
+    for (unsigned k = 0; k < 165u; ++k) {
+        t.produce();
+        near(t.out.surface_priority,
+             std::min({t.out.heading_weight, t.out.bank_weight, t.out.energy_weight}));
+        t.reject([](auto& x) { x.surface_priority += .001; });
+        t.commit();
+    }
+    assert(t.out.surface_priority > .5);
+    t.produce(7u, 6u);
+    assert(t.out.surface_priority == 0.);
+}
+
 void invalid_configuration()
 {
     Release disabled(false);
@@ -446,4 +500,6 @@ int main()
     cruise_and_handover();
     repeated_actuator_observations();
     mixed_readbacks();
+    alternating_pair();
+    coordinated_allocation();
 }

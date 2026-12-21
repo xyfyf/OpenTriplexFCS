@@ -1167,9 +1167,9 @@ static void departure_readbacks()
     in.lane[2].nav.p[1] -= 1.;
     in.reused_feedback = 1u;
     accept();
-    assert(out.votes == 3u && out.target.request.await_readback_pair);
+    assert(out.votes == 3u && out.carried_readback == 1u && out.selected == 1u);
     const double held = out.action.command.tilt[0];
-    assert(held <= before);
+    assert(held > before);
     in.reused_feedback = 4u;
     accept();
     assert(out.votes == 3u && !out.target.request.await_readback_pair);
@@ -1180,8 +1180,52 @@ static void departure_readbacks()
     assert(out.brake && !out.target.request.await_readback_pair);
 }
 
+static void cancel_carry()
+{
+    for (unsigned scenario = 0; scenario < 3; ++scenario) {
+        start(OT_FROM_CRUISE, 0u);
+        in.valid = 3u;
+        accept();
+        in.reused_feedback = 2u;
+        accept();
+        assert(pilot.pending_readback == 1u);
+        in.reused_feedback = 1u;
+        if (scenario == 0u)
+            in.lane[0].feedback.thrust[0] += 1.;
+        if (scenario == 1u)
+            in.brake = 1u;
+        if (scenario == 2u)
+            in.reused_feedback = 3u;
+        accept();
+        assert(!out.carried_readback);
+        if (scenario == 1u)
+            assert(out.brake && !pilot.pending_readback);
+        else
+            assert(out.action.wing.flags & OT_READBACK_HOLD);
+    }
+}
+
+static void staggered_departure()
+{
+    before_takeover(3u);
+    for (auto& lane : pilot.lane)
+        lane.route.launch.stable_samples = 18u;
+    for (unsigned n = 0; n < 4; ++n) {
+        in.reused_feedback = n % 2u ? 1u : 2u;
+        accept();
+        assert(out.votes == 3u);
+        if (n < 3u)
+            assert(out.target.phase == OT_DEPART);
+        if (n == 1u)
+            assert(pilot.lane[0].route.launch.stable_samples == 19u);
+    }
+    assert(out.target.phase == OT_ENROUTE && (out.target.launch.flags & OT_LAUNCH_ACQUIRED));
+}
+
 int main(void)
 {
+    staggered_departure();
+    cancel_carry();
     departure_readbacks();
     selected_speed_vote();
     protected_bank_after_blend();

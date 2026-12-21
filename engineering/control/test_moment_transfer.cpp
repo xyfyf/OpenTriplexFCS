@@ -265,6 +265,36 @@ void joint_acquisition()
     x.corrupt(protected_step.action, [](auto& y) { y.moments.box.short_corners = 0u; });
 }
 
+void surface_allocation()
+{
+    for (double rate : {-.01, .01}) {
+        Frame f;
+        f.sample.nav.omega[2] = rate;
+        const auto base = f.run().action;
+        f.flight.schedule_allocation = 1u;
+        const auto y = f.run().action;
+        assert(base.surface_priority == 0. && y.surface_priority > .2 && y.surface_priority < .3);
+        const auto spread = [](const F11Action& action) {
+            const auto *t = action.command.thrust;
+            return *std::max_element(t, t + 6) - *std::min_element(t, t + 6);
+        };
+        assert(spread(y) < spread(base));
+        const auto tail = [](const F11Action& action) {
+            return std::abs(action.command.surface[2] - action.command.surface[3]);
+        };
+        assert(tail(y) > tail(base));
+        for (unsigned i = 0; i < 4; ++i) {
+            assert(y.demand[i] == base.demand[i]);
+            assert(std::abs(y.residual[i]) < 1.);
+            assert(std::abs(y.command.surface[i] - f.flight.previous.surface[i]) <=
+                   F11_SURFACE_STEP_RAD + 1.e-12);
+        }
+        f.corrupt(y, [](auto& action) { action.surface_priority += .01; });
+        f.flight.request.await_readback_pair = 1u;
+        assert(f.run().action.surface_priority == 0.);
+    }
+}
+
 void invalid_configuration()
 {
     Frame x;
@@ -301,5 +331,6 @@ int main()
     return_and_release();
     climb_and_support();
     joint_acquisition();
+    surface_allocation();
     invalid_configuration();
 }

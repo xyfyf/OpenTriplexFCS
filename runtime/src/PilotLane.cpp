@@ -14,8 +14,14 @@ static bool usable(const F11Sense *m)
     /* The route follower has no reconfiguration authority for a failed
      * airframe. Do not run this nominal API through actuator faults. */
     if (m->unavailable || m->jammed || m->locked_surface || m->supply_lost ||
-        m->inhibit_unloading || m->measured_vertical_load || m->synchronize || m->retain ||
-        m->layout > 1u || !f11_bounds(&m->feedback) || !valid(m->density, .7, 1.5) ||
+        m->inhibit_unloading || m->measured_vertical_load || m->synchronize || m->retain)
+        return false;
+    return usable_measurement(m);
+}
+
+bool usable_measurement(const F11Sense *m) noexcept
+{
+    if (m->layout > 1u || !f11_bounds(&m->feedback) || !valid(m->density, .7, 1.5) ||
         !valid(m->mass, 1600., 3000.) || !valid(m->speed, 0., 100.) ||
         !valid(m->wing_fraction, -1., 2.) || !valid(m->winding, 0., .70))
         return false;
@@ -174,7 +180,10 @@ bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, OtSetp
         !opentriplex::departure_evidence(*m, s->previous, n->control, frame.thrust_limits, s->next,
                                          position.launch))
         return false;
-    position.launch.repeated = repeated;
+    const bool carried = carry(*s, frame) & (1u << lane);
+    // The departure counter already counts fresh samples below its
+    // last step. Only a deferred final observation can finish on reuse.
+    position.launch.repeated = repeated && !(carried && s->pending_launch);
     position.launch.hold_acceleration_mps2 = s->hold_acceleration_mps2;
     // A tangent crossing can enter the last straight this frame. Measure
     // before the route consumes a braking step, using committed residuals.
@@ -235,6 +244,7 @@ bool prepare_route(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, OtSetp
             return false;
     }
     target->request.repeated_feedback = repeated;
+    target->request.carried_feedback = carried;
     return true;
 }
 bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned lane, F11PilotLane& next,
@@ -297,7 +307,8 @@ bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candidate *c
                               .moment_floor = s->plan.moment_floor,
                               .defer_moments = defer_moments,
                               .attitude_limits = s->plan.attitude_limits,
-                              .rate_schedule = s->plan.rate_schedule};
+                              .rate_schedule = s->plan.rate_schedule,
+                              .schedule_allocation = s->plan.schedule_allocation};
     n->control.yaw = s->yaw;
     n->control.attitude = s->attitude;
     n->control.rate_history = s->rate_history;

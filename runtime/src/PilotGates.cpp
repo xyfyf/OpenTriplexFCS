@@ -75,7 +75,8 @@ static unsigned check_departure(const F11Pilot& pilot, const F11PilotInput& inpu
             computed &= ~bit;
             continue;
         }
-        require_readbacks(replacement.target.request, live & ~input.reused_feedback);
+        require_readbacks(replacement.target.request,
+                          live & (~input.reused_feedback | carry(pilot, input)));
         if (replacement.target.phase != OT_DEPART || !guide(pilot, input, i, lane, replacement) ||
             !propose(&pilot, &input.lane[i], &lane, &replacement, &offer[i], input.thrust_limits)) {
             computed &= ~bit;
@@ -391,7 +392,7 @@ unsigned Cycle::compute()
         computed = 0;
         // Exclude isolated and incompatible observations before calculating
         // authority. A failed lane is removed on the second attempt as well.
-        const unsigned fresh = paths & eligible & ~input.reused_feedback;
+        const unsigned fresh = paths & eligible & (~input.reused_feedback | carry(baseline, input));
         for (unsigned i = 0; i < 3; ++i)
             if (paths & (1u << i)) {
                 require_readbacks(candidates[i].target.request, fresh);

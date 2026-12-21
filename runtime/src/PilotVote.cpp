@@ -145,6 +145,9 @@ static bool select_pair(const Candidate c[3], M11Ballot& ballot)
         const bool keep_second = retains_sample(c[second], c[first]);
         if (keep_first != keep_second)
             ballot.selected = keep_first ? first : second;
+        else if (c[first].target.request.carried_feedback ||
+                 c[second].target.request.carried_feedback)
+            ballot.selected = c[first].target.request.carried_feedback ? second : first;
     }
     return true;
 }
@@ -342,7 +345,8 @@ static bool defer_crossing(Cycle& frame, unsigned live)
             if (!prepare_route(&pilot, &sample, &lane, &staged.target, frame.brake, input, i,
                                wing::ApproachCrossing::Local, LaunchConstraint::Guard))
                 return false;
-            require_readbacks(staged.target.request, live & ~input.reused_feedback);
+            require_readbacks(staged.target.request,
+                              live & (~input.reused_feedback | carry(pilot, input)));
             if (staged.target.phase != OT_DEPART ||
                 !(staged.target.launch.flags & OT_LAUNCH_GUARD) ||
                 !guide(pilot, input, i, lane, staged))
@@ -474,7 +478,8 @@ unsigned Cycle::vote()
         const unsigned fresh = ballot.votes & ~input.reused_feedback;
         const auto& prior = baseline.lane[baseline.last_selected].control.wing;
         const auto& action = chosen->action;
-        if (!pair(fresh) || request.repeated_feedback) {
+        const unsigned carried = ballot.votes == baseline.last_votes ? carry(baseline, input) : 0u;
+        if (!pair(fresh | carried) || request.repeated_feedback) {
             if (advances_transfer(prior, action.wing, baseline.previous.tilt[0],
                                   action.command.tilt[0]) ||
                 (chosen->target.launch.flags & OT_LAUNCH_ACQUIRED))

@@ -68,7 +68,7 @@ bool matches_wind_observation(const F11Sense& m, const F11Flight& flight,
         (m.wind_stamp.valid && (y.flags & OT_FRAME_GAP) && !(r.trend.flags & OT_WIND_TREND_RESET)))
         return false;
     auto x = observation(m);
-    if (!forecast_matches(m, x.bank, y))
+    if (!forecast_matches(m, x.bank, y) || r.gust_reserve_mps != gust_reserve(y))
         return false;
     if (!(r.trend.flags & OT_WIND_TREND_ACTIVE))
         return true;
@@ -121,6 +121,7 @@ bool rebuild_wind(const F11Sense& m, const OtWing& before, uint32_t frame, const
     y.flags = w.flags;
     y.mode = w.mode;
     y.blend = w.blend;
+    y.wind_response.gust_reserve_mps = gust_reserve(y);
     y.lateral_blend = w.lateral_blend;
     y.heading_blend = w.heading_blend;
     y.corridor.history.held = bool(w.flags & OT_CORRIDOR_HELD);

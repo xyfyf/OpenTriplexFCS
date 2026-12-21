@@ -137,6 +137,7 @@ typedef struct {
     OtMomentFloor moment_floor;
     OtAttitudeLimits attitude_limits;
     OtRateSchedule rate_schedule;
+    unsigned schedule_allocation;
 } OtRoute;
 typedef struct {
     OtPath path;
@@ -155,6 +156,7 @@ typedef struct {
     OtMomentFloor moment_floor;
     OtAttitudeLimits attitude_limits;
     OtRateSchedule rate_schedule;
+    unsigned schedule_allocation;
 } OtPlan;
 typedef struct {
     uint32_t frame;

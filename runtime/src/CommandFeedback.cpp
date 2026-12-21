@@ -46,6 +46,22 @@ std::optional<F11LaneFeedback> feedback_at(const F11Sense& sample, const F11Acti
 
 } // namespace
 
+bool track_recovery(const F11Sense& sample, const F11Action& local,
+                    const F11Actuators& issued, F11Law& staged) noexcept
+{
+    const auto actual = issued_effort(sample, issued);
+    if (!actual || local.moments.box.active)
+        return false;
+    for (unsigned i = 0; i < 4; ++i) {
+        const double error = local.demand[i] - (*actual)[i];
+        if (!std::isfinite(error) || over_limit(i, error))
+            return false;
+        staged.residual[i] = error;
+    }
+    F11RateBudget budget{};
+    return close_rate_integral(staged.rate, staged.residual, local.moments, budget);
+}
+
 bool permits_handover(const F11Sense& sample, const F11Action& local,
                       const F11Actuators& command) noexcept
 {

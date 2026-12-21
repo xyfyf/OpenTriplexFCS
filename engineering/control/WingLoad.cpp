@@ -103,7 +103,9 @@ void airspeed_reference(const OtWing& s, const OtWingInput& x, OtWingCommand& y)
     // without applying the same bank factor twice.
     const double requested_load = hypot(upward, load.requested_turn_mps2);
     const double relative = fmax(upward, requested_load * cos(x.bank)) / g;
-    const double protected_min = speed_margin * y.min_tas * sqrt(relative);
+    y.wind_response.gust_reserve_mps = gust_reserve(y);
+    const double extra = s.protection & OT_OVERSPEED ? 0. : y.wind_response.gust_reserve_mps;
+    const double protected_min = speed_margin * y.min_tas * sqrt(relative) + extra;
     load.tas_floor_mps = s.returning ? 0. : fmin(max_tas_target - 1., protected_min);
 
     const double vertical = x.climb_sp + x.wind_down;

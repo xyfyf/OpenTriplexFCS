@@ -455,6 +455,13 @@ bool longitudinal(F11Law& state, const F11Sense& sample, const F11Target& target
     schedule_pitch_and_tilt(state, sample, forces, trim, action, shape_pitch);
 
 #if defined(OT_RATE_PID) && OT_RATE_PID
+    if (flight && flight->bounded_recovery) {
+        // Keep the failed unit at its observed angle. Healthy nacelles
+        // approach it from the issued angle, never by an instantaneous jump.
+        const unsigned healthy = (sample.jammed & 1u) ? 1u : 0u;
+        const double last = flight->previous.tilt[healthy];
+        state.tilt_ref = sample.jammed ? rate_limit(last, trim.fixed_tilt_rad, .30) : last;
+    }
     if (flight && flight->request.min_projected_support > 0. && action.wing.mode != OT_FALLBACK) {
         const auto vector = opentriplex::prepare_vector_collective(
             sample, *flight, target.course, demand.up_mps2, forces.forward_n, &state.force_trial);
@@ -764,7 +771,7 @@ static bool allocate(const F11Sense *m, const AirframeEstimate *e, const F11Effo
         }
     }
 #if defined(OT_RATE_PID) && OT_RATE_PID
-    if (flight && y->wing.mode != OT_FALLBACK) {
+    if (flight && (y->wing.mode != OT_FALLBACK || flight->bounded_recovery)) {
         if (flight->request.min_projected_support > 0.)
             for (unsigned i = 0; i < F11_STATIONS; ++i)
                 p.preference[i] = preference[i];
@@ -775,7 +782,15 @@ static bool allocate(const F11Sense *m, const AirframeEstimate *e, const F11Effo
     (void)flight;
 #endif
     double x[F11_EFFECTORS];
-    if (!f11_allocate(&p, x, y->residual, &y->iterations))
+    bool solved = false;
+#if defined(OT_RATE_PID) && OT_RATE_PID
+    if (flight && flight->schedule_allocation) {
+        y->surface_priority = y->moment_hold ? 0. : f11_surface_priority(*m, y->wing);
+        solved = f11_allocate_scheduled(&p, y->surface_priority, x, y->residual, &y->iterations);
+    } else
+#endif
+        solved = f11_allocate(&p, x, y->residual, &y->iterations);
+    if (!solved)
         return false;
     for (unsigned i = 0; i < 6; i++)
         y->command.thrust[i] = x[i];
@@ -793,7 +808,7 @@ static bool allocate(const F11Sense *m, const AirframeEstimate *e, const F11Effo
             y->limited |= 1u << i;
     }
 #if defined(OT_RATE_PID) && OT_RATE_PID
-    if (flight && y->wing.mode != OT_FALLBACK)
+    if (flight && (y->wing.mode != OT_FALLBACK || flight->bounded_recovery))
         y->slew_mask = f11_slew_mask(m, flight, &y->command);
 #endif
     return f11_bounds(&y->command);
@@ -872,7 +887,8 @@ bool managed_control(const F11Law& before, const F11Sense& sample, const Airfram
         if (!managed_candidate(before, sample, air, reference, flight, Hold::Moments, next, result))
             return false;
     }
-    const bool wait = flight.request.repeated_feedback || flight.request.await_readback_pair;
+    const bool wait = !flight.request.carried_feedback &&
+                      (flight.request.repeated_feedback || flight.request.await_readback_pair);
     if ((result.moment_hold || (outbound && wait && candidate.mode != OT_FALLBACK)) &&
         opentriplex::advances_transfer(old, result.wing, flight.previous.tilt[0],
                                        result.command.tilt[0]))

@@ -16,6 +16,24 @@
 
 在 [FlightOutput](../engineering/control/FlightController.hpp) 和 `FlightOutput::wing` 中读取获选通道的诊断。它们描述本帧被接受的指令及估计量，实际执行情况需要独立反馈。
 
+## 从两路回读到转弯指令
+
+1. **这一帧能不能继续倾转？** 两条总线错相时，A 先更新并等待，B 在下一个周期补齐，B 的整套指令才有机会获选。看 `fresh_readback_mask` 和 `carried_readback_mask`。[回读和表决规则](Flight-Control.zh-CN.md)也适用于默认增益。
+2. **转弯时谁负责产生力矩？** 在启动前设置 `plan.schedule_allocation = true`。默认关闭以便复现已有算例。[分配器](../runtime/src/tilt_alloc11.cpp)同时求六台推进器推力和四个舵角。机翼承载来自观测，短舱角由上游调度，二者都参与计算。动压从 400 增至 2000 Pa、最小实测倾角从 0.65 增至 1.46 rad、机翼承载从 35% 增至 85% 时，[舵面优先度](../runtime/src/Effectiveness.cpp)平滑上升，还受纵向、滚转和航向中最小控制权限制。等待回读、返转或气流受限时取消额外偏好。推力、舵角、单帧步长和力矩残差门限保持不变。`surface_priority` 是分配偏好，无法直接换算成舵面承担的力矩百分比。[双向偏航测试](../engineering/control/test_moment_transfer.cpp)在相同需求下检查尾舵差增大、推进器推力差减小。
+3. **转弯中顺风增强怎么办？** 机翼接管后，[风趋势](../engineering/control/WindResponse.cpp)前看 0.75 秒，扣除空速计已经反映的损失。预报升力比从 1.18 降至 1.08 时，逐步提高空速下限，最多加 3 m/s。实测超速保护优先。没有有效的带时间戳风趋势时不增加预留。[55 m/s 算例](../engineering/control/test_wind_response.cpp)中，顺风以 4 m/s² 增长，`wing.wind_response.gust_reserve_mps` 为 3。总能量控制增加推进需求，协调转弯受剩余升力限制，爬升请求没有增加。[三路复核](../engineering/control/test_wind_release.cpp)会拒绝篡改后的预留值。
+
+## 一台停机或一个短舱卡滞
+
+正常航线仍拒绝这类故障。[RecoveryController](../engineering/control/RecoveryController.cpp)是独立研究接口，输出保留 `OT_FALLBACK` 和 `OT_NO_AUTHORITY`，不会送入正常发布器。调用方先独立确认故障和采样时间，传入上次公共指令和第一帧编号。随后每帧至少两路提供新回读、相同构型和相同单故障。控制器记录初始高度、地速和航迹，拒绝切换故障或重新加入失去的通道。失败不推进历史，禁止沿用旧输出。
+
+| [固定巡航输入](../engineering/control/client/recovery.cpp)，2400 kg、60 m/s | 结果 |
+|---|---|
+| 1、2、4 或 5 号停机，编号从 0 开始 | 故障站推力归零，健康短舱保持角度，重新分配推力和舵角 |
+| 外侧 0 或 3 号停机 | 单帧偏航力矩残差超过 50 N·m，拒绝候选 |
+| 任一短舱偏离水平 0.02 rad 并卡滞 | 卡滞站保持实测角，其余每 5 ms 最多靠近 0.0015 rad |
+
+每条支持通道都用获选指令重算推力和力矩残差，更新自己的 PID 积分。机翼承载按动压和坡度限幅，旋翼取测量与指令范围内较小的垂直支撑。合计不足机重 95% 时拒绝。[测试](../engineering/control/test_single_fault.cpp)对有解工况连续检查 16 帧，用上次指令作为下一帧回读。这个假设忽略执行器延迟，尚未证明长期稳定、自动改降或全包线单故障可控。
+
 ## 用一帧看懂为什么暂停减速
 
 打开[五个固定输入算例](../engineering/control/client/transition.cpp)的第 5 段。给定机翼承载 95%、旋翼承载 5%，两者合计等于机重。再故意给出偏低的轴向空速 28 米/秒，检查飞控会不会继续相信这一份机翼承载。

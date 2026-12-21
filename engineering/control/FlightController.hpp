@@ -30,6 +30,7 @@ struct FlightPlan {
     OtMomentFloor moment_floor{};   // N m on both sides of each axis, zeroed disables
     OtAttitudeLimits attitude_limits{}; // roll and pitch accelerations in rad/s^2
     OtRateSchedule rate_schedule{};     // optional measured rotor, transfer and wing gains
+    bool schedule_allocation{};         // unload differential thrust onto effective surfaces
 
     // Convert units and field names once for both review and activation.
     // ot_plan validates lengths, turn radii, bounds and height profiles.
@@ -109,6 +110,7 @@ struct FlightOutput {
     Actuators command{};
     unsigned selected_lane{}, voting_mask{}, isolated_mask{};
     unsigned fresh_readback_mask{}; // voting lanes with a new actuator sample
+    unsigned carried_readback_mask{}; // one unspent observation, previous frame only
     unsigned crossing_rule{}, realigned_mask{}, resynchronized_mask{};
     unsigned leg{}, route_phase{}, mode{}, protection_flags{}, slew_mask{};
     bool returning{};
@@ -118,6 +120,7 @@ struct FlightOutput {
     unsigned selected_axes{}, rejoining_axes{}, selection_flags{};
     double roll_rad{}, pitch_rad{}, yaw_rad{};
     double energy_weight{}, bank_weight{}, heading_weight{};
+    double surface_priority{}; // normalized allocator preference, not delivered torque
     double residual_thrust_n{};
     BodyAxes residual_torque_nm{};
     WingDiagnostics wing{};
