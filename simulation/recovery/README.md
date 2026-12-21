@@ -1,5 +1,7 @@
 # v0.16 fault isolation and emergency cruise
 
+Continue to [v0.17 back-transition and landing](Terminal.md) for an earlier handoff, thermal feedback and a compliant pad.
+
 [简体中文](README.zh-CN.md) · [Home](../../README.md) · [Dynamic allocation](../../docs/DynamicRecovery.md) · [Envelope](../../docs/Envelope.md)
 
 Start at 45 m and 60 m/s. At two seconds one motor loses power. Which one failed? Can the aircraft hold altitude and reach the vicinity of an alternate? The six-degree-of-freedom plant receives the fault. The detector sees consecutive actuator readings. The test harness uses the injected location to check the result.

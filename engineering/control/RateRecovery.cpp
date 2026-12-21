@@ -4,8 +4,12 @@
 namespace opentriplex
 {
 bool RateRecovery::start(Configuration type, const F11Actuators& previous, uint32_t frame,
-                         std::array<double, 3> inertia, ActuatorResponse response) noexcept
+                         std::array<double, 3> inertia, ActuatorResponse response,
+                         std::array<double, 3> gains) noexcept
 {
+    for (double gain : gains)
+        if (!(gain >= 1. && gain <= 20.))
+            return false;
     for (double value : inertia)
         if (!(value >= 1. && value <= 1.e6))
             return false;
@@ -15,6 +19,7 @@ bool RateRecovery::start(Configuration type, const F11Actuators& previous, uint3
     if (!allocator_.start(type, previous, frame, response))
         return false;
     inertia_ = inertia;
+    gains_ = gains;
     active_ = true;
     return true;
 }
@@ -32,11 +37,10 @@ PreviewStatus RateRecovery::step(const RateFrame& x, RecoveryPreview& out) noexc
         if (!input.fresh || input.frame != x.frame)
             continue;
         const auto& omega = input.sense.nav.omega;
-        const double gains[] = {10., 10., 3.2};
         double acceleration[3]{}, moment[3]{};
         ot_rate_frame(&staged[i], x.frame);
         if (!ot_rate_step(&staged[i], OT_CONVERSION_RATE, input.target_rad_s.data(),
-                          omega, gains, acceleration))
+                          omega, gains_.data(), acceleration))
             continue;
         for (unsigned j = 0; j < 3u; ++j) {
             const unsigned a = (j + 1u) % 3u, b = (j + 2u) % 3u;
@@ -44,7 +48,8 @@ PreviewStatus RateRecovery::step(const RateFrame& x, RecoveryPreview& out) noexc
                         (inertia_[b] - inertia_[a]) * omega[a] * omega[b];
         }
         frame.lane[i] = {x.frame, true, input.sense,
-                         {input.forward_n, input.up_n, moment[0], moment[1], moment[2]}};
+                         {input.forward_n, input.up_n, moment[0], moment[1], moment[2]},
+                         input.return_tilt_rad};
     }
 
     RecoveryPreview preview{};

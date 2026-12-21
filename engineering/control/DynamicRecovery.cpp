@@ -67,7 +67,18 @@ bool solve(Configuration type, const ActuatorResponse& response, const RecoveryS
     if (!valid_thrust_bounds(previous, limits))
         return false;
 
-    // Tilt command holds at entry. Measured axes can still be moving.
+    // Change the command before prediction. The measured nacelles still
+    // lag it, so the optimizer and independent review see the same axes.
+    if (sample.return_tilt_rad) {
+        const double angle = *sample.return_tilt_rad;
+        if (type != Configuration::TiltSix || m.jammed)
+            return false;
+        for (double& prior : previous.tilt) {
+            if (!(angle >= 0. && angle <= prior && prior - angle <= .30 * F11_DT + 1.e-12))
+                return false;
+            prior = angle;
+        }
+    }
     auto lower = previous, upper = previous;
     for (unsigned j = 0; j < F11_STATIONS; ++j) {
         lower.thrust[j] = std::max(0., previous.thrust[j] - F11_THRUST_STEP_N);
@@ -81,6 +92,11 @@ bool solve(Configuration type, const ActuatorResponse& response, const RecoveryS
     }
     const auto lo = response.predict(m, lower), hi = response.predict(m, upper);
     auto& p = result.problem;
+    // Near horizontal, tiny pitch innovations otherwise drive opposite
+    // motor slew stops. Penalize differential travel while the tail has
+    // authority. Keep the original SI residual checks and hover scaling.
+    if (sample.return_tilt_rad)
+        p.thrust_scale_n = std::lerp(1800., 60., std::clamp((m.speed-12.)/18., 0., 1.));
     if (!lo || !hi || !dynamic::populate(type, m, sample.demand, *lo, p))
         return false;
     for (unsigned j = 0; j < F11_EFFECTORS; ++j) {

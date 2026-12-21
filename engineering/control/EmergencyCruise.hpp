@@ -16,6 +16,7 @@ struct DiversionPlan {
     DiversionSite home{}, alternate{};
     double reserve_kwh{}, target_tas_mps{};
     EnvelopeProfile envelope{example_envelope};
+    double handoff_m{450.};
 };
 
 struct CruiseResources {
@@ -36,6 +37,7 @@ struct CruiseReport {
     RecoveryPreview preview{};
     double estimated_kwh{}, bank_limit_rad{}, minimum_tas_mps{}, thrust_ceiling_n{};
     unsigned derated_stations{};
+    bool alternate_selected{};
     [[nodiscard]] bool has_trial() const noexcept
     {
         return decision == CruiseDecision::ReturnHome || decision == CruiseDecision::Divert;

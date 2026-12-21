@@ -13,7 +13,6 @@ namespace opentriplex
 namespace
 {
 constexpr double pi = std::numbers::pi;
-constexpr double capture_radius = 450.;
 constexpr double transit_margin = 1.25;
 
 bool valid_site(const DiversionSite& site) noexcept
@@ -86,7 +85,7 @@ struct RouteCost {
 };
 
 void evaluate(RouteCost& cost, const F11Sense& m, const DiversionSite& site,
-              double tas, double power_kw, double bank) noexcept
+              double tas, double power_kw, double bank, double capture_radius) noexcept
 {
     if (!cost.usable || !site.enabled) {
         cost.usable = false;
@@ -151,6 +150,7 @@ bool EmergencyCruise::start(const DiversionPlan& plan, const Actuators& last,
     if (active_ || !plan.envelope.admits(plan.aircraft) || !last.valid_command() ||
         last.tilt_radians[0] < 1.46 || !plan.envelope.require_temperature ||
         !valid_site(plan.home) || !valid_site(plan.alternate) ||
+        !(plan.handoff_m >= 450. && plan.handoff_m <= 5000.) ||
         !(plan.reserve_kwh >= 0. && plan.reserve_kwh <= 500.) ||
         !(plan.target_tas_mps >= 55. && plan.target_tas_mps <= 75.) ||
         !control_.start(Configuration::TiltSix, codec::pack(last), frame, {4800., 6200., 8700.}))
@@ -246,9 +246,10 @@ CruiseReport EmergencyCruise::step(const SensorFrame& x, const FaultEvidence& fa
     const double target = std::max(plan_.target_tas_mps, report.minimum_tas_mps);
     for (const auto& s : frame.lane)
         if (s.fresh) {
-            evaluate(home, s.sense, plan_.home, target, resources.available_kw, report.bank_limit_rad);
+            evaluate(home, s.sense, plan_.home, target, resources.available_kw, report.bank_limit_rad,
+                     plan_.handoff_m);
             evaluate(alternate, s.sense, plan_.alternate, target, resources.available_kw,
-                     report.bank_limit_rad);
+                     report.bank_limit_rad, plan_.handoff_m);
         }
     const double available = resources.remaining_kwh - plan_.reserve_kwh;
     const bool can_home = home.usable && home.kwh <= available;
@@ -264,6 +265,7 @@ CruiseReport EmergencyCruise::step(const SensorFrame& x, const FaultEvidence& fa
     const bool use_alternate = divert && can_divert;
     const auto& cost = use_alternate ? alternate : home;
     report.estimated_kwh = cost.kwh;
+    report.alternate_selected = use_alternate;
     if (cost.captured) {
         report.decision = CruiseDecision::HandoffRequired;
         return report;

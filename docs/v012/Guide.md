@@ -89,22 +89,22 @@ The [partition application](../../hardware/partition/app12.cpp) prepares a frame
 
 The [T10 hover restart exercise](../../assurance/simulation/Interfaces.md) checks each lane’s parameters before frame zero. Run `triplex_sil track --restart 2 confirmed confirmed tried` to reproduce P3 falling back to revision 1. Expect exit code 3 and empty CSV output.
 
-Use `python3 -B tools/source_count.py --files` to inspect the inventory. Run `python3 -B tools/records12.py --update-sizes` to refresh both guides. The checkout contains 357 `.cpp` files with **63,350 lines of code**. The [two standalone flight software libraries](../../engineering/control/FlightSources.cmake) use 126 of these files with **22,215 lines of code**. This subset excludes headers, tests, host examples, the aircraft model and Python.
+Use `python3 -B tools/source_count.py --files` to inspect the inventory. Run `python3 -B tools/records12.py --update-sizes` to refresh both guides. The checkout contains 363 `.cpp` files with **64,469 lines of code**. The [two standalone flight software libraries](../../engineering/control/FlightSources.cmake) use 129 of these files with **22,867 lines of code**. This subset excludes headers, tests, host examples, the aircraft model and Python.
 
-Including 61 `.h` files, 97 `.hpp` files and 1 `.inc` fragment gives 78,817 physical lines and 70,117 lines with code. The 36,106 lines outside tests and host tools still include [distributed simulation](../../simulation/distributed/README.md), models and interface definitions. The 2 Verilog files add 172 physical lines. The [counting method](../../tools/source_count.py) includes directives and braces on separate lines. Counts cannot establish installed size, coverage or assurance level.
+Including 61 `.h` files, 101 `.hpp` files and 1 `.inc` fragment gives 80,215 physical lines and 71,422 lines with code. The 37,150 lines outside tests and host tools still include [distributed simulation](../../simulation/distributed/README.md), models and interface definitions. The 2 Verilog files add 172 physical lines. The [counting method](../../tools/source_count.py) includes directives and braces on separate lines. Counts cannot establish installed size, coverage or assurance level.
 
 | C++ sources and headers | Lines with code | Contents |
 |---|---:|---|
-| Flight software | 20,955 | C++ APIs, estimation, guidance, attitude and energy |
-| Runtime | 9,659 | Mission, control, allocation, voting and models |
-| Simulation | 2,279 | Scenario driver, workers, descent and virtual peripherals |
+| Flight software | 21,753 | C++ APIs, estimation, guidance, attitude and energy |
+| Runtime | 9,662 | Mission, control, allocation, voting and models |
+| Simulation | 2,522 | Scenario driver, workers, descent and virtual peripherals |
 | Sensors | 1,037 | Drivers, calibration, baseline navigation and interfaces |
 | Partition integration | 838 | APEX binding, startup and epoch checks |
 | Bench | 868 | Grants, transport, ten receivers and partition application |
 | Earlier controller and platform | 470 | Flight control, execution and supervision interfaces |
-| Host programs and tools | 5,707 | Entry points, probes and host APEX services |
-| Tests | 28,304 | Unit and integration checks |
+| Host programs and tools | 5,730 | Entry points, probes and host APEX services |
+| Tests | 28,542 | Unit and integration checks |
 
-Use `python3 -B tools/source_count.py --all` for separate Python, Verilog and combined counts. Build manifests, documentation, pages, drawings and data are excluded. Run `python3 -B tools/check_api.py --cxx g++` to link a temporary C11 client against 172 external C functions across 42 public headers and 167 C++ implementations in the default 24-PID build. Standalone installed examples exercise the C++ classes.
+Use `python3 -B tools/source_count.py --all` for separate Python, Verilog and combined counts. Build manifests, documentation, pages, drawings and data are excluded. Run `python3 -B tools/check_api.py --cxx g++` to link a temporary C11 client against 172 external C functions across 42 public headers and 170 C++ implementations in the default 24-PID build. Standalone installed examples exercise the C++ classes.
 
 Next, [reproduce the 42 bench cases and broader tilt study](Results.md) or [review unresolved hardware, sensing and integration questions](Assurance.md).

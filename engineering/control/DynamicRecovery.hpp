@@ -20,6 +20,7 @@ struct RecoverySample {
     bool fresh{};
     F11Sense sense{};
     Wrench demand{};
+    std::optional<double> return_tilt_rad{}; // absent keeps the entry command
 };
 struct RecoveryFrame {
     uint32_t frame{};

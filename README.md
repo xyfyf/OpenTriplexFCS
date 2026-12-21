@@ -18,7 +18,7 @@ Each lane estimates motion and computes a complete command. If one lane diverges
 
 > **For research and software development.** The project has no airworthiness, installation or crewed flight approval. The example programs use fixed inputs and do not drive hardware.
 
-**What happens after a motor stops?** [Explore v0.16](simulation/recovery/README.md) to see the detector isolate a motor, follow a 20-second diversion and find out why a four-lift configuration loses height. Generate an offline chart of measured thrust and commands. [The v0.15 experiment](docs/DynamicRecovery.md) explains tail braking in the first 100 ms. Emergency guidance runs separately from normal publication.
+**Can it land after losing a motor?** [Follow the v0.17 experiment](simulation/recovery/Terminal.md) from 60 m/s through back-transition to pad contact and shutdown. Six separate motor losses reached rest at 1,850 kg in this model. At 2,400 kg none passed the hover trim check. Explore [fault detection and diversion](simulation/recovery/README.md) or [the first 100 ms](docs/DynamicRecovery.md). Emergency commands stay in simulation.
 
 ## Start with one control frame
 

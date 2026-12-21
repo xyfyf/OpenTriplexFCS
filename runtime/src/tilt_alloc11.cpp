@@ -63,14 +63,15 @@ static bool solve_free(double b[Rows][N], const double d[Rows], const int fixed[
 }
 template<unsigned Rows, class Problem>
 static bool solve_box(const Problem *p, double solution[N], double residual[Rows],
-                      unsigned *iterations, double surface_scale, const double (&weights)[Rows])
+                      unsigned *iterations, double surface_scale, const double (&weights)[Rows],
+                      double thrust_scale = 1800.)
 {
     if (!p || !solution || !residual || !iterations)
         return false;
     double b[Rows][N], d[Rows], scale[N], u[N] = {}, lo[N], hi[N];
     int fixed[N] = {};
     for (unsigned j = 0; j < N; j++) {
-        scale[j] = j < 6 ? 1800. : surface_scale;
+        scale[j] = j < 6 ? thrust_scale : surface_scale;
         double min = j < 6 ? 0. : -.6, max = j < 6 ? 7000. : .6;
         if (!valid(p->lo[j], min, max) || !valid(p->hi[j], p->lo[j], max) ||
             !valid(p->preference[j], min, max))
@@ -187,7 +188,8 @@ bool opentriplex::allocate_response(const ResponseProblem& problem, double *solu
                                     double *residual, unsigned& iterations) noexcept
 {
     constexpr double scales[] = {12., 12., 10., 10., 2.};
-    return solve_box(&problem, solution, residual, &iterations, .32, scales);
+    return valid(problem.thrust_scale_n, 20., 1800.) &&
+           solve_box(&problem, solution, residual, &iterations, .32, scales, problem.thrust_scale_n);
 }
 
 bool f11_allocate_scheduled(const F11Problem *p, double priority, double *solution,
