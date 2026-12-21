@@ -32,6 +32,10 @@ int main()
     // Rate-limited for the first 2 ms, then exponential for 3 ms.
     assert(std::abs(a->surface[3] - (.13 - .125 * std::exp(-.06))) < 1.e-12);
     assert(std::abs(dynamic::surface_command(0., a->surface[3], .12, .14, .05) - .13) < 1.e-11);
+    cmd.surface[0] = .271;
+    const auto saturated = model.predict(m, cmd);
+    assert(saturated && saturated->surface[0] == a->surface[0]);
+    assert(dynamic::surface_command(0., a->surface[0], .271, .299, .05) == .271);
     m.supply_lost = 3u;
     m.winding = .5;
     m.unavailable = 0u;

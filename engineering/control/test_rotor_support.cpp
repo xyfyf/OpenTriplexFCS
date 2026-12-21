@@ -71,6 +71,41 @@ void thrust_and_attitude()
     close(rotor.tilt_ceiling, std::acos(weight / (42000. * std::cos(.2))));
 }
 
+void level_off()
+{
+    F11Sense m = measured();
+    m.nav.v[2] = -.75;
+    m.speed = 60.;
+    m.wing_fraction = .96;
+    m.feedback = command(750., F11_HALF_PI);
+    F11Flight f{.request = {.intent = OT_CRUISE}, .previous = m.feedback, .climb_accel = -.3};
+    OtRotorSupport level{}, scheduled{};
+    assert(opentriplex::rotor_support(m, f.previous, level));
+    assert(opentriplex::scheduled_support(m, f, scheduled));
+    assert(scheduled.tilt_ceiling > level.tilt_ceiling && scheduled.can_support);
+    close(scheduled.combined_fraction, level.combined_fraction);
+    close(scheduled.tilt_ceiling, std::acos((.04 * weight - .3 * m.mass) / 5700.));
+    for (unsigned k = 0; k < 10u; ++k) {
+        auto other = f;
+        auto sample = m;
+        if (k == 0u) other.request.intent = OT_INBOUND;
+        if (k == 1u) other.request.min_projected_support = .98;
+        if (k == 2u) other.request.envelope.hold = 1;
+        if (k == 3u) other.request.repeated_feedback = 1;
+        if (k == 4u) sample.nav.v[2] = 1.5;
+        if (k == 5u) other.climb_accel = .1;
+        if (k == 6u) sample.speed = 48.;
+        if (k == 7u) sample.feedback.tilt[3] = 1.45;
+        if (k == 8u) other.request.wind_blocked = 1;
+        if (k == 9u) other.request.await_readback_pair = 1;
+        assert(opentriplex::scheduled_support(sample, other, scheduled));
+        close(scheduled.tilt_ceiling, level.tilt_ceiling);
+    }
+    m.wing_fraction = .94;
+    assert(opentriplex::scheduled_support(m, f, scheduled));
+    close(scheduled.tilt_ceiling, std::acos(.06 * weight / 5700.));
+}
+
 void insufficient_and_invalid()
 {
     auto sample = measured();
@@ -162,6 +197,7 @@ void transfer_shortfall()
 int main()
 {
     thrust_and_attitude();
+    level_off();
     insufficient_and_invalid();
     return_direction();
     transfer_shortfall();

@@ -47,11 +47,14 @@ jobs:
           cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE="$config" "${flags[@]}"
           cmake --build "$b" --parallel 3
           test "$("$b/triplex_tilt" --profile)" = "$DIM-PID"
-      - name: Check flight software with fixed inputs
+      - name: Check flight software and short closed-loop scenarios
         run: |
           b="$RUNNER_TEMP/algorithms"
           ctest --test-dir "$b" -L controller --output-on-failure --no-tests=error
           ctest --test-dir "$b" -R '^(test_managed11|test_eskf)$' --output-on-failure --no-tests=error
+      - name: Replay managed conversion and level-off
+        if: matrix.name == 'gcc24'
+        run: ctest --test-dir "$RUNNER_TEMP/algorithms" -R '^managed_conversion$' --output-on-failure --no-tests=error
       - name: Run the complete host suite on reviews and manual runs
         if: github.event_name != 'push'
         run: ctest --test-dir "$RUNNER_TEMP/algorithms" -j 2 --output-on-failure

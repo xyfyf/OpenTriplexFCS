@@ -450,7 +450,7 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
         (!flight->request.carried_feedback &&
          (flight->request.repeated_feedback || flight->request.await_readback_pair) &&
          (intent == OT_OUTBOUND || intent == OT_CRUISE));
-    if (!opentriplex::rotor_support(*m, *last, expected, flight->thrust_limits) ||
+    if (!opentriplex::scheduled_support(*m, *flight, expected) ||
         reported.active != 1u || reported.can_support != expected.can_support ||
         reported.tilt_ceiling != expected.tilt_ceiling ||
         reported.measured_fraction != expected.measured_fraction ||

@@ -130,7 +130,7 @@ static bool managed_reference(F11Law *s, const F11Sense *m, const AirframeEstima
     x.body_r_rad_s = m->nav.omega[2];
     x.yaw_deficit_nm = s->residual[3];
     if (!x.degraded && flight->request.intent != OT_INHIBIT &&
-        !opentriplex::rotor_support(*m, flight->previous, x.rotor, flight->thrust_limits))
+        !opentriplex::scheduled_support(*m, *flight, x.rotor))
         return false;
     wing::EnergyRetained retained{};
     const bool vector =

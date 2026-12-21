@@ -13,6 +13,11 @@ double travel(double position, double goal, double tau, double rate) noexcept
 {
     const double distance = std::abs(goal - position);
     const double linear = std::clamp(distance / rate - tau, 0., F11_DT);
+    // On the rate plateau every sufficiently distant goal gives the
+    // identical endpoint. Subtracting two goal-dependent terms here
+    // can invert a zero-width reachable interval by one ulp.
+    if (linear == F11_DT)
+        return position + std::copysign(rate * F11_DT, goal - position);
     const double remaining = (distance - rate * linear) * std::exp((linear - F11_DT) / tau);
     return std::clamp(goal - std::copysign(remaining, goal - position),
                       std::min(position, goal), std::max(position, goal));
@@ -25,6 +30,8 @@ double dynamic::surface_command(double measured, double desired, double lower,
     // Use the analytic inverse in the exponential region. For the
     // transition to rate saturation, invert the monotone hold directly.
     const double candidate = measured + (desired - measured) / -std::expm1(-F11_DT / tau);
+    if (travel(measured, lower, tau, 2.5) == travel(measured, upper, tau, 2.5))
+        return std::clamp(measured, lower, upper);
     if (std::abs(candidate - measured) <= 2.5 * tau)
         return std::clamp(candidate, lower, upper);
     for (unsigned k = 0; k < 42u; ++k) {

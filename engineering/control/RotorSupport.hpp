@@ -19,4 +19,9 @@ struct LaneSample;
 [[nodiscard]] bool rotor_support(const F11Sense& sample, const F11Actuators& previous,
                                  OtRotorSupport& result,
                                  const F11ThrustLimits& limits = {}) noexcept;
+
+// Only the tilt ceiling can reflect a scheduled negative acceleration.
+// The level-flight capability flag and measured fractions stay unchanged.
+[[nodiscard]] bool scheduled_support(const F11Sense& sample, const F11Flight& flight,
+                                     OtRotorSupport& result) noexcept;
 } // namespace opentriplex

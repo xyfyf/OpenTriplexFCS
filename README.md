@@ -18,7 +18,7 @@ Each lane estimates motion and computes a complete command. If one lane diverges
 
 > **For research and software development.** The project has no airworthiness, installation or crewed flight approval. The example programs use fixed inputs and do not drive hardware.
 
-**What happens in the first 100 ms after a motor stops?** [Follow the v0.15 experiment](docs/DynamicRecovery.md) from the first pitch shortfall to tail braking and triplex review. Compare six tilting rotors with four lift rotors and two cruise propellers. The recovery experiment runs separately from normal command publication.
+**What happens after a motor stops?** [Explore v0.16](simulation/recovery/README.md) to see the detector isolate a motor, follow a 20-second diversion and find out why a four-lift configuration loses height. Generate an offline chart of measured thrust and commands. [The v0.15 experiment](docs/DynamicRecovery.md) explains tail braking in the first 100 ms. Emergency guidance runs separately from normal publication.
 
 ## Start with one control frame
 

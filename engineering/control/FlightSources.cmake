@@ -42,6 +42,8 @@ set(flight_sources
     engineering/control/PitchRelief.cpp
     engineering/control/DynamicRecovery.cpp
     engineering/control/RateRecovery.cpp
+    engineering/control/FaultIsolation.cpp
+    engineering/control/EmergencyCruise.cpp
     engineering/control/MotorLossSurvey.cpp
     engineering/control/AirDataMonitor.cpp
     engineering/control/PowerBudget.cpp

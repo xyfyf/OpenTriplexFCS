@@ -2,6 +2,7 @@
  * Synthetic vehicle. Unsteady wake, ground effect, contact, flexibility,
  * motor pitch mechanics, compressibility and stall hysteresis are absent. */
 #include "tilt_internal.h"
+#include "LiftCruisePlant.hpp"
 #include <stddef.h>
 
 void f11_defaults(F11World *w)
@@ -76,7 +77,7 @@ static void aero(const F11Plant *p,const F11World *w,F11Loads *l)
         l->aero_moment[j]+=w->cg[b]*l->aero[a]-w->cg[a]*l->aero[b];
     }
 }
-static void wrench(const F11Plant *p,const F11World *w,F11Loads *l)
+static void wrench(const F11Plant *p,const F11World *w,F11Loads *l,bool fixed_axes=false)
 {
     aero(p,w,l);
     for(unsigned i=0;i<3;i++){
@@ -84,14 +85,20 @@ static void wrench(const F11Plant *p,const F11World *w,F11Loads *l)
         l->moment[i]=l->aero_moment[i]+w->moment[i];
     }
     for(unsigned i=0;i<6;i++){
-        const double x=station_x[i]-w->cg[0],y=station_y[i]-w->cg[1];
+        // Independent station order for the fixed-axis comparison.
+        static constexpr double fixed_x[]={1.6,1.6,-1.6,-1.6,-1.,-1.};
+        static constexpr double fixed_y[]={-2.4,2.4,-2.4,2.4,-1.8,1.8};
+        static constexpr double fixed_torque[]={.08,-.08,-.08,.08,.08,-.08};
+        const double x=(fixed_axes?fixed_x[i]:station_x[i])-w->cg[0];
+        const double y=(fixed_axes?fixed_y[i]:station_y[i])-w->cg[1];
+        const double torque=fixed_axes?fixed_torque[i]:reaction[i];
         const double t=p->actual.thrust[i],a=p->actual.tilt[i];
         const double X=t*rm11_sin(a),Z=-t*rm11_cos(a);
         l->force[0]+=X;
         l->force[2]+=Z;
-        l->moment[0]+=y*Z-reaction[i]*X;
+        l->moment[0]+=y*Z-torque*X;
         l->moment[1]+=-w->cg[2]*X-x*Z;
-        l->moment[2]+=-y*X-reaction[i]*Z;
+        l->moment[2]+=-y*X-torque*Z;
     }
 }
 bool f11_loads(const F11Plant *p,const F11World *w,F11Loads *out)
@@ -100,10 +107,10 @@ bool f11_loads(const F11Plant *p,const F11World *w,F11Loads *out)
     wrench(p,w,out);
     return true;
 }
-static void rate(const F11Plant *p,const F11World *w,const F11Actuators *cmd,F11Plant *dot)
+static void rate(const F11Plant *p,const F11World *w,const F11Actuators *cmd,F11Plant *dot,bool fixed_axes)
 {
     F11Loads l;
-    wrench(p,w,&l);
+    wrench(p,w,&l,fixed_axes);
     const double *q=p->body.q,*om=p->body.omega;
     double acc[3];
     rotate11(q,l.force,false,acc);
@@ -147,8 +154,8 @@ bool f11_integrate(F11Plant *p,const F11World *w,const F11Actuators *cmd,unsigne
 {
     return f11_integrate_us(p,w,cmd,F11_FRAME_US,substeps);
 }
-bool f11_integrate_us(F11Plant *p,const F11World *w,const F11Actuators *cmd,
-                      unsigned duration_us,unsigned substeps)
+static bool integrate(F11Plant *p,const F11World *w,const F11Actuators *cmd,
+                      unsigned duration_us,unsigned substeps,bool fixed_axes)
 {
     if(!p||!world_ok(w)||!body_ok(&p->body)||!f11_bounds(&p->actual)||
        !f11_bounds(cmd)||!duration_us||duration_us>F11_FRAME_US||
@@ -158,12 +165,12 @@ bool f11_integrate_us(F11Plant *p,const F11World *w,const F11Actuators *cmd,
     F11Plant next=*p;
     for(unsigned i=0;i<substeps;i++){
         F11Plant x=next,d;
-        rate(&x,w,cmd,&d);
+        rate(&x,w,cmd,&d,fixed_axes);
         add(&next,&d,h/6.);
         for(unsigned j=0;j<3;j++){
             F11Plant trial=x;
             add(&trial,&d,j==2u?h:.5*h);
-            rate(&trial,w,cmd,&d);
+            rate(&trial,w,cmd,&d,fixed_axes);
             add(&next,&d,j==2u?h/6.:h/3.);
         }
         if(!body_ok(&next.body)||!f11_bounds(&next.actual))return false;
@@ -173,8 +180,26 @@ bool f11_integrate_us(F11Plant *p,const F11World *w,const F11Actuators *cmd,
         for(unsigned j=0;j<4;j++)next.body.q[j]/=norm;
     }
     F11Loads l;
-    wrench(&next,w,&l);
+    wrench(&next,w,&l,fixed_axes);
     for(unsigned j=0;j<3;j++)next.body.specific_force[j]=l.force[j]/w->mass;
     *p=next;
     return true;
+}
+
+bool f11_integrate_us(F11Plant *p,const F11World *w,const F11Actuators *cmd,
+                      unsigned duration_us,unsigned substeps)
+{
+    return integrate(p,w,cmd,duration_us,substeps,false);
+}
+
+bool lift_cruise_step(F11Plant& p,const F11World& w,const F11Actuators& cmd,unsigned substeps)
+{
+    if (w.jammed)
+        return false;
+    for (unsigned j=0;j<F11_STATIONS;++j) {
+        const double angle=j<4u?0.:F11_HALF_PI;
+        if (p.actual.tilt[j]!=angle || cmd.tilt[j]!=angle)
+            return false;
+    }
+    return integrate(&p,&w,&cmd,F11_FRAME_US,substeps,true);
 }
