@@ -2,6 +2,8 @@
 // Fixed inputs, no vehicle dynamics. The search is outside the control loop.
 #include <FlightController.hpp>
 #include <RecoveryController.hpp>
+#include <DynamicRecovery.hpp>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -32,6 +34,62 @@ F11PilotInput observation(const Actuators& last, double pitch, unsigned frame)
             m.feedback.surface[j] = last.surface_radians[j];
     }
     return x;
+}
+
+// Replay the actual captured fallback demand with the aircraft frozen.
+// Zero thrust at detection matches the original abrupt-loss experiment.
+bool replay(const F11PilotInput& start, const MotorLossSurvey& survey, unsigned motor,
+            double surface_tau, PitchStrategy strategy = PitchStrategy::AnticipateTravel)
+{
+    DynamicRecovery experiment;
+    if (!experiment.start(Configuration::TiltSix, start.lane[0].feedback, start.frame,
+                          {.surface_tau = surface_tau}, strategy))
+        return false;
+    RecoveryFrame x{.frame = start.frame};
+    const auto& d = survey.diagnostics[motor];
+    if (d.solved_lanes != 7u)
+        return false;
+    for (unsigned i = 0; i < lane_count; ++i) {
+        auto& s = x.lane[i];
+        s.sense = start.lane[i];
+        s.sense.unavailable = 1u << motor;
+        s.sense.feedback.thrust[motor] = 0.;
+        s.fresh = true;
+        const auto& a = d.demand[i];
+        s.demand = {a[0], 0., a[1], a[2], a[3]};
+    }
+    unsigned last_transient = 0u;
+    double first = 0., opposite = 0., final_error = 0., relief = 0.;
+    for (unsigned k = 1; k <= 120u; ++k) {
+        RecoveryPreview p{};
+        for (auto& s : x.lane)
+            s.frame = x.frame;
+        const auto status = experiment.step(x, p);
+        if (status == PreviewStatus::Transient)
+            last_transient = k;
+        else if (status != PreviewStatus::Settled)
+            return false;
+        if (p.voters != 7u || p.trial.thrust[motor] != 0.)
+            return false;
+        const auto& r = p.reviews[p.selected];
+        final_error = std::abs(r.predicted_error.pitch_nm);
+        if (k == 1u)
+            first = r.predicted_error.pitch_nm;
+        opposite = std::max(opposite, -std::copysign(1., first) * r.predicted_error.pitch_nm);
+        relief = std::max(relief, p.pitch_relief_nm);
+        for (auto& s : x.lane)
+            s.sense.feedback = p.predicted;
+        ++x.frame;
+    }
+    const bool brake = strategy == PitchStrategy::AnticipateTravel;
+    std::printf("  dynamic motor=%u tau=%.3f brake=%d transient_through=%u "
+                "pitch(first/opposite_peak/abs_end)=%.2f/%.2f/%.2f Nm best_relief=%.2f Nm\n",
+                motor, surface_tau, brake, last_transient, first, opposite, final_error, relief);
+    if (motor == 0u && surface_tau == .05 && survey.accepted_mask == 0u) {
+        if (!(first < -1200. && (brake ? opposite < 10. : opposite > 150.)))
+            return false;
+    }
+    return last_transient <= 30u && final_error < 1.;
 }
 
 bool run(double pitch, double tail, bool use_split, unsigned expected)
@@ -98,6 +156,13 @@ bool run(double pitch, double tail, bool use_split, unsigned expected)
                     j, actual->accepted_mask & (1u << j) ? "candidate" : "refused",
                     d.limited_axes, e[0], e[1], e[2], e[3]);
     }
+    if (use_split && expected == 0u &&
+        !replay(observed, *actual, 0u, .05, PitchStrategy::Immediate))
+        return false;
+    if (use_split)
+        for (unsigned j = 0; j < F11_STATIONS; ++j)
+            if (!replay(observed, *actual, j, .05) || !replay(observed, *actual, j, .1))
+                return false;
     return actual->accepted_mask == expected;
 }
 } // namespace

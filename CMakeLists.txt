@@ -91,6 +91,8 @@ if(OPENTRIPLEX_RATE_PID)
             engineering/control/route.h engineering/control/modes.h engineering/control/FlightController.hpp
             engineering/control/FlightInputs.hpp engineering/control/AirDataMonitor.hpp
             engineering/control/RecoveryController.hpp
+            engineering/control/ActuatorResponse.hpp engineering/control/DynamicRecovery.hpp
+            engineering/control/RateRecovery.hpp
             engineering/control/FlightEnvelope.hpp
             engineering/control/PowerBudget.hpp engineering/control/CruiseReview.hpp
             engineering/control/PowerEnvelope.hpp
@@ -130,7 +132,8 @@ if(OPENTRIPLEX_RATE_PID)
     install(FILES LICENSE NOTICE.md DESTINATION share/opentriplex COMPONENT Flight)
     if(BUILD_TESTING)
         foreach(name IN ITEMS rate wing wing_load rotor_support route pilot attitude controller
-                              modes single_fault flight_envelope power_budget cruise_review air_data turn_preview rotor_director
+                              modes single_fault dynamic_recovery actuator_response rate_recovery
+                              flight_envelope power_budget cruise_review air_data turn_preview rotor_director
                               flow_protection final_approach wind_triangle wind_director power_allocation
                               wind_trend wind_kinematics wind_response wind_release wind_publication
                               attitude_profile attitude_release
@@ -154,6 +157,10 @@ if(OPENTRIPLEX_RATE_PID)
             add_test(NAME ${test_name} COMMAND ${test_name})
             set_tests_properties(${test_name} PROPERTIES LABELS controller)
         endforeach()
+        # Independent actuator integration in this test only, never in Flight.
+        target_sources(test_rate_recovery PRIVATE runtime/src/tilt_plant11.cpp)
+        target_include_directories(test_rate_recovery PRIVATE engineering/navigation engineering/sensors/include)
+        target_compile_definitions(test_rate_recovery PRIVATE OT_NAV_DIM=${OPENTRIPLEX_NAV})
     endif()
     if(OPENTRIPLEX_FLIGHT_ONLY)
         return()

@@ -6,6 +6,7 @@
   <a href="simulation/distributed/README.md">Simulation cases</a> ·
   <a href="docs/v012/Flow.svg">Control flow</a> ·
   <a href="docs/Envelope.md">Flight envelope and motor loss</a> ·
+  <a href="docs/DynamicRecovery.md">Dynamic recovery</a> ·
   <a href="hardware/README.md">Hardware</a> ·
   <a href="docs/v012/Results.md">Results</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
@@ -16,6 +17,8 @@
 Each lane estimates motion and computes a complete command. If one lane diverges, two compatible proposals can still support a decision. A shared height error can mislead all three. The project includes examples of both failures.
 
 > **For research and software development.** The project has no airworthiness, installation or crewed flight approval. The example programs use fixed inputs and do not drive hardware.
+
+**What happens in the first 100 ms after a motor stops?** [Follow the v0.15 experiment](docs/DynamicRecovery.md) from the first pitch shortfall to tail braking and triplex review. Compare six tilting rotors with four lift rotors and two cruise propellers. The recovery experiment runs separately from normal command publication.
 
 ## Start with one control frame
 

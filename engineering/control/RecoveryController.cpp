@@ -159,6 +159,7 @@ RecoveryStatus RecoveryController::update(const F11PilotInput& x, RecoveryPropos
             continue;
         if (diagnostics) {
             diagnostics->solved_lanes |= 1u << i;
+            std::copy_n(actions[i].demand, 4, diagnostics->demand[i].begin());
             diagnostics->limited_axes |= actions[i].limited;
             auto& worst = diagnostics->worst_abs_residual;
             for (unsigned j = 0; j < 4u; ++j)

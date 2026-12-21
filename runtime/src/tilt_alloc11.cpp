@@ -3,17 +3,21 @@
  * Use QR on the augmented free problem. A bound is released only
  * when its projected gradient has the incorrect sign. */
 #include "tilt_internal.h"
+#if defined(OT_RATE_PID) && OT_RATE_PID
+#include "ResponseAllocation.hpp"
+#endif
 
 enum { N = F11_EFFECTORS, LIMIT = 64 };
 static const double error_scale[4] = {12., 10., 10., 2.};
 
 /* Givens rotations preserve the residual norm without forming B'B. */
-static bool solve_free(double b[4][N], const double d[4], const int fixed[N], const double u[N],
+template<unsigned Rows>
+static bool solve_free(double b[Rows][N], const double d[Rows], const int fixed[N], const double u[N],
                        double x[N])
 {
-    double a[4 + N][N + 1] = {{}};
+    double a[Rows + N][N + 1] = {{}};
     unsigned select[N], n = 0;
-    for (unsigned i = 0; i < 4; i++) {
+    for (unsigned i = 0; i < Rows; i++) {
         a[i][N] = d[i];
         for (unsigned j = 0; j < N; j++)
             if (fixed[j])
@@ -24,13 +28,13 @@ static bool solve_free(double b[4][N], const double d[4], const int fixed[N], co
         if (fixed[j])
             continue;
         select[n] = j;
-        for (unsigned i = 0; i < 4; i++)
+        for (unsigned i = 0; i < Rows; i++)
             a[i][n] = b[i][j];
-        a[4 + n][n] = 1.;
+        a[Rows + n][n] = 1.;
         n++;
     }
     for (unsigned i = 0; i < n; i++) {
-        for (unsigned r = i + 1; r < 4 + n; r++) {
+        for (unsigned r = i + 1; r < Rows + n; r++) {
             if (a[r][i] == 0.)
                 continue;
             double h = rm11_rotation_norm(a[i][i], a[r][i]);
@@ -57,12 +61,13 @@ static bool solve_free(double b[4][N], const double d[4], const int fixed[N], co
     }
     return true;
 }
-static bool solve_box(const F11Problem *p, double solution[N], double residual[4],
-                      unsigned *iterations, double surface_scale)
+template<unsigned Rows, class Problem>
+static bool solve_box(const Problem *p, double solution[N], double residual[Rows],
+                      unsigned *iterations, double surface_scale, const double (&weights)[Rows])
 {
     if (!p || !solution || !residual || !iterations)
         return false;
-    double b[4][N], d[4], scale[N], u[N] = {}, lo[N], hi[N];
+    double b[Rows][N], d[Rows], scale[N], u[N] = {}, lo[N], hi[N];
     int fixed[N] = {};
     for (unsigned j = 0; j < N; j++) {
         scale[j] = j < 6 ? 1800. : surface_scale;
@@ -76,7 +81,7 @@ static bool solve_box(const F11Problem *p, double solution[N], double residual[4
         if (lo[j] == hi[j])
             fixed[j] = 2;
     }
-    for (unsigned i = 0; i < 4; i++) {
+    for (unsigned i = 0; i < Rows; i++) {
         if (!valid(p->target[i], -1.e6, 1.e6))
             return false;
         d[i] = p->target[i];
@@ -84,13 +89,13 @@ static bool solve_box(const F11Problem *p, double solution[N], double residual[4
             if (!valid(p->b[i][j], -3.e5, 3.e5))
                 return false;
             d[i] -= p->b[i][j] * p->preference[j];
-            b[i][j] = p->b[i][j] * scale[j] / error_scale[i];
+            b[i][j] = p->b[i][j] * scale[j] / weights[i];
         }
-        d[i] /= error_scale[i];
+        d[i] /= weights[i];
     }
     for (unsigned k = 1; k <= LIMIT; k++) {
         double x[N], step = 1.;
-        if (!solve_free(b, d, fixed, u, x))
+        if (!solve_free<Rows>(b, d, fixed, u, x))
             return false;
         unsigned blocker = N;
         for (unsigned j = 0; j < N; j++) {
@@ -115,8 +120,8 @@ static bool solve_box(const F11Problem *p, double solution[N], double residual[4
             u[blocker] = lower ? lo[blocker] : hi[blocker];
             continue;
         }
-        double mismatch[4];
-        for (unsigned i = 0; i < 4; i++) {
+        double mismatch[Rows];
+        for (unsigned i = 0; i < Rows; i++) {
             mismatch[i] = d[i];
             for (unsigned j = 0; j < N; j++)
                 mismatch[i] -= b[i][j] * u[j];
@@ -126,7 +131,7 @@ static bool solve_box(const F11Problem *p, double solution[N], double residual[4
         for (unsigned j = 0; j < N; j++)
             if (fixed[j] == 1 || fixed[j] == -1) {
                 double gradient = u[j];
-                for (unsigned i = 0; i < 4; i++)
+                for (unsigned i = 0; i < Rows; i++)
                     gradient -= b[i][j] * mismatch[i];
                 double wrong = (double)fixed[j] * gradient;
                 if (wrong > worst) {
@@ -138,13 +143,13 @@ static bool solve_box(const F11Problem *p, double solution[N], double residual[4
             fixed[release] = 0;
             continue;
         }
-        double result[N], r[4];
+        double result[N], r[Rows];
         for (unsigned j = 0; j < N; j++) {
             result[j] = bound(p->preference[j] + scale[j] * u[j], p->lo[j], p->hi[j]);
             if (!isfinite(result[j]))
                 return false;
         }
-        for (unsigned i = 0; i < 4; i++) {
+        for (unsigned i = 0; i < Rows; i++) {
             r[i] = p->target[i];
             for (unsigned j = 0; j < N; j++)
                 r[i] -= p->b[i][j] * result[j];
@@ -156,15 +161,15 @@ static bool solve_box(const F11Problem *p, double solution[N], double residual[4
         for (unsigned j = 0; j < N; j++)
             if (hi[j] > lo[j]) {
                 double g = (result[j] - p->preference[j]) / scale[j];
-                for (unsigned i = 0; i < 4; i++)
-                    g -= b[i][j] * r[i] / error_scale[i];
+                for (unsigned i = 0; i < Rows; i++)
+                    g -= b[i][j] * r[i] / weights[i];
                 if (!isfinite(g) || (result[j] > p->lo[j] + 1.e-8 && g > 1.e-4) ||
                     (result[j] < p->hi[j] - 1.e-8 && g < -1.e-4))
                     return false;
             }
         for (unsigned j = 0; j < N; j++)
             solution[j] = result[j];
-        for (unsigned i = 0; i < 4; i++)
+        for (unsigned i = 0; i < Rows; i++)
             residual[i] = r[i];
         *iterations = k;
         return true;
@@ -174,16 +179,23 @@ static bool solve_box(const F11Problem *p, double solution[N], double residual[4
 
 bool f11_allocate(const F11Problem *p, double solution[N], double residual[4], unsigned *iterations)
 {
-    return solve_box(p, solution, residual, iterations, .32);
+    return solve_box(p, solution, residual, iterations, .32, error_scale);
 }
 
 #if defined(OT_RATE_PID) && OT_RATE_PID
+bool opentriplex::allocate_response(const ResponseProblem& problem, double *solution,
+                                    double *residual, unsigned& iterations) noexcept
+{
+    constexpr double scales[] = {12., 12., 10., 10., 2.};
+    return solve_box(&problem, solution, residual, &iterations, .32, scales);
+}
+
 bool f11_allocate_scheduled(const F11Problem *p, double priority, double *solution,
                             double *residual, unsigned *iterations)
 {
     // Scaling a column changes only the travel cost in the augmented
     // solve. Bounds, requested wrench and physical residuals stay in SI.
     return valid(priority, 0., 1.) &&
-           solve_box(p, solution, residual, iterations, .32 * (1. + priority));
+           solve_box(p, solution, residual, iterations, .32 * (1. + priority), error_scale);
 }
 #endif

@@ -6,6 +6,7 @@
   <a href="simulation/distributed/README.zh-CN.md">仿真场景</a> ·
   <a href="docs/v012/Flow.zh-CN.svg">控制逻辑图</a> ·
   <a href="docs/Envelope.zh-CN.md">飞行包线与单电机失效</a> ·
+  <a href="docs/DynamicRecovery.zh-CN.md">动态故障重构</a> ·
   <a href="hardware/README.zh-CN.md">硬件设计</a> ·
   <a href="docs/v012/Results.zh-CN.md">验证结果</a> ·
   <a href="CONTRIBUTING.md">参与共建</a>
@@ -16,6 +17,8 @@
 每个通道独立估计运动状态，计算一整套控制指令。一路异常时，另外两路仍有可能给出相容的指令。若高度基准同时出现相同偏差，三票一致也可能全错。项目保留了这两类失效的研究案例。
 
 > **仅供研究和软件开发。** 项目未取得适航、装机或载人飞行批准。示例使用固定输入，不驱动实物执行器。
+
+**电机停转后的前 100 毫秒，飞控能做什么？** [跟着 v0.15 的示例](docs/DynamicRecovery.zh-CN.md)看俯仰力矩为什么补不上、尾舵怎样提前减速、三个通道如何复核。还可以对比六倾转与四升力双巡航构型。故障实验独立运行，不向正常飞控发布指令。
 
 ## 先读一帧飞控代码
 

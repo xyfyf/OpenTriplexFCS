@@ -1,5 +1,7 @@
 # v0.14 flight envelope and single motor loss
 
+Continue with [v0.15 dynamic recovery](DynamicRecovery.md) for the time history after the single-tick check.
+
 [简体中文](Envelope.zh-CN.md) · [Build and install](Flight-Control.md) · [Conversion and wing control](Transition.md)
 
 If outer motor 0 stops, can the other five motors and four surfaces supply the requested thrust and moments on the next 5 ms tick? Both the pre-fault thrust split and the tail positions matter. This release compares two allocation strategies on identical inputs and adds an optional envelope check to the normal control path.

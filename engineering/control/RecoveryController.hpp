@@ -21,6 +21,9 @@ struct RecoveryProposal {
 struct RecoveryDiagnostics {
     unsigned solved_lanes{}, limited_axes{}; // bits 0..3 collective, roll, pitch, yaw
     std::array<double, 4> worst_abs_residual{}; // N, N m, N m, N m
+    // Capture the original fallback request even on insufficient authority.
+    // Only solved_lanes are populated. First component is scalar thrust.
+    std::array<std::array<double, 4>, 3> demand{};
 };
 
 // Offline, independent one-tick counterfactuals. A set bit requires the
