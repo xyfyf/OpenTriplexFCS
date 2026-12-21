@@ -31,7 +31,7 @@ inline unsigned carry(const F11Pilot& pilot, const F11PilotInput& input)
     const unsigned voters = pilot.last_votes;
     if (!bit || (bit & (bit - 1u)) || !(voters & bit) || voters == 7u ||
         (input.valid & ~pilot.quarantine) != voters || (input.reused_feedback & voters) != bit ||
-        input.brake || pilot.brake || input.rotor.stage != F11_ROUTE_REFERENCE)
+        input.brake || pilot.brake || input.envelope.hold || input.rotor.stage != F11_ROUTE_REFERENCE)
         return 0u;
     const unsigned lane = bit == 1u ? 0u : bit == 2u ? 1u : 2u;
     return m11_commands_equal(&pilot.pending_measurement, &input.lane[lane].feedback) ? bit : 0u;

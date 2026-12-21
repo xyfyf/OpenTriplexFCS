@@ -38,6 +38,27 @@ bool in_range(double x, double low, double high) noexcept
     return x >= low && x <= high;
 }
 
+bool permitted(const EnvelopeReport& r, const FlightOutput& out) noexcept
+{
+    if (!r.allowed() || (out.voting_mask & ~r.lanes) || !in_range(out.energy_weight, 0., 1.) ||
+        !in_range(out.bank_weight, 0., out.energy_weight) ||
+        r.thrust_available_n != out.thrust_bound_n || !out.command.valid_command() ||
+        !in_range(out.wing.tilt_ceiling_rad, 0., r.max_tilt_rad))
+        return false;
+    for (double angle : out.command.tilt_radians)
+        if (!in_range(angle, r.min_tilt_rad, r.max_tilt_rad))
+            return false;
+    if (out.energy_weight > 0.) {
+        const double up = F11_G + std::max(0., out.wing.vertical_accel_mps2);
+        if (!std::isfinite(out.wing.vertical_accel_mps2) ||
+            !(std::hypot(up, out.wing.lateral_limit_mps2) <= F11_G * r.positive_load_g + 1.e-9) ||
+            (out.bank_weight > 0. &&
+             !(std::abs(out.wing.lateral_mps2) <= out.wing.lateral_limit_mps2)))
+            return false;
+    }
+    return true;
+}
+
 bool valid_aircraft(const Aircraft& aircraft) noexcept
 {
     const auto& cg = aircraft.center_of_gravity_m;
@@ -282,6 +303,8 @@ bool WingDiagnostics::within_limits() const noexcept
 
 bool FlightPlan::geometry(OtRoute& route) const noexcept
 {
+    if (envelope && !envelope->valid())
+        return false;
     if (count < 2 || count > waypoints.size() || (entry != Entry::Hover && entry != Entry::Cruise))
         return false;
     route = {};
@@ -295,6 +318,7 @@ bool FlightPlan::geometry(OtRoute& route) const noexcept
     route.attitude_limits = attitude_limits;
     route.rate_schedule = rate_schedule;
     route.schedule_allocation = schedule_allocation;
+    route.cruise_split = cruise_split;
     route.entry = entry == Entry::Hover ? OT_FROM_HOVER : OT_FROM_CRUISE;
     route.speed = cruise_ground_speed_mps;
     route.loiter_radius = final_orbit_radius_m;
@@ -316,6 +340,8 @@ StartStatus FlightController::start(const Aircraft& aircraft, const FlightPlan& 
     OtRoute geometry{};
     if (!route.geometry(geometry))
         return StartStatus::InvalidRoute;
+    if (route.envelope && !route.envelope->admits(aircraft))
+        return StartStatus::InvalidAircraft;
 
     const double starting_angle = previous.tilt_radians[0];
     if (!previous.valid_command() ||
@@ -333,6 +359,8 @@ StartStatus FlightController::start(const Aircraft& aircraft, const FlightPlan& 
     pilot_ = pilot;
     rotor_ = rotor;
     aircraft_ = aircraft;
+    envelope_ = route.envelope;
+    last_envelope_ = {};
     air_monitor_ = {};
     next_release_us_ = first_release_us;
     history_ = {};
@@ -376,9 +404,59 @@ LaneHealth FlightController::qualify(const SensorFrame& frame, unsigned lane) co
     if (feedback == previous.readback_us &&
         (sample.measured.tilt_radians != previous.readback.tilt_radians ||
          sample.measured.thrust_newtons != previous.readback.thrust_newtons ||
-         sample.measured.surface_radians != previous.readback.surface_radians))
+         sample.measured.surface_radians != previous.readback.surface_radians ||
+         (envelope_ && sample.hottest_winding_c != previous.hottest_winding_c)))
         return LaneHealth::ChangedReadback;
     return LaneHealth::Available;
+}
+
+EnvelopeReport FlightController::envelope_for(const SensorFrame& frame, unsigned lanes) const noexcept
+{
+    auto next = assess_envelope(*envelope_, aircraft_, frame, lanes, unpack(pilot_.previous));
+    if (!next.allowed() || next.hold() || !last_envelope_.hold())
+        return next;
+
+    // A warning clears only after three new clear observations from each
+    // admitted lane. A held packet does not advance the count. Each lane
+    // has its own clock, so staggered buses can complete independently.
+    constexpr unsigned required = 3u;
+    for (unsigned i = 0; i < lane_count; ++i) {
+        const unsigned bit = 1u << i;
+        if (!(lanes & bit))
+            continue;
+        const unsigned prior = last_envelope_.clear_samples[i];
+        next.clear_samples[i] = reused_readback(frame, i) ? prior : std::min(required, prior + 1u);
+        if (next.clear_samples[i] < required)
+            next.limiting_lanes |= bit;
+    }
+    if (next.limiting_lanes) {
+        next.reasons |= AwaitingClearance;
+        next.max_tilt_rad = std::min(next.max_tilt_rad, pilot_.previous.tilt[0]);
+        next.positive_load_g = 1.;
+        if (next.min_tilt_rad > next.max_tilt_rad)
+            next.reasons |= NoIntersection;
+    }
+    return next;
+}
+
+bool FlightController::confirms_envelope(const SensorFrame& frame,
+                                         const FlightOutput& out) const noexcept
+{
+    if (!reviewable(frame, out))
+        return false;
+    if (!envelope_)
+        return out.envelope == EnvelopeReport{};
+    unsigned timed = 0u;
+    for (unsigned i = 0; i < lane_count; ++i)
+        if (qualify(frame, i) == LaneHealth::Available)
+            timed |= 1u << i;
+    auto monitor = air_monitor_;
+    const auto air = monitor.inspect(frame, aircraft_, timed, pilot_.quarantine);
+    if (!air.accepted())
+        return false;
+    const auto expected = envelope_for(frame, air.usable_lanes);
+    return expected == out.envelope && permitted(expected, out) &&
+           expected.constrained_stations == out.capped_stations;
 }
 
 bool FlightController::confirms_reload(const SensorFrame& frame, const FlightOutput& out,
@@ -443,7 +521,8 @@ bool FlightController::reviewable(const SensorFrame& frame, const FlightOutput& 
     if (hold && out.route_phase > OT_LOITER)
         return false;
     if (out.route_phase <= OT_LOITER &&
-        (hold || !(evidence & (evidence - 1u)) || !(fresh & (1u << out.selected_lane)))) {
+        (hold || out.envelope.hold() || !(evidence & (evidence - 1u)) ||
+         !(fresh & (1u << out.selected_lane)))) {
         const auto& last = pilot_.lane[pilot_.last_selected].control.wing;
         if ((out.mode == OT_WING && last.mode != OT_WING) ||
             (out.launch.flags & OT_LAUNCH_ACQUIRED) || out.energy_weight > last.blend ||
@@ -731,7 +810,7 @@ bool FlightController::confirms_rate(const SensorFrame& frame,
         const auto sample = estimate(frame.lanes[i], aircraft_, frame.release_us);
         const bool repeated = reused_readback(frame, i);
         if (!review_rate_history(sample, pilot_.plan.rate_schedule, pilot_.rate_history, out.frame,
-                                 out.moment_hold, repeated, feedback))
+                                 out.moment_hold || out.envelope.hold(), repeated, feedback))
             return false;
         if (i == out.selected_lane &&
             !review_rate_demand(sample, pilot_.plan.rate_schedule, pilot_.rate_history,
@@ -974,6 +1053,14 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
         return decision;
     }
     input.valid = decision.air.usable_lanes;
+    if (envelope_) {
+        decision.envelope = envelope_for(frame, input.valid);
+        if (!decision.envelope.allowed()) {
+            decision.status = FrameStatus::EnvelopeRejected;
+            return decision;
+        }
+        input.envelope = decision.envelope.limits();
+    }
 
     // The forward route clock cannot advance during a departure hold.
     // Vertical procedure evidence must also support the final ballot.
@@ -987,9 +1074,20 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
     // image. A rejected vote cannot change the committed controller.
     F11PilotOutput result{};
     const auto previous = pilot_.previous;
-    decision.status = translate(f11_pilot_step(&pilot_, &input, &result));
+    // A rejected envelope must not move the route, PID or contact history.
+    auto staged = pilot_;
+    decision.status = translate(f11_pilot_step(&staged, &input, &result));
     if (!decision.accepted())
         return decision;
+    const auto proposed = publication(result);
+    if (envelope_ && (!permitted(decision.envelope, proposed) ||
+                      decision.envelope.constrained_stations != capped)) {
+        decision.envelope.reasons |= CommandOutside;
+        decision.status = FrameStatus::EnvelopeRejected;
+        return decision;
+    }
+    pilot_ = staged;
+    last_envelope_ = decision.envelope;
     feedback_origin_ = previous;
 
     // 5. Commit input history with the selected publication. Only callers
@@ -1002,7 +1100,7 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
         if (decision.air.timed_lanes & bit) {
             const auto& sample = frame.lanes[i];
             history_[i] = {true, sample.navigation.time_us, sample.air.time_us,
-                           sample.readback_time_us, sample.measured};
+                           sample.readback_time_us, sample.measured, sample.hottest_winding_c};
         }
         if (!(input.valid & bit))
             continue;
@@ -1016,7 +1114,8 @@ Decision FlightController::update(const SensorFrame& frame, FlightOutput& output
     air_monitor_ = air;
     rotor.observe(result);
     rotor_ = rotor;
-    output = publication(result);
+    output = proposed;
+    output.envelope = decision.envelope;
     output.fresh_readback_mask = result.votes & ~input.reused_feedback;
     output.rotor = decision.rotor;
     if (frame.thrust_limits) {
@@ -1033,6 +1132,8 @@ void FlightController::reset() noexcept
     pilot_ = {};
     feedback_origin_ = {};
     aircraft_ = {};
+    envelope_.reset();
+    last_envelope_ = {};
     air_monitor_ = {};
     rotor_ = {};
     history_ = {};

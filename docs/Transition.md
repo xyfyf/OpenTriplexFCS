@@ -1,4 +1,6 @@
 # Tilt conversion and fixed-wing control
+
+See the [v0.14 flight envelope and motor loss comparison](Envelope.md). The single-fault table below uses the original cruise input with the new trim preference off.
 [简体中文](Transition.zh-CN.md) · [Build the flight libraries](Flight-Control.md) · [Single-frame example](../engineering/control/client/executive.cpp)
 
 **Start with the question that led you here.** All thresholds on this page are research assumptions for one six-tilt configuration. These calculations provide no flight clearance, guaranteed exit, fault independence or certified performance. Rebuild the library and caller together after updating. The public wing, selection and output structures have changed size.

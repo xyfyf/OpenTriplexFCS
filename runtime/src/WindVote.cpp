@@ -44,7 +44,8 @@ bool review_wind_vote(const F11Sense& sample, const OtWing& before, const F11Win
     if (!wing::valid_wind_response(report.wind_response, report.slip.base_rad_s))
         return false;
     OtWingCommand local{};
-    if (!wing::rebuild_wind(sample, before, out.frame, w, heading_selected, local))
+    if (!wing::rebuild_wind(sample, before, out.frame, w, heading_selected, local,
+                            out.envelope.limits()))
         return false;
 
     OtWingCommand issued{};

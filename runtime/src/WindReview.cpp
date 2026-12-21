@@ -88,7 +88,7 @@ bool matches_wind_observation(const F11Sense& m, const F11Flight& flight,
 }
 
 bool rebuild_wind(const F11Sense& m, const OtWing& before, uint32_t frame, const F11WindWitness& w,
-                  bool heading_selected, OtWingCommand& y) noexcept
+                  bool heading_selected, OtWingCommand& y, OtEnvelopeLimits limits) noexcept
 {
     if (w.valid != 1u || w.mode >= OT_FALLBACK || !bounded(w.longitudinal_mps2, 3.) ||
         !bounded(w.lateral_mps2, 1.4) || !bounded(w.course_rad, pi) || !ok(w.blend, 0., 1.) ||
@@ -98,6 +98,7 @@ bool rebuild_wind(const F11Sense& m, const OtWing& before, uint32_t frame, const
         return false;
     OtWingInput x = observation(m);
     x.request.heading_selected = heading_selected;
+    x.request.envelope = limits;
     x.accel_sp = w.longitudinal_mps2;
     x.track.lateral_budget = 1.4;
     const uint32_t elapsed = frame - before.frame;
@@ -130,7 +131,8 @@ bool rebuild_wind(const F11Sense& m, const OtWing& before, uint32_t frame, const
     y.track.along = x.track.vn * std::cos(w.course_rad) + x.track.ve * std::sin(w.course_rad);
     y.vertical_accel = w.vertical_mps2;
     y.load.vertical_mps2 = g + std::fmax(0., w.vertical_mps2);
-    y.lateral_limit = lift_limited_turn(y.load, x.track.lateral_budget, y.flow.bank_fraction);
+    y.lateral_limit = lift_limited_turn(y.load, x.track.lateral_budget, y.flow.bank_fraction,
+                                        limits.positive_load_g);
     if (y.lateral_limit != w.lateral_limit_mps2 ||
         (w.lateral_blend > 0. && std::abs(w.lateral_mps2) > y.lateral_limit) ||
         (w.blend > 0. && w.vertical_mps2 > y.load.climb_limit_mps2))

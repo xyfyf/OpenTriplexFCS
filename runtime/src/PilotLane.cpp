@@ -285,6 +285,7 @@ bool guide(const F11Pilot& pilot, const F11PilotInput& input, unsigned lane, F11
         return false;
     candidate.target.request.heading_selected =
         (candidate.guidance.selected & OT_LATERAL) && input.selection.lateral == OT_HEADING_SELECT;
+    candidate.target.request.envelope = input.envelope;
     return true;
 }
 bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candidate *candidate,
@@ -308,7 +309,8 @@ bool propose(const F11Pilot *s, const F11Sense *m, F11PilotLane *n, Candidate *c
                               .defer_moments = defer_moments,
                               .attitude_limits = s->plan.attitude_limits,
                               .rate_schedule = s->plan.rate_schedule,
-                              .schedule_allocation = s->plan.schedule_allocation};
+                              .schedule_allocation = s->plan.schedule_allocation,
+                              .cruise_split = s->plan.cruise_split};
     n->control.yaw = s->yaw;
     n->control.attitude = s->attitude;
     n->control.rate_history = s->rate_history;

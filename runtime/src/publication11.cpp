@@ -370,6 +370,15 @@ bool f11_publication_ok(const F11Sense *m, const F11Flight *flight, const F11Act
                                      y->thrust_vector, y->balance) ||
         !f11_recheck(m, y))
         return false;
+    const auto& envelope = flight->request.envelope;
+    if (!wing::valid_cruise_split(flight->cruise_split) || !wing::valid_envelope(envelope) ||
+        (envelope.active &&
+         (y->wing.tilt_ceiling > envelope.tilt_ceiling_rad ||
+          (envelope.hold && y->wing.tilt_ceiling > flight->previous.tilt[0]) ||
+          y->wing.load.climb_limit_mps2 > F11_G * (envelope.positive_load_g - 1.) ||
+          (y->wing.blend > 0. && hypot(y->wing.load.vertical_mps2, y->wing.lateral_limit) >
+              F11_G * envelope.positive_load_g + 1.e-9))))
+        return false;
     if (flight->schedule_allocation > 1u ||
         y->surface_priority != (flight->schedule_allocation && !y->moment_hold
                                     ? f11_surface_priority(*m, y->wing)

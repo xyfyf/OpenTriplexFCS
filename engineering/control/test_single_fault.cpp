@@ -108,6 +108,54 @@ void event(bool jam, unsigned station)
     }
 }
 
+void fault_survey()
+{
+    auto x = cruise();
+    const auto previous = x.lane[0].feedback;
+    const auto before = survey_motor_losses(x, previous);
+    assert(before && before->accepted_mask == 54u);
+    assert(before->diagnostics[0].solved_lanes == 7u);
+    assert((before->diagnostics[0].limited_axes & 8u) != 0u);
+    assert(before->diagnostics[3].worst_abs_residual[3] > 50.);
+    const auto trim = find_reserve_trim(x, previous);
+    assert(trim && trim->survey.accepted_mask == 63u && trim->survey.peak_fraction < 1.);
+    double total = 0.;
+    for (double t : trim->reference.thrust)
+        total += t;
+    assert(std::abs(total - 4440.) < 1.e-8);
+    assert(trim->reference.thrust[0] < previous.thrust[0]);
+    for (unsigned j = 0; j < F11_STATIONS; ++j) {
+        auto fault = x;
+        for (auto& m : fault.lane)
+            m.feedback = trim->reference;
+        inject(fault, false, j);
+        RecoveryController c;
+        assert(c.start(trim->reference, fault.frame));
+        for (unsigned k = 0; k < 16u; ++k) {
+            RecoveryProposal proposal{};
+            assert(c.update(fault, proposal) == RecoveryStatus::Accepted);
+            assert(proposal.voters == 7u && proposal.motor_off == (1u << j));
+            assert(proposal.action.command.thrust[j] == 0. && !proposal.action.limited);
+            assert(f11_recheck(&fault.lane[0], &proposal.action));
+            ++fault.frame;
+            for (unsigned i = 0; i < 3; ++i) {
+                fault.sample_frame[i] = fault.frame;
+                fault.lane[i].feedback = proposal.action.command;
+            }
+        }
+    }
+    x.reused_feedback = 2u;
+    assert(!survey_motor_losses(x, previous));
+    x.reused_feedback = 0u;
+    x.lane[1].feedback.tilt[1] -= .01;
+    assert(!find_reserve_trim(x, previous));
+    x = cruise();
+    x.thrust_limits.active = 1u;
+    for (double& cap : x.thrust_limits.upper_n)
+        cap = 740.;
+    assert(!find_reserve_trim(x, previous));
+}
+
 void rejection()
 {
     auto x = cruise();
@@ -158,6 +206,7 @@ void rejection()
 int main()
 {
     rejection();
+    fault_survey();
     for (unsigned i = 0; i < F11_STATIONS; ++i) {
         event(false, i);
         event(true, i);

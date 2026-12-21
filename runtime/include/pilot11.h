@@ -41,6 +41,7 @@ typedef struct {
     F11RotorReference rotor;
     F11ThrustLimits thrust_limits;
     unsigned reused_feedback; /* mask of lanes with an unchanged actuator sample */
+    OtEnvelopeLimits envelope;
 } F11PilotInput;
 /* Local inputs to the post-vote wind check. The reviewer refits the
  * timed wind from the original sample and its own pre-update history. */

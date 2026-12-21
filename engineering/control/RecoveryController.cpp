@@ -74,9 +74,13 @@ bool RecoveryController::start(const F11Actuators& last, uint32_t frame) noexcep
     return true;
 }
 
-RecoveryStatus RecoveryController::update(const F11PilotInput& x, RecoveryProposal& out) noexcept
+RecoveryStatus RecoveryController::update(const F11PilotInput& x, RecoveryProposal& out,
+                                           RecoveryDiagnostics *diagnostics) noexcept
 {
+    if (diagnostics)
+        *diagnostics = {};
     if (!active_ || x.frame != next_ || !pair(x.valid) || x.reused_feedback > 7u || x.brake ||
+        x.envelope.active || !wing::valid_envelope(x.envelope) ||
         x.rotor.stage != F11_ROUTE_REFERENCE || x.rotor.evidence ||
         x.rotor.height_m != 0. || x.rotor.climb_mps != 0. || x.rotor.acceleration_mps2 != 0.)
         return RecoveryStatus::InvalidInput;
@@ -150,8 +154,17 @@ RecoveryStatus RecoveryController::update(const F11PilotInput& x, RecoveryPropos
                          .previous = previous,
                          .thrust_limits = x.thrust_limits,
                          .bounded_recovery = 1u};
-        if (!f11_fly(&law, &m, &target, &flight, &actions[i]) || actions[i].limited ||
+        if (!f11_fly(&law, &m, &target, &flight, &actions[i]) ||
             actions[i].wing.mode != OT_FALLBACK)
+            continue;
+        if (diagnostics) {
+            diagnostics->solved_lanes |= 1u << i;
+            diagnostics->limited_axes |= actions[i].limited;
+            auto& worst = diagnostics->worst_abs_residual;
+            for (unsigned j = 0; j < 4u; ++j)
+                worst[j] = std::max(worst[j], std::abs(actions[i].residual[j]));
+        }
+        if (actions[i].limited)
             continue;
         offers[i] = {actions[i].command, m.nav, m.density, m.speed};
         solved |= 1u << i;
@@ -163,7 +176,7 @@ RecoveryStatus RecoveryController::update(const F11PilotInput& x, RecoveryPropos
         return RecoveryStatus::NoAgreement;
     const auto& chosen = actions[ballot.selected];
     const auto& winner = x.lane[ballot.selected];
-    double floor = 10.;
+    double floor = 10., peak = 0.;
     for (unsigned i = 0; i < 3u; ++i) {
         if (!(ballot.votes & (1u << i)))
             continue;
@@ -172,6 +185,8 @@ RecoveryStatus RecoveryController::update(const F11PilotInput& x, RecoveryPropos
             !track_recovery(x.lane[i], actions[i], chosen.command, staged[i]))
             return RecoveryStatus::InsufficientAuthority;
         floor = std::min(floor, support);
+        for (unsigned j = 0; j < 4u; ++j)
+            peak = std::max(peak, std::abs(staged[i].residual[j]) / (j == 3u ? 50. : 150.));
     }
     for (unsigned i = 0; i < 3u; ++i) {
         control_[i] = staged[i];
@@ -187,7 +202,7 @@ RecoveryStatus RecoveryController::update(const F11PilotInput& x, RecoveryPropos
     }
     voters_ = ballot.votes;
     last_ = chosen.command;
-    out = {next_, voters_, ballot.selected, motor_, jam_, chosen, floor};
+    out = {next_, voters_, ballot.selected, motor_, jam_, chosen, floor, peak};
     ++next_;
     return RecoveryStatus::Accepted;
 }

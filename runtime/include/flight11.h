@@ -43,6 +43,7 @@ typedef struct {
     OtRateSchedule rate_schedule;
     unsigned schedule_allocation;
     unsigned bounded_recovery; /* isolated single-fault study, never a route publication */
+    OtCruiseSplit cruise_split;
 } F11Flight;
 
 /* One angular acceleration demand, before the allocation residual is

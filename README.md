@@ -5,6 +5,7 @@
   <a href="docs/Flight-Control.md#triplex-voting-in-two-frames">Get started</a> ·
   <a href="simulation/distributed/README.md">Simulation cases</a> ·
   <a href="docs/v012/Flow.svg">Control flow</a> ·
+  <a href="docs/Envelope.md">Flight envelope and motor loss</a> ·
   <a href="hardware/README.md">Hardware</a> ·
   <a href="docs/v012/Results.md">Results</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>

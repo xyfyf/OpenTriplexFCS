@@ -436,7 +436,8 @@ NavigationReport NavigationLane::update(FrameNumber frame, Microseconds release,
               .navigation = to_navigation(current_.filter, imu),
               .air = air,
               .readback_time_us = feedback.time_us,
-              .measured = feedback.measured};
+              .measured = feedback.measured,
+              .hottest_winding_c = feedback.hottest_winding_c};
     if (current_.clearance &&
         release - current_.clearance->time_us <= RotorDirector::max_range_age_us)
         output.navigation.clearance = current_.clearance;

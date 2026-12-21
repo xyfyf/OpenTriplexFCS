@@ -25,6 +25,20 @@ inline bool bounded(double x, double limit)
 {
     return ok(x, -limit, limit);
 }
+inline bool valid_cruise_split(const OtCruiseSplit& s)
+{
+    if (s.outer == 0. && s.middle == 0. && s.inner == 0.)
+        return true;
+    return ok(s.outer, .10, .50) && ok(s.middle, .10, .50) && ok(s.inner, .10, .50) &&
+           fabs(s.outer + s.middle + s.inner - 1.) <= 1.e-12;
+}
+inline bool valid_envelope(const OtEnvelopeLimits& e)
+{
+    if (!e.active)
+        return !e.hold && e.tilt_ceiling_rad == 0. && e.positive_load_g == 0.;
+    return e.active == 1u && e.hold <= 1u && ok(e.tilt_ceiling_rad, 0., half_pi) &&
+           ok(e.positive_load_g, 1., 4.) && (!e.hold || e.positive_load_g == 1.);
+}
 inline bool valid_projected_support(double fraction)
 {
     return fraction == 0. || ok(fraction, .90, 1.);
@@ -99,7 +113,8 @@ void airspeed_reference(const OtWing& s, const OtWingInput& x, OtWingCommand& y)
 bool energy(OtWing& s, const OtWingInput& x, OtWingCommand& y, bool fresh,
             EnergyRetained *retained = nullptr);
 bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y);
-double lift_limited_turn(const OtWingLoad& load, double budget, double bank_fraction) noexcept;
+double lift_limited_turn(const OtWingLoad& load, double budget, double bank_fraction,
+                         double positive_load_g = 0.) noexcept;
 bool load_consistent(const OtWingCommand& y);
 double coordinated_yaw_rate(const OtTrackSample& sample, double lateral, double longitudinal = 0.);
 bool preview_turn(const OtPlan& plan, OtCursor& cursor, double progress, OtTurnPreview& turn);

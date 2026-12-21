@@ -60,7 +60,8 @@ bool sample_ok(const OtWingInput& x)
           !ok(rotor.tilt_ceiling, 0., half_pi) ||
           fabs(rotor.combined_fraction - (x.support + rotor.measured_fraction)) > 1.e-9)))
         return false;
-    return valid_corridor_request(x.request) && x.request.intent <= OT_INHIBIT &&
+    return valid_envelope(x.request.envelope) &&
+           valid_corridor_request(x.request) && x.request.intent <= OT_INHIBIT &&
            x.request.heading_selected <= 1u && bounded(x.heading_rad, pi) &&
            x.request.repeated_feedback <= 1u && x.request.await_readback_pair <= 1u &&
            x.request.carried_feedback <= 1u &&
@@ -104,7 +105,8 @@ static bool coordinate(OtWing& s, const OtWingInput& x, OtWingCommand& y, Alloca
     // when measured sideslip exceeds the range of the local model.
     const double lateral = s.blend * ramp(x.tilt_min, 1., 1.40) * ramp(x.support, .55, .80);
     const double heading = lateral * (1. - ramp(fabs(x.beta), .10, .22));
-    const bool freeze = readback_hold || x.request.pause_transfer || hold != AllocationHold::None;
+    const bool freeze = readback_hold || x.request.pause_transfer || x.request.envelope.hold ||
+                        hold != AllocationHold::None;
     const double lateral_rise = freeze ? 0. : .90 * dt;
     const double heading_rise = freeze ? 0. : .65 * dt;
     s.lateral_blend = clamp(
@@ -153,7 +155,7 @@ static bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y, Allocati
         hold == AllocationHold::None && x.support >= .80 && x.support <= 1.22 &&
         y.reserve >= acquisition_margin && x.tilt_min >= 1.46 && !lag && fabs(x.beta) < .18 &&
         !incidence && fabs(x.climb) < 3. && x.track.ground_speed >= 30. && !flow_limited &&
-        !x.request.pause_transfer &&
+        !x.request.pause_transfer && !x.request.envelope.hold &&
         !(y.flags & (OT_WIND_LIMIT | OT_OUTSIDE_PATH | OT_FRAME_GAP | OT_LIFT_FORECAST |
                      OT_ALLOCATION_LIMIT | OT_ROTOR_SHORTFALL));
     const bool weak = unsupported || x.support < .65 || y.reserve < 1.04 || x.tilt_min < 1.30 ||
@@ -250,6 +252,7 @@ static bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y, Allocati
     // residual blocks full acquisition but retains bounded transfer control
     // so a command in the corrective direction can unwind the integrators.
     if (readback_hold || hold != AllocationHold::None || x.request.pause_transfer || flow_limited ||
+        x.request.envelope.hold ||
         (y.flags & (OT_LIFT_FORECAST | OT_ROTOR_SHORTFALL)) || (hold_transfer && s.mode == OT_WING))
         goal = fmin(goal, s.blend);
     s.blend = clamp(s.blend + clamp(goal - s.blend, -1.25 * dt, .75 * dt), 0., 1.);
@@ -266,6 +269,11 @@ static bool schedule(OtWing& s, const OtWingInput& x, OtWingCommand& y, Allocati
             y.tilt_ceiling = fmin(y.tilt_ceiling, x.tilt_command);
         if (s.returning)
             y.tilt_ceiling = fmin(y.tilt_ceiling, 1.20);
+    }
+    if (x.request.envelope.active) {
+        y.tilt_ceiling = fmin(y.tilt_ceiling, x.request.envelope.tilt_ceiling_rad);
+        if (x.request.envelope.hold)
+            y.tilt_ceiling = fmin(y.tilt_ceiling, x.tilt_command);
     }
     if (s.mode != OT_FALLBACK && x.rotor.active) {
         const double limit = (y.flags & OT_ROTOR_SHORTFALL)

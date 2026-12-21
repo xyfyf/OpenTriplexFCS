@@ -775,6 +775,32 @@ static bool allocate(const F11Sense *m, const AirframeEstimate *e, const F11Effo
         if (flight->request.min_projected_support > 0.)
             for (unsigned i = 0; i < F11_STATIONS; ++i)
                 p.preference[i] = preference[i];
+        const auto& split = flight->cruise_split;
+        if (!wing::valid_cruise_split(split))
+            return false;
+        // Change only the regularization centre, before solving the box.
+        // The loss of a high-arm station creates less yaw at lower thrust.
+        // The four other motors still need enough travel after their own loss.
+        if (split.outer > 0. && y->wing.mode == OT_WING) {
+            const bool paused = y->moment_hold || flight->request.envelope.hold ||
+                                flight->request.repeated_feedback ||
+                                (y->wing.flags & (OT_FLOW_LIMIT | OT_FLOW_CAUTION | OT_TILT_LAG |
+                                                 OT_READBACK_HOLD | OT_ALLOCATION_LIMIT |
+                                                 OT_ROTOR_SHORTFALL | OT_LIFT_FORECAST |
+                                                 OT_RETURN_LATCH | OT_TRANSFER_PAUSED));
+            double least = F11_HALF_PI;
+            for (double angle : m->feedback.tilt)
+                least = fmin(least, angle);
+            const double weight = smooth(least, 1.46, 1.56) * smooth(y->wing.blend, .5, 1.);
+            const double share[] = {split.outer, split.middle, split.inner};
+            for (unsigned i = 0; i < F11_STATIONS; ++i) {
+                const double desired = .5 * y->force_goal * share[i % 3u];
+                if (paused)
+                    p.preference[i] = flight->previous.thrust[i];
+                else
+                    p.preference[i] += weight * (desired - p.preference[i]);
+            }
+        }
         if (!f11_constrain(m, flight, &p))
             return false;
     }

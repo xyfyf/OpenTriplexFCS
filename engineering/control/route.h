@@ -138,6 +138,7 @@ typedef struct {
     OtAttitudeLimits attitude_limits;
     OtRateSchedule rate_schedule;
     unsigned schedule_allocation;
+    OtCruiseSplit cruise_split;
 } OtRoute;
 typedef struct {
     OtPath path;
@@ -157,6 +158,7 @@ typedef struct {
     OtAttitudeLimits attitude_limits;
     OtRateSchedule rate_schedule;
     unsigned schedule_allocation;
+    OtCruiseSplit cruise_split;
 } OtPlan;
 typedef struct {
     uint32_t frame;

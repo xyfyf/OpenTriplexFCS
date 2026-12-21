@@ -143,7 +143,8 @@ void Cycle::commit(F11Pilot& state, F11PilotOutput& output) const
     state.pending_readback = 0u;
     state.pending_launch = 0u;
     const unsigned fresh = ballot.votes & ~input.reused_feedback;
-    if (request.await_readback_pair && !brake && ballot.votes != 7u && fresh && !pair(fresh) &&
+    if (request.await_readback_pair && !brake && !input.envelope.hold &&
+        ballot.votes != 7u && fresh && !pair(fresh) &&
         !(chosen->action.wing.flags & (OT_RETURN_LATCH | OT_TRANSFER_PAUSED))) {
         const unsigned i = fresh == 1u ? 0u : fresh == 2u ? 1u : 2u;
         state.pending_readback = fresh;

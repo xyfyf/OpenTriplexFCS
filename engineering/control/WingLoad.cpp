@@ -85,6 +85,9 @@ void predict_lift(const OtWing& s, const OtWingInput& x, OtWingCommand& y)
     load.available_mps2 = axial * axial * pressure_factor / lift_margin;
     load.climb_limit_mps2 =
         clamp(load.available_mps2 * bank_cos - g, 0., 2.) * y.flow.climb_fraction;
+    if (x.request.envelope.active)
+        load.climb_limit_mps2 = fmin(load.climb_limit_mps2,
+                                    g * (x.request.envelope.positive_load_g - 1.));
     load.requested_turn_mps2 = scheduled_normal_acceleration(x, y.track);
 
     // Crossing the protected boundary while still above it blocks
@@ -133,10 +136,13 @@ void airspeed_reference(const OtWing& s, const OtWingInput& x, OtWingCommand& y)
             : rate;
 }
 
-double lift_limited_turn(const OtWingLoad& load, double budget, double bank_fraction) noexcept
+double lift_limited_turn(const OtWingLoad& load, double budget, double bank_fraction,
+                         double positive_load_g) noexcept
 {
-    const double square =
-        (load.available_mps2 - load.vertical_mps2) * (load.available_mps2 + load.vertical_mps2);
+    // A bank and a climb spend the same normal-load budget.
+    const double maximum = positive_load_g > 0. ? fmin(load.available_mps2, g * positive_load_g)
+                                                : load.available_mps2;
+    const double square = (maximum - load.vertical_mps2) * (maximum + load.vertical_mps2);
     const double bank_limit = load.vertical_mps2 * tan(.24);
     const double available = fmin(bank_limit, sqrt(fmax(0., square)));
     return fmin(budget, available) * bank_fraction;
@@ -148,7 +154,8 @@ bool reserve_turn_authority(OtWing& s, const OtWingInput& x, OtWingCommand& y)
     // turning budget. Keep the rotor contribution outside this calculation.
     auto& load = y.load;
     load.vertical_mps2 = g + fmax(0., y.vertical_accel);
-    y.lateral_limit = lift_limited_turn(load, x.track.lateral_budget, y.flow.bank_fraction);
+    y.lateral_limit = lift_limited_turn(load, x.track.lateral_budget, y.flow.bank_fraction,
+                                        x.request.envelope.positive_load_g);
     if (y.lateral_blend > 0. && fabs(y.track.lateral) > y.lateral_limit) {
         y.track.lateral = copysign(y.lateral_limit, y.track.lateral);
         y.flags |= OT_BANK_LIMIT;

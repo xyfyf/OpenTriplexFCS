@@ -5,6 +5,7 @@
   <a href="docs/Flight-Control.zh-CN.md#两帧看懂三余度">快速开始</a> ·
   <a href="simulation/distributed/README.zh-CN.md">仿真场景</a> ·
   <a href="docs/v012/Flow.zh-CN.svg">控制逻辑图</a> ·
+  <a href="docs/Envelope.zh-CN.md">飞行包线与单电机失效</a> ·
   <a href="hardware/README.zh-CN.md">硬件设计</a> ·
   <a href="docs/v012/Results.zh-CN.md">验证结果</a> ·
   <a href="CONTRIBUTING.md">参与共建</a>

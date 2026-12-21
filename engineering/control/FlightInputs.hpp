@@ -97,6 +97,8 @@ struct LaneSample {
     AirData air{};
     Microseconds readback_time_us{};
     Actuators measured{};
+    // Qualified maximum motor winding temperature at readback_time_us.
+    std::optional<double> hottest_winding_c{};
 };
 
 enum class LateralMode : unsigned {

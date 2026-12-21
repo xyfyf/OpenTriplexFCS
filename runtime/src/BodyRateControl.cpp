@@ -13,7 +13,7 @@ RateReference rate_reference(const OtFlightRequest& request, const F11Action& ac
     const auto& w = action.wing;
     return {.frame = request.frame,
             .flags = w.flags,
-            .hold_moments = bool(action.moment_hold),
+            .hold_moments = action.moment_hold || request.envelope.hold,
             .repeated_readback = bool(request.repeated_feedback),
             .roll_weight = w.lateral_blend,
             .pitch_weight = w.blend,

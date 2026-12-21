@@ -3,6 +3,7 @@
 // control states. Each lane's navigation estimate comes from the caller.
 #pragma once
 #include "AirDataMonitor.hpp"
+#include "FlightEnvelope.hpp"
 #include "RotorDirector.hpp"
 #include "VerticalPath.hpp"
 
@@ -31,6 +32,8 @@ struct FlightPlan {
     OtAttitudeLimits attitude_limits{}; // roll and pitch accelerations in rad/s^2
     OtRateSchedule rate_schedule{};     // optional measured rotor, transfer and wing gains
     bool schedule_allocation{};         // unload differential thrust onto effective surfaces
+    std::optional<EnvelopeProfile> envelope{};
+    OtCruiseSplit cruise_split{};       // optional steady wing trim, each side sums to one
 
     // Convert units and field names once for both review and activation.
     // ot_plan validates lengths, turn radii, bounds and height profiles.
@@ -74,7 +77,8 @@ enum class FrameStatus {
     RouteRejected,
     ControlRejected,
     NoConsensus,
-    AuthorityExhausted
+    AuthorityExhausted,
+    EnvelopeRejected
 };
 
 // Values from the lane whose entire command won the vote. Lift ratios
@@ -141,6 +145,7 @@ struct FlightOutput {
     VerticalPathReport vertical_path{};  // only while a non-level route owns height
     OtAttitudeReport attitude_profile{}; // common origin and the winning roll/pitch trajectory
     F11RateReport rates{};               // roll, pitch and yaw contributions before allocation
+    EnvelopeReport envelope{};
 };
 
 struct Decision {
@@ -151,6 +156,7 @@ struct Decision {
                                              LaneHealth::Unqualified};
     AirReport air{};
     RotorReport rotor{};
+    EnvelopeReport envelope{};
     [[nodiscard]] bool accepted() const noexcept { return status == FrameStatus::Accepted; }
 };
 
@@ -175,6 +181,8 @@ class FlightController final
     // On rejection both committed state and output stay unchanged. A stale
     // output is never authorized for publication by a rejected decision.
     [[nodiscard]] Decision update(const SensorFrame& frame, FlightOutput& output) noexcept;
+    [[nodiscard]] bool confirms_envelope(const SensorFrame& frame,
+                                         const FlightOutput& output) const noexcept;
     // Review a proposed turn against this controller's *pre-update*
     // history. The caller still has to check the navigation, vote and
     // actuator publication. This does not advance any state.
@@ -218,8 +226,10 @@ class FlightController final
         bool valid{};
         Microseconds navigation_us{}, air_us{}, readback_us{};
         Actuators readback{};
+        std::optional<double> hottest_winding_c{};
     };
     [[nodiscard]] LaneHealth qualify(const SensorFrame& frame, unsigned lane) const noexcept;
+    [[nodiscard]] EnvelopeReport envelope_for(const SensorFrame& frame, unsigned lanes) const noexcept;
     [[nodiscard]] bool reused_readback(const SensorFrame& frame, unsigned lane) const noexcept;
     [[nodiscard]] bool reviewable(const SensorFrame& frame,
                                   const FlightOutput& output) const noexcept;
@@ -227,6 +237,8 @@ class FlightController final
                                        bool repeated) const noexcept;
 
     Aircraft aircraft_{};
+    std::optional<EnvelopeProfile> envelope_{};
+    EnvelopeReport last_envelope_{};
     AirDataMonitor air_monitor_{};
     RotorDirector rotor_{};
     F11Pilot pilot_{};

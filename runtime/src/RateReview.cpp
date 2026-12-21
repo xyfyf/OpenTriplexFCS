@@ -78,7 +78,7 @@ RateReference reference(const FlightOutput& out, bool repeated_readback) noexcep
     const auto& p = out.attitude_profile;
     return {.frame = out.frame,
             .flags = out.protection_flags,
-            .hold_moments = out.moment_hold,
+            .hold_moments = out.moment_hold || out.envelope.hold(),
             .repeated_readback = repeated_readback,
             .roll_weight = out.bank_weight,
             .pitch_weight = out.energy_weight,

@@ -479,7 +479,7 @@ unsigned Cycle::vote()
         const auto& prior = baseline.lane[baseline.last_selected].control.wing;
         const auto& action = chosen->action;
         const unsigned carried = ballot.votes == baseline.last_votes ? carry(baseline, input) : 0u;
-        if (!pair(fresh | carried) || request.repeated_feedback) {
+        if (!pair(fresh | carried) || request.repeated_feedback || input.envelope.hold) {
             if (advances_transfer(prior, action.wing, baseline.previous.tilt[0],
                                   action.command.tilt[0]) ||
                 (chosen->target.launch.flags & OT_LAUNCH_ACQUIRED))

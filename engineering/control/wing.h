@@ -80,6 +80,16 @@ typedef struct {
     double roll_nm, pitch_nm, yaw_nm;
     unsigned coupled; /* 1 also reserves the eight simultaneous sign combinations */
 } OtMomentFloor;
+/* Shared intersection of independently measured limits. Zero disables. */
+typedef struct {
+    unsigned active, hold;
+    double tilt_ceiling_rad, positive_load_g;
+} OtEnvelopeLimits;
+/* Preferred fractions of each side's collective, ordered by decreasing
+ * lateral arm. All zero preserves the original allocation. */
+typedef struct {
+    double outer, middle, inner;
+} OtCruiseSplit;
 typedef struct {
     uint32_t frame;
     unsigned intent;
@@ -97,6 +107,7 @@ typedef struct {
     unsigned heading_selected;    /* a selected heading already determines its ground track */
     unsigned await_readback_pair; /* transfer lacks two eligible new actuator observations */
     unsigned carried_feedback; /* unused transfer evidence from the preceding hold */
+    OtEnvelopeLimits envelope;
 } OtFlightRequest;
 typedef struct {
     double north, east, vn, ve, wind_n, wind_e;

@@ -15,5 +15,5 @@ namespace wing
                                             const OtWingCommand& command) noexcept;
 [[nodiscard]] bool rebuild_wind(const F11Sense& sample, const OtWing& before, uint32_t frame,
                                 const F11WindWitness& witness, bool heading_selected,
-                                OtWingCommand& branch) noexcept;
+                                OtWingCommand& branch, OtEnvelopeLimits limits = {}) noexcept;
 } // namespace wing

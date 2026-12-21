@@ -154,6 +154,32 @@ void readback_pair_hold()
     }
 }
 
+void envelope_release()
+{
+    static FlightExecutive executive;
+    Alignments initial{};
+    initial.fill(alignment());
+    assert(executive.align(initial));
+    auto route = plan();
+    route.envelope = example_envelope;
+    assert(executive.start(configuration(), aircraft, route, hover()) == Activation::Ready);
+    auto sample = frame(0, step);
+    for (auto& lane : sample.lanes)
+        lane.feedback.hottest_winding_c = 40.;
+    sample.lanes[1].feedback.hottest_winding_c = 95.;
+    const auto prepared = executive.prepare(sample);
+    assert(prepared.ready() && prepared.computer.control.envelope.hold());
+    Publication output{};
+    assert(executive.publish(permit(prepared.ticket), step + 3200u, output).published());
+    assert(output.flight.envelope.limiting_lanes == 2u && output.flight.envelope.hold());
+    sample = frame(1, 2 * step);
+    for (auto& lane : sample.lanes)
+        lane.feedback.hottest_winding_c = 110.;
+    const auto refused = executive.prepare(sample);
+    assert(refused.status == ReleaseStatus::ControlRefused && executive.expected_frame() == 1u);
+    assert(refused.computer.control.envelope.reasons & ThermalTrip);
+}
+
 void staggered_feedback()
 {
     static FlightExecutive executive;
@@ -329,6 +355,7 @@ int main()
     staged_commit();
     readback_pair_hold();
     staggered_feedback();
+    envelope_release();
     airborne_hold();
     rejection_is_atomic();
     feedback_and_navigation();
