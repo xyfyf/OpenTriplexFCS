@@ -24,9 +24,12 @@ bool admissible(Configuration type, const RecoverySample& sample) noexcept
     return pilot::usable_measurement(&m) && dynamic::axes_valid(type, m.feedback) &&
            !m.supply_lost && !m.retain && !m.synchronize && !m.inhibit_unloading &&
            !m.measured_vertical_load && m.unavailable < 64u && m.jammed < 64u &&
-           m.locked_surface < 16u && (type == Configuration::TiltSix || !m.jammed) &&
-           std::popcount(m.unavailable) + std::popcount(m.jammed) +
-               std::popcount(m.locked_surface) <= 1 &&
+           m.locked_surface < 16u &&
+           (type == Configuration::AssistedTilt ?
+            (!m.jammed && !m.locked_surface && std::popcount(m.unavailable) <= 2 &&
+             sample.assist_support >= 0. && sample.assist_support <= 7000./(m.mass*F11_G)) :
+            (sample.assist_support == 0. && (type == Configuration::TiltSix || !m.jammed) &&
+             std::popcount(m.unavailable)+std::popcount(m.jammed)+std::popcount(m.locked_surface) <= 1)) &&
            d.forward_n >= 0. && d.forward_n <= 42000. && d.up_n >= 0. && d.up_n <= 42000. &&
            std::abs(d.roll_nm) <= 1.e6 && std::abs(d.pitch_nm) <= 1.e6 &&
            std::abs(d.yaw_nm) <= 1.e6;
@@ -71,7 +74,7 @@ bool solve(Configuration type, const ActuatorResponse& response, const RecoveryS
     // lag it, so the optimizer and independent review see the same axes.
     if (sample.return_tilt_rad) {
         const double angle = *sample.return_tilt_rad;
-        if (type != Configuration::TiltSix || m.jammed)
+        if (!tilting(type) || m.jammed)
             return false;
         for (double& prior : previous.tilt) {
             if (!(angle >= 0. && angle <= prior && prior - angle <= .30 * F11_DT + 1.e-12))
@@ -147,7 +150,7 @@ bool review(Configuration type, const ActuatorResponse& response, const Recovery
     auto& r = stage.reviews[i];
     r.measured_error = dynamic::residual(type, m, sample.demand, m.feedback);
     r.predicted_error = dynamic::residual(type, m, sample.demand, *actual);
-    r.support_fraction = dynamic::support(m, *actual);
+    r.support_fraction = dynamic::support(m, *actual) + sample.assist_support;
     const auto before = components(r.measured_error), after = components(r.predicted_error);
     for (unsigned j = 0; j < 5u; ++j) {
         if (!std::isfinite(before[j]) || !std::isfinite(after[j]) ||
@@ -199,8 +202,9 @@ PreviewStatus DynamicRecovery::step(const RecoveryFrame& x, RecoveryPreview& out
         if (voters_) {
             if (!(voters_ & (1u << i)))
                 continue;
-            // Only a healthy-to-failed transition may change the fault.
-            if (faulty(reference_) && !compatible(reference_, s.sense))
+            const bool cumulative = configuration_ == Configuration::AssistedTilt &&
+                (s.sense.unavailable & reference_.unavailable) == reference_.unavailable;
+            if (faulty(reference_) && !compatible(reference_, s.sense) && !cumulative)
                 continue;
             if (reference_.mass != s.sense.mass || reference_.layout != s.sense.layout ||
                 !std::equal(reference_.cg, reference_.cg + 3, s.sense.cg))
@@ -248,12 +252,14 @@ PreviewStatus DynamicRecovery::step(const RecoveryFrame& x, RecoveryPreview& out
             !review(configuration_, response_, x.lane[i], candidates[i], stage, i))
             return PreviewStatus::Unverified;
         auto& r = stage.reviews[i];
-        r.steady_support_ceiling = dynamic::steady_ceiling(x.lane[i].sense, stage.trial, x.limits);
+        r.steady_support_ceiling = dynamic::steady_ceiling(x.lane[i].sense, stage.trial, x.limits)
+                                   + x.lane[i].assist_support;
         insufficient = insufficient || r.steady_support_ceiling < .95;
         within = within && !r.short_axes && r.support_fraction >= .95;
     }
 
-    const bool onset = faulty(winner) && !faulty(reference_);
+    const bool onset = faulty(winner) && (!faulty(reference_) ||
+                       winner.unavailable != reference_.unavailable);
     if (!voters_ || onset)
         reference_ = winner;
     if (onset || voters_ != ballot.votes)

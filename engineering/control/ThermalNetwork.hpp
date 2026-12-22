@@ -21,6 +21,7 @@ struct ThermalProfile {
 struct ThermalState {
     double battery_c{}, remaining_kwh{};
     StationValues motor_c{}, inverter_c{};
+    double assist_motor_c{25.}, assist_inverter_c{25.}; // per identical drive
 };
 
 struct ThermalReport {
@@ -28,8 +29,9 @@ struct ThermalReport {
     ThermalState state{};
     ThrustLimits limits{};
     double draw_kw{}, available_kw{};
-    unsigned trips{}; // bits 0..5 windings, 6..11 inverters, 12 battery, 13 depletion
+    unsigned trips{}; // 0..5 windings, 6..11 inverters, 12 battery, 13 depletion, 14/15 assist
     bool valid{};
+    double assist_limit_n{};
     [[nodiscard]] bool consistent(const ThermalProfile& profile) const noexcept;
 };
 
@@ -40,6 +42,11 @@ class ThermalNetwork final
     [[nodiscard]] bool start(ThermalProfile profile, ThermalState initial, FrameNumber first) noexcept;
     [[nodiscard]] ThermalReport advance(FrameNumber frame, const Actuators& measured,
                                         double axial_mps, double ambient_c) noexcept;
+    // External battery model supplies the end-of-interval stored energy
+    // and actual ohmic heat, replacing the default fractional pack loss.
+    [[nodiscard]] ThermalReport advance_bus(FrameNumber frame, const Actuators& measured,
+            double axial_mps, double ambient_c, double assist_n, double loss_kw,
+            double remaining_kwh) noexcept;
     [[nodiscard]] const ThermalReport& current() const noexcept { return report_; }
 
   private:

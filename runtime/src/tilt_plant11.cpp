@@ -107,10 +107,15 @@ bool f11_loads(const F11Plant *p,const F11World *w,F11Loads *out)
     wrench(p,w,out);
     return true;
 }
-static void rate(const F11Plant *p,const F11World *w,const F11Actuators *cmd,F11Plant *dot,bool fixed_axes)
+static void rate(const F11Plant *p,const F11World *w,const F11Actuators *cmd,F11Plant *dot,bool fixed_axes,
+                 const ExternalLoads* extra)
 {
     F11Loads l;
     wrench(p,w,&l,fixed_axes);
+    if(extra)for(unsigned j=0;j<3;j++){
+        l.force[j]+=extra->force[j];
+        l.moment[j]+=extra->moment[j];
+    }
     const double *q=p->body.q,*om=p->body.omega;
     double acc[3];
     rotate11(q,l.force,false,acc);
@@ -155,7 +160,7 @@ bool f11_integrate(F11Plant *p,const F11World *w,const F11Actuators *cmd,unsigne
     return f11_integrate_us(p,w,cmd,F11_FRAME_US,substeps);
 }
 static bool integrate(F11Plant *p,const F11World *w,const F11Actuators *cmd,
-                      unsigned duration_us,unsigned substeps,bool fixed_axes)
+                      unsigned duration_us,unsigned substeps,bool fixed_axes,const ExternalLoads* extra=nullptr)
 {
     if(!p||!world_ok(w)||!body_ok(&p->body)||!f11_bounds(&p->actual)||
        !f11_bounds(cmd)||!duration_us||duration_us>F11_FRAME_US||
@@ -165,12 +170,12 @@ static bool integrate(F11Plant *p,const F11World *w,const F11Actuators *cmd,
     F11Plant next=*p;
     for(unsigned i=0;i<substeps;i++){
         F11Plant x=next,d;
-        rate(&x,w,cmd,&d,fixed_axes);
+        rate(&x,w,cmd,&d,fixed_axes,extra);
         add(&next,&d,h/6.);
         for(unsigned j=0;j<3;j++){
             F11Plant trial=x;
             add(&trial,&d,j==2u?h:.5*h);
-            rate(&trial,w,cmd,&d,fixed_axes);
+            rate(&trial,w,cmd,&d,fixed_axes,extra);
             add(&next,&d,j==2u?h/6.:h/3.);
         }
         if(!body_ok(&next.body)||!f11_bounds(&next.actual))return false;
@@ -181,9 +186,17 @@ static bool integrate(F11Plant *p,const F11World *w,const F11Actuators *cmd,
     }
     F11Loads l;
     wrench(&next,w,&l,fixed_axes);
-    for(unsigned j=0;j<3;j++)next.body.specific_force[j]=l.force[j]/w->mass;
+    for(unsigned j=0;j<3;j++)next.body.specific_force[j]=(l.force[j]+(extra?extra->force[j]:0.))/w->mass;
     *p=next;
     return true;
+}
+
+bool augmented_step(F11Plant& p,const F11World& w,const F11Actuators& cmd,const ExternalLoads& extra)
+{
+    for(unsigned j=0;j<3;j++)
+        if(!valid(extra.force[j],-200000.,200000.)||!valid(extra.moment[j],-200000.,200000.))
+            return false;
+    return integrate(&p,&w,&cmd,F11_FRAME_US,4u,false,&extra);
 }
 
 bool f11_integrate_us(F11Plant *p,const F11World *w,const F11Actuators *cmd,

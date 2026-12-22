@@ -18,7 +18,7 @@ Each lane estimates motion and computes a complete command. If one lane diverges
 
 > **For research and software development.** The project has no airworthiness, installation or crewed flight approval. The example programs use fixed inputs and do not drive hardware.
 
-**Can it land after losing a motor?** [Follow the v0.17 experiment](simulation/recovery/Terminal.md) from 60 m/s through back-transition to pad contact and shutdown. Six separate motor losses reached rest at 1,850 kg in this model. At 2,400 kg none passed the hover trim check. Explore [fault detection and diversion](simulation/recovery/README.md) or [the first 100 ms](docs/DynamicRecovery.md). Emergency commands stay in simulation.
+**Which motor losses still permit a vertical landing?** [Explore v0.18](simulation/recovery/Assisted.md) at 2,400 kg. A simulated pair of central lift rotors helps the six tilting stations balance after each single loss and six of fifteen double losses. Compare the [original six-station aircraft](simulation/recovery/Terminal.md), trace [fault isolation](simulation/recovery/README.md) or inspect [the first 100 ms](docs/DynamicRecovery.md). Emergency commands stay in simulation.
 
 ## Start with one control frame
 

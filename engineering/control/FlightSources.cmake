@@ -45,6 +45,9 @@ set(flight_sources
     engineering/control/FaultIsolation.cpp
     engineering/control/EmergencyCruise.cpp
     engineering/control/TerminalRecovery.cpp
+    engineering/control/LiftAssist.cpp
+    engineering/control/HighVoltage.cpp
+    engineering/control/LaneWindow.cpp
     engineering/control/ThermalNetwork.cpp
     engineering/control/RecoveryGuard.cpp
     engineering/control/MotorLossSurvey.cpp

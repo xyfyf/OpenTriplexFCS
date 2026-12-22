@@ -14,6 +14,7 @@ struct RateSample {
     double forward_n{}, up_n{};
     std::array<double, 3> target_rad_s{};
     std::optional<double> return_tilt_rad{};
+    double assist_support{};
 };
 struct RateFrame {
     uint32_t frame{};

@@ -6,7 +6,11 @@
 
 namespace opentriplex
 {
-enum class Configuration { TiltSix, LiftFourCruiseTwo };
+enum class Configuration { TiltSix, LiftFourCruiseTwo, AssistedTilt };
+constexpr bool tilting(Configuration c) noexcept
+{
+    return c == Configuration::TiltSix || c == Configuration::AssistedTilt;
+}
 enum class PitchStrategy { Immediate, AnticipateTravel };
 
 // Propulsive forces along body X and minus Z, then net FRD moments
@@ -21,6 +25,7 @@ struct RecoverySample {
     F11Sense sense{};
     Wrench demand{};
     std::optional<double> return_tilt_rad{}; // absent keeps the entry command
+    double assist_support{}; // lower measured/predicted local vertical fraction
 };
 struct RecoveryFrame {
     uint32_t frame{};
@@ -56,7 +61,7 @@ struct RecoveryPreview {
     std::array<RecoveryReview, 3> reviews{}; // only voters are populated
 };
 
-// Optional healthy lead-in followed by one latched fault. No output
+// One latched fault, or two cumulative motor losses for AssistedTilt. No output
 // publication API. Transients advance only the research trajectory.
 // Errors leave the last command and expected frame untouched.
 class DynamicRecovery final

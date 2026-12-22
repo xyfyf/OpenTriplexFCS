@@ -18,7 +18,7 @@
 
 > **仅供研究和软件开发。** 项目未取得适航、装机或载人飞行批准。示例使用固定输入，不驱动实物执行器。
 
-**一台电机停转后还能落地吗？** [跟着 v0.17 做一次返转降落](simulation/recovery/Terminal.zh-CN.md)，从 60 米/秒巡航看到接地和停桨。在这套模型中，1850 公斤时逐一关闭六台电机中的任意一台，六次试验都能落地并静止。2400 公斤时，六种情况都无法通过悬停配平检查。也可以先看[故障识别与备降](simulation/recovery/README.zh-CN.md)和[前 100 毫秒的俯仰控制](docs/DynamicRecovery.zh-CN.md)。应急指令只用于仿真。
+**哪些电机停转后还能垂直降落？** [看 v0.18 的 2400 公斤对照试验](simulation/recovery/Assisted.zh-CN.md)。在六个倾转站之外，模型增加了一对中央升力旋翼。逐一失去一台主电机，六种情况都能配平。双主电机失效时，15 种组合里有 6 种能配平。也可以对照[原六倾转构型](simulation/recovery/Terminal.zh-CN.md)、[故障识别与备降](simulation/recovery/README.zh-CN.md)和[前 100 毫秒的俯仰控制](docs/DynamicRecovery.zh-CN.md)。应急指令只用于仿真。
 
 ## 先读一帧飞控代码
 

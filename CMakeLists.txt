@@ -95,6 +95,8 @@ if(OPENTRIPLEX_RATE_PID)
             engineering/control/RateRecovery.hpp
             engineering/control/FaultIsolation.hpp engineering/control/EmergencyCruise.hpp
             engineering/control/TerminalRecovery.hpp engineering/control/ThermalNetwork.hpp
+            engineering/control/LiftAssist.hpp
+            engineering/control/HighVoltage.hpp engineering/control/LaneWindow.hpp
             engineering/control/RecoveryGuard.hpp
             engineering/control/FlightEnvelope.hpp
             engineering/control/PowerBudget.hpp engineering/control/CruiseReview.hpp
@@ -136,6 +138,7 @@ if(OPENTRIPLEX_RATE_PID)
     if(BUILD_TESTING)
         foreach(name IN ITEMS rate wing wing_load rotor_support route pilot attitude controller
                               modes single_fault dynamic_recovery actuator_response rate_recovery contingency terminal
+                              assistance
                               flight_envelope power_budget cruise_review air_data turn_preview rotor_director
                               flow_protection final_approach wind_triangle wind_director power_allocation
                               wind_trend wind_kinematics wind_response wind_release wind_publication
@@ -164,7 +167,7 @@ if(OPENTRIPLEX_RATE_PID)
         target_sources(test_rate_recovery PRIVATE runtime/src/tilt_plant11.cpp)
         target_include_directories(test_rate_recovery PRIVATE engineering/navigation engineering/sensors/include)
         target_compile_definitions(test_rate_recovery PRIVATE OT_NAV_DIM=${OPENTRIPLEX_NAV})
-        foreach(scenario IN ITEMS cruise faults terminal)
+        foreach(scenario IN ITEMS cruise faults terminal assisted)
             set(driver recovery_${scenario})
             add_executable(${driver} simulation/recovery/${scenario}.cpp runtime/src/tilt_plant11.cpp)
             target_include_directories(${driver} PRIVATE runtime/src engineering/navigation engineering/sensors/include)

@@ -92,8 +92,11 @@ FaultEvidence FaultIsolation::inspect(const SensorFrame& f, const Actuators& pre
     for (unsigned j = 0; j < votes.size(); ++j)
         if (std::popcount(votes[j]) >= 2)
             confirmed |= 1u << j;
-    const unsigned group = latched_ ? witnesses_ & usable :
+    unsigned group = latched_ ? witnesses_ & usable :
                            confirmed ? votes[static_cast<unsigned>(std::countr_zero(confirmed))] : usable;
+    for (unsigned j = 0; j < votes.size(); ++j)
+        if ((confirmed & ~latched_) & (1u << j))
+            group &= votes[j];
     if (std::popcount(group) < 2)
         return {};
     latched_ = confirmed;
@@ -103,6 +106,8 @@ FaultEvidence FaultIsolation::inspect(const SensorFrame& f, const Actuators& pre
     release_ += 5000u;
     FaultEvidence report{.frame = f.number, .voters = group, .suspect_axes = suspects,
                          .confirmed_axes = confirmed};
+    if (confirmed && confirmed < 64u)
+        report.joint_motor_witnesses = group;
     if (std::popcount(confirmed) > 1)
         report.state = IsolationState::Ambiguous;
     else if (confirmed) {

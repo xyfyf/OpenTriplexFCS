@@ -49,7 +49,7 @@ PreviewStatus RateRecovery::step(const RateFrame& x, RecoveryPreview& out) noexc
         }
         frame.lane[i] = {x.frame, true, input.sense,
                          {input.forward_n, input.up_n, moment[0], moment[1], moment[2]},
-                         input.return_tilt_rad};
+                         input.return_tilt_rad, input.assist_support};
     }
 
     RecoveryPreview preview{};

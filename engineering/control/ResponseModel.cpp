@@ -23,7 +23,7 @@ constexpr Arm lift_cruise[] = {
 
 Arm station(Configuration type, unsigned j) noexcept
 {
-    return type == Configuration::TiltSix ? Arm{station_x[j], station_y[j], reaction[j]}
+    return tilting(type) ? Arm{station_x[j], station_y[j], reaction[j]}
                                            : lift_cruise[j];
 }
 } // namespace
@@ -32,7 +32,7 @@ bool axes_valid(Configuration type, const F11Actuators& a) noexcept
 {
     if (!f11_bounds(&a))
         return false;
-    if (type == Configuration::TiltSix)
+    if (tilting(type))
         return true;
     if (type != Configuration::LiftFourCruiseTwo)
         return false;

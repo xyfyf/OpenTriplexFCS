@@ -3,6 +3,7 @@
 #include "EmergencyCruise.hpp"
 #include "FinalApproach.hpp"
 #include "ThermalNetwork.hpp"
+#include "LiftAssist.hpp"
 
 namespace opentriplex
 {
@@ -17,6 +18,7 @@ struct RecoveryProfile {
 };
 
 inline constexpr RecoveryProfile six_tilt{};
+inline constexpr RecoveryProfile assisted_tilt{.type = Configuration::AssistedTilt};
 inline constexpr RecoveryProfile lift_cruise{
     .type = Configuration::LiftFourCruiseTwo, .gains = {8., 9., 4.},
     .actuators = {.thrust_tau = .060, .surface_tau = .065},
@@ -59,6 +61,8 @@ struct TerminalReport {
     double required_distance_m{}, required_station_n{};
     PreviewStatus allocation{PreviewStatus::InvalidInput};
     RecoveryPreview preview{};
+    double assist_command_n{};
+    unsigned isolated_motors{};
     [[nodiscard]] bool has_trial() const noexcept { return stop == TerminalStop::None; }
 };
 
@@ -70,7 +74,8 @@ class TerminalRecovery final
     [[nodiscard]] bool start(const LandingPlan& plan, const Actuators& previous,
                              FrameNumber first, Microseconds release) noexcept;
     [[nodiscard]] TerminalReport step(const SensorFrame& frame, const FaultEvidence& evidence,
-                                      const ThermalReport& thermal, PadObservation pad) noexcept;
+                                      const ThermalReport& thermal, PadObservation pad,
+                                      std::optional<AssistFeedback> assist = {}) noexcept;
 
   private:
     LandingPlan plan_{};
@@ -81,6 +86,8 @@ class TerminalRecovery final
     Microseconds release_{};
     unsigned motor_{}, voters_{}, dwell_{};
     double required_n_{}, escape_height_{};
+    double assist_command_{}, trim_kw_{};
+    double descent_reference_{};
     std::array<double, 3> acceleration_{};
     struct VerticalEstimate { double down{}, velocity{}; };
     std::array<VerticalEstimate, 3> vertical_{};

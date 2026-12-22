@@ -62,7 +62,8 @@ double trim_pitch(double tilt, double gamma, double pressure_area,
 }
 
 void guide(RateSample& lane, const LandingPlan& plan, TerminalPhase phase, double escape,
-           double prior, double minimum, double maximum, double& ax) noexcept
+           double prior, double minimum, double maximum, double& ax, double extra_up_n,
+           double sink_limit) noexcept
 {
     const auto& m = lane.sense;
     const auto t = observe(m, plan);
@@ -78,7 +79,7 @@ void guide(RateSample& lane, const LandingPlan& plan, TerminalPhase phase, doubl
     const double ay = clip(1.25*(clip(.45*course_error*lookahead, 2.)-t.side), 1.2);
     double up = clip(.55*(plan.approach_height_m-t.height), 1.);
     if (phase == TerminalPhase::Descent || phase == TerminalPhase::Flare)
-        up = -std::clamp(.5*t.height, p.flare_mps, p.sink_mps);
+        up = -std::min(sink_limit,std::clamp(.5*t.height, p.flare_mps, p.sink_mps));
     if (phase == TerminalPhase::GoAround || phase == TerminalPhase::EscapeHold)
         up = clip(.65*(escape-t.height), p.climb_mps);
     const double vertical = m.mass*(F11_G + clip(2.*(up + m.nav.v[2]), 1.6));
@@ -86,10 +87,10 @@ void guide(RateSample& lane, const LandingPlan& plan, TerminalPhase phase, doubl
     const double cl = qs > 1. ? clip(m.wing_fraction*m.mass*F11_G/qs, 1.2) : 0.;
     const double drag = qs*(.04 + .065*cl*cl + .95/14.);
     const double horizontal = m.mass*ax + drag;
-    const double lift = m.mass*F11_G*m.wing_fraction;
+    const double lift = m.mass*F11_G*m.wing_fraction + extra_up_n;
     const double gamma = std::atan2(m.wind[2]-m.nav.v[2], std::max(8., m.speed));
     double target{};
-    if (p.type == Configuration::TiltSix) {
+    if (tilting(p.type)) {
         const double goal = schedule(m.speed*std::sqrt(m.density/1.225));
         lane.return_tilt_rad = std::clamp(goal, std::max(minimum, prior-p.return_rate*F11_DT),
                                          std::min(maximum, prior));
@@ -123,7 +124,7 @@ std::optional<ForcedSite> select_forced_site(const LandingPlan& plan, const F11S
         const std::array<DiversionSite, 3>& sites, double remaining) noexcept
 {
     const auto& p = plan.profile;
-    if (!p.valid() || p.type != Configuration::TiltSix || !pilot::usable_measurement(&m) ||
+    if (!p.valid() || !tilting(p.type) || !pilot::usable_measurement(&m) ||
         m.mass != plan.aircraft.mass_kg || !(remaining > 0. && remaining <= 1000.))
         return {};
     std::optional<ForcedSite> choice;
@@ -159,7 +160,7 @@ bool RecoveryProfile::valid() const noexcept
         if (!(gains[i] >= 1. && gains[i] <= 20. && inertia[i] >= 1. && inertia[i] <= 1.e6 &&
               inertia[i] <= inertia[(i+1)%3]+inertia[(i+2)%3]))
             return false;
-    return (type == Configuration::TiltSix && return_rate >= .1 && return_rate <= .30) ||
+    return (tilting(type) && return_rate >= .1 && return_rate <= .30) ||
            (type == Configuration::LiftFourCruiseTwo && return_rate == 0.);
 }
 
@@ -172,8 +173,8 @@ bool TerminalRecovery::start(const LandingPlan& p, const Actuators& a, FrameNumb
         !(std::abs(p.north_m) <= 10000. && std::abs(p.east_m) <= 5000. &&
           p.approach_height_m >= 3. && p.approach_height_m <= 80. &&
           p.reserve_kwh >= 0. && p.reserve_kwh <= 500.) ||
-        (c.type == Configuration::TiltSix ? !a.valid_command() :
-            cg.forward != 0. || cg.right != 0. || cg.down != 0.) ||
+        (tilting(c.type) && !a.valid_command()) ||
+        (c.type != Configuration::TiltSix && (cg.forward != 0. || cg.right != 0. || cg.down != 0.)) ||
         !control_.start(c.type, codec::pack(a), frame, c.inertia, c.actuators, c.gains))
         return false;
     active_ = true;
@@ -185,24 +186,37 @@ bool TerminalRecovery::start(const LandingPlan& p, const Actuators& a, FrameNumb
 }
 
 TerminalReport TerminalRecovery::step(const SensorFrame& x, const FaultEvidence& f,
-                                       const ThermalReport& heat, PadObservation pad) noexcept
+                                       const ThermalReport& heat, PadObservation pad,
+                                       std::optional<AssistFeedback> assist) noexcept
 {
     TerminalReport r{};
     const auto& p = plan_.profile;
-    const bool tilt = p.type == Configuration::TiltSix;
+    const bool tilt = tilting(p.type);
+    const bool assisted = p.type == Configuration::AssistedTilt;
     if (!active_ || phase_ == TerminalPhase::Rest || x.number != next_ || x.release_us != release_ ||
         f.frame != next_ || pad.frame != next_ || pad.weight_on_wheels > 7u ||
         f.voters > 7u || heat.frame != next_ || !heat.consistent(p.thermal) ||
         (x.thrust_limits && !x.thrust_limits->valid()))
         return r;
-    if (f.state == IsolationState::Ambiguous || std::popcount(f.confirmed_axes) > 1) {
+    if (assisted != assist.has_value() || (assist && (assist->frame != next_ ||
+        !(assist->measured_n >= 0. && assist->measured_n <= assist_rating_n &&
+          assist->available_n >= 0. && assist->available_n <= assist_rating_n &&
+          assist->bus_limit_kw > 0. && assist->bus_limit_kw <= 4000.))))
+        return r;
+    unsigned lost = f.motor_off;
+    if (assisted && f.state == IsolationState::Ambiguous && f.confirmed_axes < 64u &&
+        std::popcount(f.confirmed_axes) == 2 && !f.motor_off && !f.tilt_jam && !f.surface_lock &&
+        f.joint_motor_witnesses == f.voters) {
+        lost = f.confirmed_axes;
+    } else if (f.state == IsolationState::Ambiguous || std::popcount(f.confirmed_axes) > 1) {
         r.stop = TerminalStop::MultipleFaults;
         return r;
-    }
-    if (f.state != IsolationState::Confirmed || f.tilt_jam || f.surface_lock ||
-        !std::has_single_bit(f.motor_off) || f.motor_off >= 64u || f.motor_off != f.confirmed_axes ||
-        (motor_ && motor_ != f.motor_off))
+    } else if (f.state != IsolationState::Confirmed || f.tilt_jam || f.surface_lock ||
+               !std::has_single_bit(lost) || lost >= 64u || lost != f.confirmed_axes)
         return r;
+    if ((motor_ & lost) != motor_ || (phase_ == TerminalPhase::Unload && lost != motor_))
+        return r;
+    r.isolated_motors = lost;
     const unsigned mask = f.voters & (voters_ ? voters_ : 7u);
     if (std::popcount(mask) < 2)
         return r;
@@ -217,15 +231,24 @@ TerminalReport TerminalRecovery::step(const SensorFrame& x, const FaultEvidence&
     for (unsigned j = 0; j < 6; ++j) {
         if (x.thrust_limits)
             limits.upper_n[j] = std::min(limits.upper_n[j], x.thrust_limits->upper_n[j]);
-        if (f.motor_off & (1u<<j))
+        if (lost & (1u<<j))
             limits.upper_n[j] = 0.;
         else if (tilt || j < 4u)
             minimum_cap = std::min(minimum_cap, limits.upper_n[j]);
     }
     r.required_station_n = required_n_;
-    if (!motor_) {
+    double trim_kw = trim_kw_;
+    if (lost != motor_) {
         const auto& a = plan_.aircraft;
-        if (tilt) {
+        if (assisted) {
+            const auto trim = assisted_trim(a.mass_kg, lost, assist_hold_n);
+            if (!trim.balanced) {
+                r.stop = TerminalStop::NoHoverTrim;
+                return r;
+            }
+            r.required_station_n = trim.peak_n;
+            trim_kw = trim.power_kw;
+        } else if (tilt) {
             F11Hover h{};
             if (!f11_hover(a.mass_kg, a.center_of_gravity_m.forward, a.center_of_gravity_m.right,
                            f.motor_off, 7000., &h))
@@ -238,6 +261,12 @@ TerminalReport TerminalRecovery::step(const SensorFrame& x, const FaultEvidence&
             }
             r.required_station_n = a.mass_kg*F11_G/4.;
         }
+    }
+    const double capacity = assist ? std::min(heat.available_kw, assist->bus_limit_kw) : heat.available_kw;
+    if (trim_kw > capacity || heat.draw_kw > capacity ||
+        (assist && std::min(assist->available_n,heat.assist_limit_n) < assist_hold_n)) {
+        r.stop = TerminalStop::Power;
+        return r;
     }
     if (r.required_station_n > minimum_cap) {
         r.stop = TerminalStop::NoHoverTrim;
@@ -260,7 +289,7 @@ TerminalReport TerminalRecovery::step(const SensorFrame& x, const FaultEvidence&
         auto m = codec::estimate(s, plan_.aircraft, release_);
         if (!pilot::usable_measurement(&m) || !dynamic::axes_valid(p.type, m.feedback))
             return r;
-        m.unavailable = f.motor_off;
+        m.unavailable = lost;
         rates.lane[i] = {next_, true, m};
         const auto t = observe(m, plan_);
         if (!(nav.clearance->vertical_m >= 0. && std::abs(nav.clearance->vertical_m-t.height) <= .35)) {
@@ -346,6 +375,28 @@ TerminalReport TerminalRecovery::step(const SensorFrame& x, const FaultEvidence&
     auto control = control_;
     auto acceleration = acceleration_;
     auto vertical = vertical_;
+    // Ramp into the sink reference. An immediate 1.3 m/s demand caused
+    // a large temporary support deficit immediately after capture.
+    const double sink_limit = assisted && phase == TerminalPhase::Descent ?
+        std::min(p.sink_mps,descent_reference_+.33*F11_DT) : p.sink_mps;
+    double assist_target{};
+    if (assist) {
+        // All supporters must be slow enough to bring in the central pair.
+        // Command slew and a readback tracking test constrain the handover.
+        double fastest{};
+        for (const auto& lane : rates.lane)
+            if (lane.fresh)
+                fastest = std::max(fastest, lane.sense.speed);
+        const double ratio = std::clamp((48.-fastest)/27., 0., 1.);
+        const double goal = phase == TerminalPhase::Unload ? 0. :
+                            assist_hold_n*ratio*ratio*(3.-2.*ratio);
+        const double step = phase == TerminalPhase::Unload ? 200. : 15.;
+        assist_target = assist_command_ + clip(goal-assist_command_, step);
+        if (phase != TerminalPhase::Unload && std::abs(assist->measured_n-assist_command_) > 350.) {
+            r.stop = TerminalStop::Power;
+            return r;
+        }
+    }
     if (phase == TerminalPhase::Unload) {
         // Once supported by the pad, progressively scale the last voted
         // trim vector. An airborne moment solver would fight the ground.
@@ -387,9 +438,19 @@ TerminalReport TerminalRecovery::step(const SensorFrame& x, const FaultEvidence&
                 v.velocity += .035*(nav.velocity_mps.down-v.velocity);
             }
             auto filtered = lane;
+            double extra_up_n{};
+            if (assist) {
+                const double projection = 1.-2.*(q.x*q.x+q.y*q.y);
+                extra_up_n = assist->measured_n*projection;
+                // Keep aerodynamic measurements unchanged for the
+                // independent support check and moment reconstruction.
+                filtered.assist_support = std::min(assist_target, assist->measured_n)*
+                                          projection/(lane.sense.mass*F11_G);
+            }
             filtered.sense.nav.p[2] = v.down;
             filtered.sense.nav.v[2] = v.velocity;
-            guide(filtered, plan_, phase, target, previous_.tilt_radians[0], minimum, maximum, acceleration[i]);
+            guide(filtered, plan_, phase, target, previous_.tilt_radians[0], minimum, maximum,
+                  acceleration[i], extra_up_n, sink_limit);
             filtered.sense = lane.sense;
             lane = filtered;
         }
@@ -408,7 +469,7 @@ TerminalReport TerminalRecovery::step(const SensorFrame& x, const FaultEvidence&
                 return {};
             kw = std::max(kw, zones[0]+zones[1]+zones[2]+zones[3]);
         }
-    if (kw > heat.available_kw) {
+    if (kw + assist_power(assist_target) > capacity) {
         r.stop = TerminalStop::Power;
         r.preview = {};
         return r;
@@ -419,6 +480,7 @@ TerminalReport TerminalRecovery::step(const SensorFrame& x, const FaultEvidence&
             if (lane.fresh)
                 for (double thrust : lane.sense.feedback.thrust)
                     idle &= thrust < 5.;
+        idle &= !assist || (assist_target == 0. && assist->measured_n < 5.);
         dwell = idle && quiet ? dwell+1u : 0u;
         if (dwell >= 40u)
             phase = TerminalPhase::Rest;
@@ -429,7 +491,10 @@ TerminalReport TerminalRecovery::step(const SensorFrame& x, const FaultEvidence&
     control_ = control;
     phase_ = r.phase = phase;
     forced_ = r.forced = forced;
-    motor_ = f.motor_off;
+    motor_ = lost;
+    trim_kw_ = trim_kw;
+    descent_reference_ = phase == TerminalPhase::Descent ? sink_limit : 0.;
+    assist_command_ = r.assist_command_n = assist_target;
     required_n_ = r.required_station_n;
     voters_ = r.preview.voters;
     dwell_ = dwell;

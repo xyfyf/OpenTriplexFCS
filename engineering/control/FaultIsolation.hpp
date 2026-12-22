@@ -11,6 +11,7 @@ struct FaultEvidence {
     FrameNumber frame{};
     unsigned voters{}, suspect_axes{}, confirmed_axes{};
     unsigned motor_off{}, tilt_jam{}, surface_lock{};
+    unsigned joint_motor_witnesses{}; // same lanes observed every confirmed loss
 };
 
 // No injection flags. Compare the last issued command's expected motion

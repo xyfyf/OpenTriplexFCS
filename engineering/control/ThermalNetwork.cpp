@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ThermalNetwork.hpp"
+#include "LiftAssist.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -28,6 +29,9 @@ void constrain(ThermalReport& r, const ThermalProfile& p) noexcept
         r.trips |= 1u << 13;
     const double pack = reserve(p.battery, s.battery_c, 12u, r.trips);
     r.available_kw = s.remaining_kwh > 0. ? p.maximum_kw * pack : 0.;
+    const double motor = reserve(p.motor, s.assist_motor_c, 14u, r.trips);
+    const double inverter = reserve(p.inverter, s.assist_inverter_c, 15u, r.trips);
+    r.assist_limit_n = r.available_kw > 0. ? assist_rating_n*std::min(motor,inverter) : 0.;
     for (unsigned i = 0; i < F11_STATIONS; ++i) {
         const double winding = reserve(p.motor, s.motor_c[i], i, r.trips);
         const double drive = reserve(p.inverter, s.inverter_c[i], i + 6u, r.trips);
@@ -53,7 +57,9 @@ bool ThermalReport::consistent(const ThermalProfile& p) const noexcept
 {
     if (!valid || !p.valid() || !limits.valid() || !(draw_kw >= 0. && draw_kw <= 10000.) ||
         !(state.remaining_kwh >= 0. && state.remaining_kwh <= 1000.) ||
-        !(state.battery_c >= -80. && state.battery_c <= 300.))
+        !(state.battery_c >= -80. && state.battery_c <= 300.) ||
+        !(state.assist_motor_c >= -80. && state.assist_motor_c <= 300.) ||
+        !(state.assist_inverter_c >= -80. && state.assist_inverter_c <= 300.))
         return false;
     for (unsigned j = 0; j < F11_STATIONS; ++j)
         if (!(state.motor_c[j] >= -80. && state.motor_c[j] <= 300. &&
@@ -62,6 +68,7 @@ bool ThermalReport::consistent(const ThermalProfile& p) const noexcept
     auto expected = *this;
     constrain(expected, p);
     return expected.trips == trips && expected.available_kw == available_kw &&
+           expected.assist_limit_n == assist_limit_n &&
            expected.limits.upper_n == limits.upper_n;
 }
 
@@ -69,7 +76,8 @@ bool ThermalNetwork::start(ThermalProfile p, ThermalState s, FrameNumber first) 
 {
     const auto plausible = [](double c) { return c >= -80. && c <= 300.; };
     if (report_.valid || !p.valid() || !(s.remaining_kwh >= 0. && s.remaining_kwh <= 1000.) ||
-        !plausible(s.battery_c) || !std::all_of(s.motor_c.begin(), s.motor_c.end(), plausible) ||
+        !plausible(s.battery_c) || !plausible(s.assist_motor_c) || !plausible(s.assist_inverter_c) ||
+        !std::all_of(s.motor_c.begin(), s.motor_c.end(), plausible) ||
         !std::all_of(s.inverter_c.begin(), s.inverter_c.end(), plausible))
         return false;
     profile_ = p;
@@ -98,6 +106,32 @@ ThermalReport ThermalNetwork::advance(FrameNumber frame, const Actuators& a,
     report_.frame = frame;
     report_.draw_kw = total;
     constrain(report_, profile_);
+    return report_;
+}
+ThermalReport ThermalNetwork::advance_bus(FrameNumber frame, const Actuators& measured,
+        double speed, double ambient, double assist, double loss, double remaining) noexcept
+{
+    if (!(assist >= 0. && assist <= assist_rating_n && loss >= 0. && loss <= 4000. &&
+          remaining >= 0. && remaining <= report_.state.remaining_kwh))
+        return {};
+    auto staged = *this;
+    if (!staged.advance(frame,measured,speed,ambient).valid)
+        return {};
+    auto& r = staged.report_;
+    auto& s = r.state;
+    const double kw = assist_power(assist);
+    s.assist_motor_c = heat(profile_.motor,s.assist_motor_c,ambient,.5*kw);
+    s.assist_inverter_c = heat(profile_.inverter,s.assist_inverter_c,ambient,.5*kw);
+    auto pack = profile_.battery;
+    pack.loss = 1.;
+    s.battery_c = heat(pack,report_.state.battery_c,ambient,loss);
+    s.remaining_kwh = remaining;
+    r.draw_kw += kw;
+    r.trips = report_.trips;
+    constrain(r,profile_);
+    if (!r.consistent(profile_))
+        return {};
+    report_ = r;
     return report_;
 }
 } // namespace opentriplex
